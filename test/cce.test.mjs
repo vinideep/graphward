@@ -63,7 +63,7 @@ test("CCE retrieval overfetches but returns only current GraphWard-approved sour
   assert.equal(result.chunks[0].path, "src/auth.ts");
   assert.equal(result.chunks[0].content, fx.content.trimEnd());
   assert.ok(result.scopeRejected > 0);
-  assert.ok(calls.find((call) => call.args?.[0] === "search").args.includes("20"), "small requests should overfetch for scope filtering");
+  assert.ok(calls.find((call) => call.args?.[0] === "search").args.includes("40"), "small requests should overfetch for scope filtering");
 });
 
 test("stale CCE hits are rejected and native scoped retrieval takes over", async () => {

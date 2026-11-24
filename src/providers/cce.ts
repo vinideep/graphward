@@ -99,7 +99,7 @@ export interface CodeRetrievalResult {
   staleRejected: number;
   scopeRejected: number;
   message: string;
-  invocation?: { command: string; args: string[]; indexGeneration?: string; binaryHash: string; invoked: boolean; exitCode: number; timedOut?: boolean };
+  invocation?: { command: string; args: string[]; indexGeneration?: string; binaryHash: string; invoked: boolean; exitCode: number; timedOut?: boolean; cached?: boolean };
 }
 
 function sha256(content: Buffer | string): string {
@@ -207,7 +207,8 @@ export async function runCceIndex(
       args: ["index", "--full", "--path", toCanonicalPath(workspace.path)],
       cwd: project,
       env: cceEnv,
-      timeoutMs: 15 * 60_000,
+      // A detached background index blocks nobody, so it may take longer on a large or busy machine.
+      timeoutMs: (process.env.GRAPHWARD_BACKGROUND_INDEX === "1" ? 60 : 15) * 60_000,
       maxBuffer: 20 * 1024 * 1024,
       onChunk,
     });
@@ -325,6 +326,28 @@ function normalizeCandidatePath(root: string, workspace: string, cceProject: str
   }
   // CCE may print paths relative to the indexed directory rather than cwd.
   return undefined;
+}
+
+/**
+ * Raw CCE search output, cached outside the project (retrieval must not change project files).
+ * Keyed by project, index generation, binary and query; a small LRU, safe to delete at any time.
+ */
+const SEARCH_CACHE_LIMIT = 48;
+const searchCachePath = () => path.join(os.tmpdir(), "graphward-cce-search-cache.json");
+type SearchCache = { schemaVersion: 1; entries: Array<{ key: string; stdout: string; at: number }> };
+
+async function readCachedSearch(key: string): Promise<string | undefined> {
+  const cache = await readJson<SearchCache>(searchCachePath());
+  return cache?.schemaVersion === 1 ? cache.entries.find(entry => entry.key === key)?.stdout : undefined;
+}
+
+async function writeCachedSearch(key: string, stdout: string): Promise<void> {
+  try {
+    const existing = await readJson<SearchCache>(searchCachePath());
+    const entries = (existing?.schemaVersion === 1 ? existing.entries : []).filter(entry => entry.key !== key);
+    entries.unshift({ key, stdout, at: Date.now() });
+    await writeTextAtomic(searchCachePath(), JSON.stringify({ schemaVersion: 1, entries: entries.slice(0, SEARCH_CACHE_LIMIT) } satisfies SearchCache));
+  } catch { /* the cache is an optimisation only */ }
 }
 
 export interface ParsedCceHit { path: string; startLine: number; endLine: number; score?: number }
@@ -449,44 +472,66 @@ export async function nativeScopedSearch(root: string, query: string, approvedPa
   return chunks.filter((chunk): chunk is RetrievedCodeChunk => Boolean(chunk));
 }
 
-export async function searchCodeContext(
-  root: string,
-  query: string,
-  approvedPaths: string[],
-  options: { topK?: number; runner?: ProcessRunner; providerHome?: string; signal?: AbortSignal } = {},
-): Promise<CodeRetrievalResult> {
+type SearchOptions = { topK?: number; runner?: ProcessRunner; providerHome?: string; signal?: AbortSignal; cache?: boolean };
+
+export async function searchCodeContext(root: string, query: string, approvedPaths: string[], options: SearchOptions = {}): Promise<CodeRetrievalResult> {
+  // Work started in parallel finishes before returning, on every path, so callers never see
+  // GraphWard still reading or caching after the result arrives.
+  const pending: Promise<unknown>[] = [];
+  try { return await searchCodeContextWith(root, query, approvedPaths, options, pending); }
+  finally { await Promise.allSettled(pending); }
+}
+
+async function searchCodeContextWith(root: string, query: string, approvedPaths: string[], options: SearchOptions, pending: Promise<unknown>[]): Promise<CodeRetrievalResult> {
   const topK = Math.max(1, Math.min(options.topK ?? 5, 50));
   const runner = options.runner ?? runProcess;
   const config = await loadGwConfig(root);
   if (config.providers.policy === "native") {
     return { chunks: await nativeScopedSearch(root, query, approvedPaths, topK), provider: "native", providerHealth: "disabled", fallbackUsed: false, staleRejected: 0, scopeRejected: 0, message: "Native lexical retrieval selected explicitly; no provider invoked." };
   }
-  const status = await providerStatus("cce", { runner, providerHome: options.providerHome });
-  const manifest = await readJson<CceRunManifest>(path.join(root, CCE_RUN_PATH));
-  const currentSnapshot = manifest ? await computeProviderSourceSnapshot(root) : undefined;
+  // Independent reads run together; the native ranking used for fusion starts now as well, so it
+  // overlaps the CCE process instead of following it.
+  const nativeFusion = nativeScopedSearch(root, query, approvedPaths, topK * 2);
+  pending.push(nativeFusion); nativeFusion.catch(() => undefined);
+  const [status, manifest] = await Promise.all([
+    providerStatus("cce", { runner, providerHome: options.providerHome }),
+    readJson<CceRunManifest>(path.join(root, CCE_RUN_PATH)),
+  ]);
+  const snapshotPending = manifest ? computeProviderSourceSnapshot(root) : Promise.resolve(undefined);
+  pending.push(snapshotPending); snapshotPending.catch(() => undefined);
   // The index is usable when it belongs to this project and provider version. Requiring the whole
   // workspace hash to match discarded it after any edit, so a working tree with changes (the
   // normal case) never reached CCE. Each hit's file is still checked against its indexed bytes
   // below, and files changed since indexing are covered by native search instead.
   const resolved = manifest?.provider === "cce" && manifest.providerVersion === PROVIDER_COMPATIBILITY.cce.version && !!manifest.sourceHashes ? resolveCceIndex(root, manifest) : undefined;
   const currentIndex = !!resolved;
-  const changedSinceIndex = currentIndex && currentSnapshot ? Object.keys(currentSnapshot.sourceHashes).filter(file => manifest!.sourceHashes[file] !== currentSnapshot.sourceHashes[file]) : [];
   if (status.health !== "healthy" || !status.executable || !currentIndex || !manifest) {
     if (config.providers.requireProviders) throw new Error("Required CCE context is unavailable or stale. Call prepare_task_context; native fallback is prohibited.");
-    const chunks = await nativeScopedSearch(root, query, approvedPaths, topK);
+    const chunks = (await nativeFusion).slice(0, topK);
     return { chunks, provider: "native", providerHealth: status.health, fallbackUsed: true, staleRejected: 0, scopeRejected: 0, message: manifest ? "CCE index is stale, incompatible, or unavailable; native scoped retrieval used." : "CCE index is unavailable; native scoped retrieval used." };
   }
   const canonicalRoot = toCanonicalPath(root);
   const workspace = toCanonicalPath(path.join(canonicalRoot, CCE_PROJECT, "workspace"));
   const cceProject = toCanonicalPath(path.join(canonicalRoot, CCE_PROJECT));
-  const overfetch = Math.min(200, Math.max(topK * 4, 20));
+  // One overfetch size for the common topK values, so a narrow and an expanded search of the same
+  // query share a cached CCE result.
+  const overfetch = Math.min(200, Math.max(topK * 4, 40));
   const modelCache = path.join(options.providerHome ?? defaultProviderHome(), "cce", "models");
   const binaryHash = await readFile(status.executable).then(sha256, () => "unreadable");
+  // The same query against the same index and binary returns the same hits, so repeat searches
+  // (the prompt hook, then the context pack) reuse them. Every hit is still checked below against
+  // the current file bytes. Test runners opt in explicitly.
+  const useCache = options.cache ?? !options.runner;
+  const cacheKey = sha256(JSON.stringify([root, manifest.generatedAt, manifest.workspaceHash, binaryHash, resolved!.partition, query, overfetch]));
+  const cached = useCache ? await readCachedSearch(cacheKey) : undefined;
+  let result: { command: string; args: string[]; exitCode: number; stdout: string; stderr: string; error?: string; timedOut?: boolean };
+  let providerInvoked = false;
+  if (cached !== undefined) {
+    result = { command: status.executable, args: ["search", query, "--top-k", String(overfetch)], exitCode: 0, stdout: cached, stderr: "", timedOut: false };
+  } else {
   // Pinned CCE search updates stats and opens writable caches. Query a disposable
   // copy so retrieval leaves all project artifacts unchanged.
   const queryProject = toCanonicalPath(await mkdtemp(path.join(os.tmpdir(), "gw-cce-query-")));
-  let result;
-  let providerInvoked = false;
   try {
     const queryStorage = path.join(queryProject, "storage");
     await cp(resolved!.storagePath, queryStorage, { recursive: true, mode: constants.COPYFILE_FICLONE });
@@ -499,10 +544,12 @@ export async function searchCodeContext(
   } catch (error) {
     result = { command: status.executable, args: ["search", query, "--top-k", String(overfetch)], exitCode: 1, stdout: "", stderr: "", error: String(error), timedOut: false };
   } finally { await rm(queryProject, { recursive: true, force: true }); }
-  const invocation = { command: status.executable, args: ["search", query, "--top-k", String(overfetch)], indexGeneration: manifest.generatedAt, binaryHash, invoked: providerInvoked, exitCode: result.exitCode, timedOut: result.timedOut };
+  if (useCache && result.exitCode === 0 && !result.timedOut) await writeCachedSearch(cacheKey, result.stdout);
+  }
+  const invocation = { command: status.executable, args: ["search", query, "--top-k", String(overfetch)], indexGeneration: manifest.generatedAt, binaryHash, invoked: providerInvoked, exitCode: result.exitCode, timedOut: result.timedOut, ...(cached !== undefined ? { cached: true } : {}) };
   if (result.exitCode !== 0) {
     if (config.providers.requireProviders) throw new Error("Required CCE search failed; native fallback is prohibited.");
-    const chunks = await nativeScopedSearch(root, query, approvedPaths, topK);
+    const chunks = (await nativeFusion).slice(0, topK);
     return { chunks, provider: "native", providerHealth: "error", fallbackUsed: true, staleRejected: 0, scopeRejected: 0, invocation, message: `CCE search failed; native scoped retrieval used: ${(result.stderr || result.error || "unknown error").trim().slice(-500)}` };
   }
   const policy = await ProjectFilePolicy.load(root);
@@ -528,13 +575,13 @@ export async function searchCodeContext(
   }
   if (chunks.length === 0) {
     if (config.providers.requireProviders) throw new Error("Required CCE returned no current in-scope evidence; native fallback is prohibited.");
-    const fallback = await nativeScopedSearch(root, query, approvedPaths, topK);
+    const fallback = (await nativeFusion).slice(0, topK);
     return { chunks: fallback, provider: "native", providerHealth: status.health, fallbackUsed: true, staleRejected, scopeRejected, invocation, message: `CCE returned no current in-scope spans (${staleRejected} stale, ${scopeRejected} out of scope); native scoped retrieval used.` };
   }
   // Hybrid ranking. CCE is semantic but cannot see files edited since indexing and likes prose;
   // native search is lexical and current. Reciprocal-rank fusion over both lists, with source
   // code preferred over tests and docs, keeps each method's strengths and covers the other's gaps.
-  const native = await nativeScopedSearch(root, query, approvedPaths, topK * 2);
+  const native = await nativeFusion;
   const typeWeight = (file: string) => !CODE_EXTENSIONS.has(path.extname(file).toLowerCase()) ? 0.55 : /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\./.test(file) ? 0.8 : 1;
   const fused = new Map<string, { chunk: RetrievedCodeChunk; score: number }>();
   const add = (list: RetrievedCodeChunk[]) => list.forEach((chunk, rank) => {
@@ -545,5 +592,7 @@ export async function searchCodeContext(
   add(chunks); add(native);
   const ranked = [...fused.values()].sort((a, b) => b.score - a.score).slice(0, topK).map(item => item.chunk);
   const fromNative = ranked.filter(chunk => chunk.provider === "native").length;
+  const currentSnapshot = await snapshotPending.catch(() => undefined);
+  const changedSinceIndex = currentSnapshot ? Object.keys(currentSnapshot.sourceHashes).filter(file => manifest.sourceHashes[file] !== currentSnapshot.sourceHashes[file]) : [];
   return { chunks: ranked, provider: "cce", providerHealth: status.health, fallbackUsed: false, staleRejected, scopeRejected, invocation, message: `Hybrid retrieval: ${ranked.length - fromNative} CCE span(s) and ${fromNative} native span(s) fused by rank${changedSinceIndex.length ? `; ${changedSinceIndex.length} file(s) changed since indexing are searched natively` : ""}.` };
 }

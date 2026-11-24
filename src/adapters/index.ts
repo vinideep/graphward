@@ -88,6 +88,8 @@ These run deterministically. Use them instead of inferring the answer from sourc
 
 ${MCP_TOOL_SUMMARY.map(([n, d]) => `- \`${n}\` — ${d}`).join("\n")}
 
+Advanced tools (simulation, risk, graph slicing, experiments, handoffs, learned patterns) are hidden from the tool list to save tokens but still answer when called; set \`"mcp": { "tools": "all" }\` in \`.graphward/gw.config.json\` to list them.
+
 CLI equivalents: \`npx gw map|gate <name>|verify|freshness|context|claims verify|git-analysis .\`. \`gate\` and \`verify\` exit non-zero on failure, so they work in CI too.
 `;
 

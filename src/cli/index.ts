@@ -74,9 +74,26 @@ interface Options {
 }
 
 function usage(all = false): string {
-  const core = `graphward — codebase intelligence that lives in your repo.
+  const simple = `graphward — gives your coding agent a map of your codebase.
 
-Core commands:
+Usage:
+  graphward                 Set up this project (interactive), or update it if already set up
+  graphward status          Check that GraphWard is healthy and its knowledge is current
+  graphward update          Refresh the agent integration and the code graph
+  graphward verify          Run the tests affected by your changes (--full for everything)
+  graphward uninstall       Remove GraphWard from this project
+
+Options:
+  --yes                     Don't ask; use detected agents and the full setup
+  --ide <id>                Choose agents yourself (repeatable): ${IDE_IDS.join(", ")}
+  --lightweight             Built-in search only; download nothing
+  --json                    Machine-readable output (status, verify)
+  --version, --help         Show the version or this help
+
+Run \`graphward --help --all\` for the advanced commands.
+`;
+  if (!all) return simple;
+  const core = `Advanced commands (still supported; most are used by GraphWard's own hooks and skills):
 
 Usage:
   graphward install [path] [--ide <id>...] [--yes] [--dry-run] [--force]
@@ -111,8 +128,7 @@ IDE ids: ${IDE_IDS.join(", ")}
 Hook events: session-start, pre-tool-use, post-tool-use, stop
 Gates: env-vars, dead-exports, api-diff, migration-lint
 `;
-  if (!all) return core + "\nRun `graphward --help --all` for the full advanced command list.\n";
-  return core + `
+  return simple + "\n" + core + `
 Advanced commands (the 4 verbs above orchestrate these; use directly if you want):
   install / create / update / uninstall [path] [--ide <id>...] [--dry-run] [--force]
   map [path] [--type dependency] [--update] [--files a,b,c]
@@ -134,16 +150,17 @@ function parseArgs(args: string[]): Options {
     output.write(usage(remaining.includes("--all")));
     process.exit(0);
   }
+  if (remaining[0] === "status") remaining[0] = "health"; // `status` is the simple name for health
   if (remaining[0] && (COMMANDS as string[]).includes(remaining[0])) {
     command = remaining.shift() as Command;
   } else if (remaining[0] && !remaining[0].startsWith("-")) {
-    throw new Error(`Unknown command "${remaining[0]}". Use graphward install <path> explicitly. Run graphward --help for supported commands.`);
+    throw new Error(`Unknown command "${remaining[0]}". Run graphward --help for supported commands.`);
   } else if (remaining.length > 0) {
     // An omitted command means install only when every flag is an install flag; a stray
     // `gw --json` or a mistyped option must not silently write adapters into the project.
     const installFlags = new Set(["--ide", "--yes", "-y", "--dry-run", "--force"]);
     const unexpected = remaining.find((arg, index) => arg.startsWith("-") && !installFlags.has(arg) && !arg.startsWith("--ide=") && !(remaining[index - 1] === "--ide"));
-    if (unexpected) throw new Error(`No command given and "${unexpected}" is not an install option. Name the command explicitly (e.g. graphward install . ${remaining.join(" ")}). Run graphward --help for supported commands.`);
+    if (unexpected) throw new Error(`No command given and "${unexpected}" is not a setup option. Name the command explicitly. Run graphward --help for supported commands.`);
   }
   const ides: IdeId[] = [];
   let target: string | undefined;
@@ -534,8 +551,73 @@ export function createPromptOverwrite(
   };
 }
 
+/** Flags `graphward` accepts without a command (the setup flow). */
+function startInvocation(args: string[]): { yes: boolean; ides: IdeId[]; lightweight: boolean; offline: boolean } | undefined {
+  const parsed = { yes: false, ides: [] as IdeId[], lightweight: false, offline: false };
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--yes" || arg === "-y") parsed.yes = true;
+    else if (arg === "--lightweight") parsed.lightweight = true;
+    else if (arg === "--offline") parsed.offline = true;
+    else if (arg === "--ide" || arg.startsWith("--ide=")) {
+      const value = arg === "--ide" ? args[++index] : arg.slice("--ide=".length);
+      if (!value) throw new Error("--ide requires a value.");
+      for (const ide of value.split(",")) {
+        if (!isIdeId(ide)) throw new Error(`Unknown IDE "${ide}". Supported: ${IDE_IDS.join(", ")}.`);
+        parsed.ides.push(ide);
+      }
+    } else return undefined;
+  }
+  return parsed;
+}
+
+/** `status` / `update` in their simple form: a target path and the few flags they document. */
+function simpleCommand(args: string[], allowed: string[]): { root: string; flags: Set<string> } | undefined {
+  const flags = new Set<string>();
+  let root: string | undefined;
+  for (const arg of args) {
+    if (allowed.includes(arg)) flags.add(arg);
+    else if (!arg.startsWith("-") && root === undefined) root = arg;
+    else return undefined;
+  }
+  return { root: path.resolve(root ?? process.cwd()), flags };
+}
+
 async function main(): Promise<void> {
-  if (process.argv.length === 2) { output.write(usage()); return; }
+  const args = process.argv.slice(2);
+  const { Ui } = await import("./ui.js");
+  const start = startInvocation(args);
+  if (start) {
+    const ui = new Ui(input, output);
+    if (!args.length && !ui.interactive) { output.write(usage()); return; }
+    if (!ui.interactive && !start.yes) throw new Error("No terminal to ask in: run `graphward --yes` to set up with the detected agents, or see `graphward --help`.");
+    const { runStart } = await import("./setup-flow.js");
+    process.exitCode = await runStart(ui, { root: process.cwd(), version: await packageVersion(), yes: start.yes, ides: start.ides, profile: start.lightweight ? "lightweight" : undefined, offline: start.offline });
+    return;
+  }
+  if (args[0] === "status") {
+    const simple = simpleCommand(args.slice(1), ["--json"]);
+    if (simple) {
+      if (simple.flags.has("--json")) {
+        const { runHealth } = await import("../orchestrators/health.js");
+        const health = await runHealth(simple.root);
+        output.write(`${JSON.stringify(health.json, null, 2)}\n`);
+        process.exitCode = health.ok ? 0 : 1;
+        return;
+      }
+      const { runStatus } = await import("./setup-flow.js");
+      process.exitCode = await runStatus(new Ui(input, output), simple.root, { version: await packageVersion() });
+      return;
+    }
+  }
+  if (args[0] === "update") {
+    const simple = simpleCommand(args.slice(1), ["--force"]);
+    if (simple) {
+      const { runUpdate } = await import("./setup-flow.js");
+      process.exitCode = await runUpdate(new Ui(input, output), { root: simple.root, version: await packageVersion(), force: simple.flags.has("--force") });
+      return;
+    }
+  }
   if (process.argv.length === 3 && process.argv[2] === "--version") {
     output.write(`${await packageVersion()}\n`);
     return;

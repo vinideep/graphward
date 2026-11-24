@@ -61,8 +61,10 @@ async function readResponse(proc, requestId, timeoutMs = 60_000) {
 
 test("MCP server: initialize, list tools, call get_graph and analyze_impact", { timeout: 300_000 }, async () => {
   await ensureFreshGraph(REPO_ROOT);
+  // The full surface; the default core listing is covered in lean-defaults.test.mjs.
   const proc = spawn(process.execPath, [CLI, "mcp", REPO_ROOT], {
     stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, GRAPHWARD_MCP_TOOLS: "all" },
   });
 
   const errors = [];

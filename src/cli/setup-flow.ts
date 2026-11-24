@@ -1,0 +1,192 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { IDE_IDS, type IdeId } from "../types.js";
+import { Ui, PromptCancelled, type Choice } from "./ui.js";
+
+/**
+ * The whole user-facing CLI in one flow: `graphward` sets a project up (or, once set up, updates
+ * it), `graphward status` reports on it. Everything here delegates to the same orchestrators the
+ * advanced commands use; this module only decides what to ask and how to show progress.
+ */
+
+export const IDE_LABELS: Record<IdeId, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  "github-copilot": "GitHub Copilot",
+  "gemini-cli": "Gemini CLI",
+  antigravity: "Antigravity",
+  "antigravity-cli": "Antigravity CLI",
+  cline: "Cline",
+  "roo-code": "Roo Code",
+  commandcode: "Command Code",
+  generic: "Other agent (AGENTS.md)",
+};
+
+export type Profile = "full" | "lightweight";
+
+/** Above this many source files, semantic indexing would hold setup for minutes. */
+export const BACKGROUND_INDEX_ABOVE_FILES = 400;
+
+export interface FlowOptions {
+  root: string;
+  version: string;
+  /** Non-interactive: accept detected agents and the full profile. */
+  yes?: boolean;
+  ides?: IdeId[];
+  profile?: Profile;
+  offline?: boolean;
+}
+
+export const isInstalled = (root: string) => existsSync(path.join(root, ".graphward", "install-manifest.json"));
+
+/** `graphward` with no command: set up, or offer update/status/uninstall when already set up. */
+export async function runStart(ui: Ui, options: FlowOptions): Promise<number> {
+  ui.intro(`GraphWard ${options.version}`, displayPath(options.root));
+  try {
+    if (isInstalled(options.root)) {
+      const action = options.yes || !ui.interactive ? "update" : await ui.select("GraphWard is already set up here. What do you want to do?", [
+        { value: "update", label: "Update", hint: "refresh the agent integration and code graph" },
+        { value: "status", label: "Show status" },
+        { value: "uninstall", label: "Uninstall", hint: "remove GraphWard's files from this project" },
+        { value: "exit", label: "Exit" },
+      ] as Choice<string>[]);
+      if (action === "update") return await runUpdate(ui, options, { framed: true });
+      if (action === "status") return await runStatus(ui, options.root, { framed: true });
+      if (action === "uninstall") return await runUninstall(ui, options);
+      ui.outro(["Nothing changed."]);
+      return 0;
+    }
+    return await runSetupFlow(ui, options);
+  } catch (error) {
+    if (error instanceof PromptCancelled) { ui.outro(["Cancelled. Nothing was changed."]); return 130; }
+    throw error;
+  }
+}
+
+async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
+  const { detectAllIdes } = await import("../orchestrators/setup.js");
+  const detected = detectAllIdes(options.root);
+  let ides = options.ides?.length ? options.ides : undefined;
+  if (!ides) {
+    const initial = detected.length ? detected : (["claude-code"] as IdeId[]);
+    const order = [...new Set<IdeId>([...detected, "claude-code", "codex", "cursor", "github-copilot", "gemini-cli", ...IDE_IDS])];
+    ides = options.yes || !ui.interactive
+      ? (detected.length ? detected : ["generic"])
+      : await ui.multiselect("Which coding agents do you use here?", order.map(id => ({ value: id, label: IDE_LABELS[id], hint: detected.includes(id) ? "detected" : undefined })), initial, { required: true });
+    if (options.yes || !ui.interactive) ui.note([`Agents: ${ides.map(id => IDE_LABELS[id]).join(", ")}${detected.length ? " (detected)" : ""}`]);
+  }
+  const profile: Profile = options.profile ?? (options.yes || !ui.interactive ? "full" : await ui.select("How should GraphWard search your code?", [
+    { value: "full", label: "Full", hint: "recommended: semantic code search + structural analysis (local, may download tools once)" },
+    { value: "lightweight", label: "Lightweight", hint: "built-in graph and search only, nothing downloaded" },
+  ] as Choice<Profile>[]));
+
+  const { runInitialization } = await import("../orchestrators/initialize.js");
+  const result = await ui.step("Setting up GraphWard", update => runInitialization(options.root, {
+    ides,
+    packageVersion: options.version,
+    policy: profile === "full" ? "auto" : "native",
+    offline: options.offline,
+    yes: true,
+    // Large projects: setup returns once the graph is built; the search index finishes on its own.
+    backgroundIndexAboveFiles: BACKGROUND_INDEX_ABOVE_FILES,
+    onProgress: message => { const phase = friendlyPhase(message); if (phase) update(phase); },
+  }), () => "GraphWard is set up");
+
+  const providers = result.providers.statuses.map(status => `${status.displayName} ${status.health === "healthy" ? ui.green("ready") : ui.yellow(status.health)}`);
+  const conflicts = result.setup.installOp.conflicts;
+  const indexing = "background" in result.cce && result.cce.background;
+  ui.note([
+    `${ui.dim("Agents")}     ${result.setup.ides.map(id => IDE_LABELS[id] ?? id).join(", ")}`,
+    `${ui.dim("Code graph")} ${result.setup.graph ? `${plural(result.setup.graph.fileCount, "file")}, ${plural(result.setup.graph.edgeCount, "link")}` : "not built"}`,
+    `${ui.dim("Search")}     ${profile === "lightweight" ? "built-in" : providers.join(" · ") || "built-in"}`,
+    ...(indexing ? [`${ui.dim("           ")}semantic index is building in the background; built-in search is used until it is ready`] : []),
+    ...(conflicts ? [`${ui.yellow("▲")} ${conflicts} file(s) you edited were left as they are; run ${ui.cyan("graphward update --force")} to replace them.`] : []),
+  ]);
+  ui.outro(nextSteps(ui, result.setup.ides));
+  return result.ok ? 0 : 1;
+}
+
+/** What the user does next, in their agent's words. */
+export function nextSteps(ui: Ui, ides: IdeId[]): string[] {
+  const lines: string[] = [ui.bold("Next:")];
+  if (ides.includes("claude-code")) lines.push(`Open ${ui.cyan("Claude Code")} in this folder (restart it if it is running), accept the folder-trust prompt, then just ask.`);
+  if (ides.includes("codex")) lines.push(`Open ${ui.cyan("Codex")} in this folder and approve the project hooks when asked.`);
+  const others = ides.filter(id => id !== "claude-code" && id !== "codex");
+  if (others.length) lines.push(`Open ${others.map(id => IDE_LABELS[id] ?? id).join(", ")} in this folder; GraphWard's instructions are installed.`);
+  lines.push(ui.dim(`Check on it any time with ${"graphward status"}.`));
+  return lines;
+}
+
+export async function runUpdate(ui: Ui, options: FlowOptions & { force?: boolean }, display: { framed?: boolean } = {}): Promise<number> {
+  if (!display.framed) ui.intro(`GraphWard ${options.version}`, displayPath(options.root));
+  if (!isInstalled(options.root)) { ui.outro([`GraphWard is not set up here yet. Run ${ui.cyan("graphward")}.`]); return 1; }
+  const { migrateGwConfig } = await import("../config/index.js");
+  const { update } = await import("../installer/index.js");
+  const installed = await ui.step("Updating the agent integration", async () => {
+    await migrateGwConfig(options.root);
+    return update(options.root, { packageVersion: options.version, force: options.force });
+  }, op => `Agent integration up to date${op.changed ? ` (${op.changed} file(s) refreshed)` : ""}`);
+  const { syncEngineeringKnowledge } = await import("../orchestrators/change.js");
+  const sync = await ui.step("Refreshing the code graph and knowledge checks", () => syncEngineeringKnowledge(options.root), () => "Code graph and knowledge checks refreshed");
+  ui.note([ui.dim(`${(await graphModules(options.root)).toLocaleString()} source files mapped · ${sync.claims.verified}/${sync.claims.total} facts verified`)]);
+  const issues = [
+    ...(installed.conflicts ? [`${installed.conflicts} file(s) you edited were left as they are; ${ui.cyan("graphward update --force")} replaces them.`] : []),
+    ...(sync.knowledge.drift + sync.evidence.stale ? [`${sync.knowledge.drift + sync.evidence.stale} knowledge note(s) no longer match the code; ask your agent to "sync GraphWard".`] : []),
+  ];
+  // The summary line keeps the wording scripts already match ("Update complete", "N conflict(s)").
+  const summary = `Update complete: ${installed.changed} file(s) refreshed, ${installed.conflicts} conflict(s).`;
+  ui.outro([...issues.map(issue => `${ui.yellow("▲")} ${issue}`), issues.length ? summary : `${summary} Everything is up to date.`]);
+  return installed.conflicts ? 1 : 0;
+}
+
+export async function runStatus(ui: Ui, root: string, display: { framed?: boolean; version?: string } = {}): Promise<number> {
+  if (!display.framed) ui.intro(`GraphWard${display.version ? ` ${display.version}` : ""}`, displayPath(root));
+  if (!isInstalled(root)) { ui.outro([`Not set up here yet. Run ${ui.cyan("graphward")} to set it up.`]); return 1; }
+  const { runHealth } = await import("../orchestrators/health.js");
+  const health = await runHealth(root);
+  for (const raw of health.text.split("\n")) {
+    const text = raw.trimEnd();
+    if (!text || /^GraphWard — health check|^Overall:/.test(text)) continue;
+    if (text.startsWith("✓ ")) ui.result("ok", text.slice(2));
+    else if (text.startsWith("✗ ")) ui.result("fail", text.slice(2));
+    else ui.note([ui.dim(text.trim())]);
+  }
+  const versionDrift = /differs from canonical/.test(health.text);
+  ui.outro([health.ok ? ui.green("All good.") : versionDrift ? `Needs attention: run ${ui.cyan("graphward update")}.` : `Needs attention: see the ${ui.red("✖")} lines above; ${ui.cyan("graphward update")} fixes most of them.`]);
+  return health.ok ? 0 : 1;
+}
+
+async function runUninstall(ui: Ui, options: FlowOptions): Promise<number> {
+  if (!await ui.confirm("Remove GraphWard from this project? Your own files are kept.", false)) { ui.outro(["Nothing changed."]); return 0; }
+  const { uninstall } = await import("../installer/index.js");
+  const result = await ui.step("Removing GraphWard", () => uninstall(options.root, { packageVersion: options.version }), () => "GraphWard removed");
+  ui.outro(result.conflicts ? [`${ui.yellow("▲")} ${result.conflicts} file(s) you edited were kept.`] : ["Done."]);
+  return result.conflicts ? 1 : 0;
+}
+
+const plural = (count: number, word: string) => `${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;
+
+/** Internal progress messages as phases a user understands; undefined keeps the current one. */
+export function friendlyPhase(message: string): string | undefined {
+  if (/\b(?:disabled|unavailable)\b/i.test(message)) return undefined;
+  if (/download|installing|install(?:ed)? (?:graphify|cce|code context)|uv tool/i.test(message) && /graphify|cce|code context|provider|uv/i.test(message)) return "downloading search tools (one time)";
+  if (/adapter|migrat|configuration/i.test(message)) return "installing the agent integration";
+  if (/graphify|structural/i.test(message)) return "analysing code structure";
+  if (/graph built|canonical graphward graph/i.test(message)) return "building the code graph";
+  if (/cce|code context engine|retrieval|index/i.test(message)) return "indexing code for search (can take a few minutes)";
+  if (/claim/i.test(message)) return "checking facts about the code";
+  if (/knowledge|citation|evidence|brief/i.test(message)) return "writing the project knowledge base";
+  return undefined;
+}
+
+async function graphModules(root: string): Promise<number> {
+  const { loadExistingGraph } = await import("../graph/index.js");
+  const graph = await loadExistingGraph(path.join(root, ".graphward", "graph", "dependency-graph.json"));
+  return graph ? graph.nodes.filter(node => node.kind === "module" && node.path).length : 0;
+}
+
+function displayPath(root: string): string {
+  const home = process.env.HOME;
+  return home && (root === home || root.startsWith(`${home}${path.sep}`)) ? `~${root.slice(home.length)}` : root;
+}

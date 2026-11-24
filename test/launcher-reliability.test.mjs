@@ -123,15 +123,15 @@ test('source rebuild/link and packed prepare keep all declared bins executable w
   const prefix=path.join(root,'prefix');const env={npm_config_prefix:prefix,npm_config_cache:path.join(root,'cache')};
   exec('npm',['link','--offline','--no-audit','--no-fund'],source,env);
   for(const relative of new Set(Object.values(pkg.bin))) assert.ok((await stat(path.join(source,relative))).mode & 0o111);
-  assert.match(exec(path.join(prefix,'bin/gw'),['--help'],root),/Core commands/);
+  assert.match(exec(path.join(prefix,'bin/gw'),['--help'],root),/graphward status/);
   await chmod(path.join(source,'dist/cli/index.js'),0o644);
   exec('npm',['run','build'],source,env);
-  assert.match(exec(path.join(prefix,'bin/gw'),['--help'],root),/Core commands/);
+  assert.match(exec(path.join(prefix,'bin/gw'),['--help'],root),/graphward status/);
   const retained=await readFile(path.join(source,'dist/cli/index.js'),'utf8');
   await writeFile(path.join(source,'src/failed-build-regression.ts'),'const invalid: number = "compile failure";');
   assert.throws(()=>exec('npm',['run','build'],source,env),/Build failed|compile failure|not assignable/);
   assert.equal(await readFile(path.join(source,'dist/cli/index.js'),'utf8'),retained);
-  assert.match(exec(path.join(prefix,'bin/gw'),['--help'],root),/Core commands/);
+  assert.match(exec(path.join(prefix,'bin/gw'),['--help'],root),/graphward status/);
   await rm(path.join(source,'src/failed-build-regression.ts'));
   const packed=JSON.parse(exec('npm',['pack','--json','--offline'],source,env));
   const installed=path.join(root,'installed');await mkdir(installed);
@@ -141,7 +141,7 @@ test('source rebuild/link and packed prepare keep all declared bins executable w
   // The tarball itself still has no source or development compiler.
   await symlink(path.join(checkout,'node_modules/@modelcontextprotocol'),path.join(installed,'node_modules/@modelcontextprotocol'),'dir');
   exec('npm',['run','prepare'],packageRoot,env);
-  assert.match(exec(path.join(installed,'node_modules/.bin/gw'),['--help'],root),/Core commands/);
+  assert.match(exec(path.join(installed,'node_modules/.bin/gw'),['--help'],root),/graphward status/);
   assert.equal(resolveRuntimeInvocation({packageRoot}).version,pkg.version);
   assert.ok(!(await readdir(packageRoot)).includes('src'));
   for(const relative of new Set(Object.values(pkg.bin))) assert.ok((await stat(path.join(packageRoot,relative))).mode & 0o111);

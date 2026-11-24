@@ -4,14 +4,35 @@
 
 GraphWard helps coding agents understand existing behavior, clarify a request, identify affected callers and tests, and record what was validated. It combines project-owned knowledge, dependency graphs and current source evidence. It does not replace your assistant or guarantee correct code or complete dependency coverage.
 
-> **Current source candidate — October 27, 2026:** this checkout declares package version `1.3.4`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
+> **Current source candidate — November 10, 2026:** this checkout declares package version `1.3.6`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
 
-## Start here
+## Quick start
 
-- New project: [install and initialize](#install-and-initialize), then [activate your coding agent](#activate-your-coding-agent).
-- Existing installation: read [updating an existing project](#updating-an-existing-project) before migration.
-- Agent skips questions/context: use [troubleshooting](#troubleshooting).
-- Proposed interface: see [planned CLI upgrade](#planned-cli-upgrade).
+Run this inside your project:
+
+```bash
+npx graphward@latest
+```
+
+That's the whole setup. GraphWard detects your coding agents (Claude Code, Codex, Cursor, …), asks whether you want **Full** setup (semantic code search plus structural analysis, recommended) or **Lightweight** (built-in only, nothing downloaded), shows each step as it runs, and tells you what to do next. Then open your agent in the project and just ask.
+
+> The interactive setup ships in **1.4.0**. Until that release is on npm, run it from a source checkout: `node /path/to/graphward/dist/cli/index.js`.
+
+Needs Node.js 20.11+. Full setup also uses `uv` and Python 3.11+ for its search tools; when they are missing it falls back to the built-in search and says so.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `graphward` | Set up this project, or update it if it's already set up |
+| `graphward status` | Check that GraphWard is healthy and its knowledge matches the code |
+| `graphward update` | Refresh the agent integration and the code graph |
+| `graphward verify` | Run the tests affected by your changes (`--full` runs everything) |
+| `graphward uninstall` | Remove GraphWard from this project |
+
+Scripts and CI: `graphward --yes` sets up without questions (detected agents, full setup); add `--ide <id>` to choose agents and `--lightweight` to skip downloads. Colours and animation turn off automatically in CI, in pipes and with `NO_COLOR`. `status --json` and `verify --json` print machine-readable results.
+
+Older commands (`initialize`, `install`, `health`, `freshness`, `map`, `gate`, …) still work for existing setups and are listed by `graphward --help --all`; they are documented in the advanced reference below.
 
 ## What GraphWard adds
 
@@ -25,6 +46,12 @@ GraphWard helps coding agents understand existing behavior, clarify a request, i
 | Continuity | Keep inspectable knowledge, decisions, context, evidence and change history. |
 
 Results depend on integration, context coverage, requirements quality and meaningful tests.
+
+**Kept light by default.** The MCP server lists 15 core tools instead of 31. Agents that load every tool schema up front use about 55% fewer tokens for them. The other tools still answer when called by name. To list them all, add `"mcp": { "tools": "all" }` to `.graphward/gw.config.json`. On projects with more than 400 source files, setup builds the semantic search index in the background and uses built-in search until the index is ready.
+
+## Advanced reference
+
+Everything below is for advanced use; `graphward` and the five commands above cover normal use.
 
 ## Install and initialize
 
@@ -323,23 +350,6 @@ Dynamic calls/imports, unsupported languages, incomplete configuration and unres
 | Codex approval is visible but readiness remains unconfirmed | Send the displayed approval challenge as a plain chat message. The app's wrapped question replies are not currently ingested by the Codex confirmation hook; do not fabricate a receipt. |
 | A host exposes only a bare MCP tool name | Recovery names require the exact GraphWard server namespace. A bare name such as `MCP:propose_task_contract` cannot establish that identity and remains gated. Qualified tools are required to propose tasks; there is currently no CLI proposal command. Existing tasks support CLI preparation and interactive operator confirmation. |
 | Setup exits but integration is incomplete | Inspect providers and six native support stages; best-effort completion is not readiness proof. |
-
-## Planned CLI upgrade
-
-**Not implemented:** `gw` without arguments currently prints help. The scoped next interface provides:
-
-- Guided home for the **current project**, with one obvious next action.
-- Setup wizard confirming agents and recommending CCE plus Graphify.
-- Download/prerequisite and file-change review before applying.
-- Update previews/diffs, customization preservation, conflicts and guarded recovery.
-- Actionable diagnostics and targeted repair.
-- Separate runtime, integration, context and activation status.
-- Real progress/cancellation; advanced logs/details on demand.
-- Shared wizard/headless operation logic with clean JSON and no-input/plain modes.
-
-First fix preservation defects, then deliver the operation/status layer, interface and exact-package terminal/host qualification. Existing commands remain available. Proposed `--no-input`/`--plain` flags are **not current supported flags**.
-
-The simulated concept passed 21 screen/state checks, including offline setup, invalid configuration, conflicts, cancellation and narrow layouts. That is concept validation, not real terminal execution.
 
 ## Development and qualification
 

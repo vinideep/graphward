@@ -135,6 +135,8 @@ Before any code edit, write `.graphward/reports/IMP-XXX-<summary>.md`. Call `ana
 
 ### 4. Implement the Change
 
+Before the first edit in strict mode, run `'/Users/vinithr/.nvm/versions/node/v22.16.0/bin/node' '/Users/vinithr/personal/AI/engineering-intelligence-OS/dist/cli/index.js' verify .` once for the starting state. Use the entry workflow's baseline result if it already ran for the same inputs. Record any baseline failures separately from post-edit failures.
+
 - Select the adaptive delivery mode inside the existing GraphWard workflow:
   - Standard Agile delivery for normal feature, bugfix, update, and refactor work
   - Adversarial delivery for auth, payment, public API, secrets, or compliance-sensitive work
@@ -175,13 +177,14 @@ Before any code edit, write `.graphward/reports/IMP-XXX-<summary>.md`. Call `ana
 - For `bugfix`: add a regression test reproducing the original issue
 - For `feature`: add unit tests and integration tests for the new behavior
 - For `architecture`/`security`: add boundary and negative-path tests
-- Run the project's test suite and record actual results
+- Use focused checks while editing and record actual results. Reserve full-suite runs for the baseline, final verification, or a separate run required by the project or delivery mode.
 
 ### 6. Validate
 
-- Run linters, type checks, and test suites available in the project
+- Run `'/Users/vinithr/.nvm/versions/node/v22.16.0/bin/node' '/Users/vinithr/personal/AI/engineering-intelligence-OS/dist/cli/index.js' verify .` once against the finished source and check inputs. Reuse the entry workflow's final result while those inputs match. Rerun after a relevant change or to confirm a repair.
+- Run applicable lint and type checks separately where the configured verifier lacks that coverage.
 - Use environmental backpressure: analyze failed diagnostics, fix, and rerun the relevant command until it passes or a blocker is recorded
-- Run `type-safety-engine` for typed projects or record why no type system applies
+- Use `type-safety-engine` for typed projects or record why no type system applies. Reuse current verifier output where it supplies the required type evidence.
 - Run `api-backward-compatibility-engine` when API, event, webhook, SDK, route, or schema contracts changed — it also captures/replays response snapshots when API behavior can be sampled
 - Run `database-migration-safety-engine` when schema, ORM model, migration, index, or data persistence contracts changed
 - Run `security-audit-engine` when auth/authz, secrets, cryptography, sessions, untrusted input, public endpoints, LLM/MCP trust boundaries, or dependencies change. Use deterministic scanners where available; report `unavailable` rather than inventing CVE, license, or maintenance claims. Unwaived high/critical findings block completion.
@@ -209,7 +212,8 @@ Missing mappings block the Done gate and must be copied into the CHG record as o
 
 ### 7. Incremental Sync & Session Continuity
 
-Call `sync_engineering_knowledge` after edits, then use `incremental-sync-engine` to update only the affected canonical prose and durable artifacts it flags:
+Reuse the entry workflow's sync result for this task when the affected files and sync inputs match. Call `sync_engineering_knowledge` after edits when a current result is missing. Use the prose and evidence steps of `incremental-sync-engine` to update only the affected canonical artifacts. Follow this workflow's tool schedule for sync and final validation.
+
 - Knowledge docs reflecting changed behavior
 - Memory entries if decisions/patterns changed
 - Context maps if module/service topology changed
@@ -218,7 +222,7 @@ Call `sync_engineering_knowledge` after edits, then use `incremental-sync-engine
 - AI-DLC lifecycle artifacts if state, plan, NFRs, ADRs, operations readiness, or unit discoveries changed
 - Agile artifacts if backlog, story status, acceptance criteria, Ready/Done gates, or retrospective learning changed
 
-Run `validate_change` after synchronization. Completion requires current graph/index evidence, re-derived claims, applicable deterministic gates, and explicit reporting of any unavailable provider or validation. Provider caches are disposable; GraphWard artifacts remain durable authority.
+Reuse the entry workflow's validation result if it already ran for the final inputs. Otherwise run `validate_change` once after synchronization. Use its safety registry results for completion. Rerun individual gates when their inputs change, when confirming a repair, or when a separate check is required. Completion requires current graph/index evidence, re-derived claims, applicable deterministic gates, and explicit reporting of any unavailable provider or validation. Provider caches are disposable; GraphWard artifacts remain durable authority.
 
 #### Adaptive Session Handoff Trigger
 - **Trigger**: When context window limits approach, work is paused across sessions, or task is transferred to another agent.

@@ -6,7 +6,7 @@
 | Field | Value |
 |---|---|
 | Phase | construction |
-| Stage | Validation complete: gw verify --full PASS; round-11 benchmark recorded in benchmark/ab-2026-11/REPORT.md; not committed |
+| Stage | Lean MCP profile, faster search and background setup indexing verified |
 | Active workflow | `graphward` |
 | Active hat | graphward |
 | Active unit | IMP-ab-2026-11-walk |
@@ -15,7 +15,7 @@
 ## Progress Breadcrumb
 
 ```
-AI-DLC: construction -> validation -> complete
+AI-DLC: construction -> lean-defaults -> verified
 ```
 
 ## Active Delivery
