@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+// Usage:
+//   node run.mjs prepare <scratchDir>                 # snapshot HEAD + build once
+//   node run.mjs one <scratchDir> <arm> <task> <rep>  # one headless run + grade
+// Arms: baseline (no GraphWard files, no MCP), graphward (full install: CLAUDE.md, skills,
+// hooks, MCP), graphward-nohooks (same minus Claude Code hooks).
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync, spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { TASKS } from "./tasks.mjs";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const CLAUDE = process.env.CLAUDE_BIN || "claude";
+const MODEL = process.env.AB_MODEL || "claude-sonnet-5-5";
+const BUDGET = process.env.AB_BUDGET || "4";
+const TIMEOUT_MS = Number(process.env.AB_TIMEOUT_MS || 25 * 60_000);
+const run = (cwd, cmd, args) => { const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${r.stderr}`); return r.stdout; };
+const GW_FILES = ["CLAUDE.md", "AGENTS.md", ".claude", ".graphward", ".agents", ".codex", ".mcp.json", ".gwignore"];
+
+function prepare(scratch) {
+  const base = path.join(scratch, "base");
+  rmSync(base, { recursive: true, force: true });
+  mkdirSync(base, { recursive: true });
+  const tar = path.join(scratch, "head.tar");
+  run(REPO, "git", ["archive", "--format=tar", "-o", tar, "HEAD"]);
+  run(base, "tar", ["-xf", tar]);
+  symlinkSync(path.join(REPO, "node_modules"), path.join(base, "node_modules"));
+  // .claude/ (skills, agents, hooks settings) is gitignored here, so git archive omits it.
+  cpSync(path.join(REPO, ".claude"), path.join(base, ".claude"), { recursive: true });
+  // HEAD's README version banner can lag package.json, which fails a repo test in every arm.
+  if (existsSync(path.join(base, "scripts/sync-readme-version.mjs"))) run(base, process.execPath, ["scripts/sync-readme-version.mjs"]);
+  run(base, process.execPath, ["scripts/build.mjs"]);
+  writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
+  console.log("prepared", base);
+}
+
+function applyArm(dir, arm) {
+  if (arm === "baseline") { for (const f of GW_FILES) rmSync(path.join(dir, f), { recursive: true, force: true }); return null; }
+  const mcpPath = path.join(dir, ".mcp.json");
+  const mcp = JSON.parse(readFileSync(mcpPath, "utf8"));
+  // Tooling runs from the original (unmodified) build; project root is the sandbox.
+  mcp.mcpServers.graphward.args = [path.join(REPO, "dist/mcp/cli.js"), dir];
+  writeFileSync(mcpPath, JSON.stringify(mcp, null, 2));
+  // AB_TASK_GATE=auto-low-risk mirrors the config new installs now seed (unset keeps the repo's own).
+  if (process.env.AB_TASK_GATE) {
+    const cp = path.join(dir, ".graphward/gw.config.json");
+    const c = JSON.parse(readFileSync(cp, "utf8")); c.hooks = { ...(c.hooks || {}), taskGate: process.env.AB_TASK_GATE }; writeFileSync(cp, JSON.stringify(c, null, 2));
+  }
+  // AB_STOP_VERIFY=auto: Stop runs affected tests itself; ship the regenerated guidance with it.
+  if (process.env.AB_STOP_VERIFY) {
+    const cp = path.join(dir, ".graphward/gw.config.json");
+    const c = JSON.parse(readFileSync(cp, "utf8")); c.hooks = { ...(c.hooks || {}), stopVerify: process.env.AB_STOP_VERIFY }; writeFileSync(cp, JSON.stringify(c, null, 2));
+    cpSync(path.join(REPO, "CLAUDE.md"), path.join(dir, "CLAUDE.md"));
+  }
+  // AB_PROMPT_CONTEXT=auto|off: the CCE + graph context pack added to the user's prompt.
+  if (process.env.AB_PROMPT_CONTEXT) {
+    const cp = path.join(dir, ".graphward/gw.config.json");
+    const c = JSON.parse(readFileSync(cp, "utf8")); c.hooks = { ...(c.hooks || {}), promptContext: process.env.AB_PROMPT_CONTEXT }; writeFileSync(cp, JSON.stringify(c, null, 2));
+  }
+  // AB_PROMPT_TRIAGE=auto|off: per-request lanes (answer / direct / clarify / confirm).
+  if (process.env.AB_PROMPT_TRIAGE) {
+    const cp = path.join(dir, ".graphward/gw.config.json");
+    const c = JSON.parse(readFileSync(cp, "utf8")); c.hooks = { ...(c.hooks || {}), promptTriage: process.env.AB_PROMPT_TRIAGE }; writeFileSync(cp, JSON.stringify(c, null, 2));
+  }
+  // AB_VERIFY_SCOPE=affected mirrors the verification scope new installs now seed.
+  if (process.env.AB_VERIFY_SCOPE) {
+    const cp = path.join(dir, ".graphward/gw.config.json");
+    const c = JSON.parse(readFileSync(cp, "utf8"));
+    c.hooks = { ...(c.hooks || {}), verifyScope: process.env.AB_VERIFY_SCOPE, affectedTestCommand: "npm run build && node --test --test-concurrency=1 {files}" };
+    writeFileSync(cp, JSON.stringify(c, null, 2));
+  }
+  // graphward-nopack: the full install with the prompt context pack switched off.
+  if (arm === "graphward-nopack") {
+    const cp = path.join(dir, ".graphward/gw.config.json");
+    const c = JSON.parse(readFileSync(cp, "utf8")); c.hooks = { ...(c.hooks || {}), promptContext: "off" }; writeFileSync(cp, JSON.stringify(c, null, 2));
+  }
+  if (arm === "graphward-nohooks") {
+    const sp = path.join(dir, ".claude/settings.json");
+    const s = JSON.parse(readFileSync(sp, "utf8")); delete s.hooks; writeFileSync(sp, JSON.stringify(s, null, 2));
+  }
+  return mcpPath;
+}
+
+async function one(scratch, arm, taskId, rep) {
+  const task = TASKS[taskId];
+  if (!task) throw new Error(`unknown task ${taskId}`);
+  const id = `${taskId}__${arm}__r${rep}`;
+  // AB_FIXED_DIR: every run uses one path, so a CCE index built there once (CCE indexes are bound
+  // to an absolute project path) can be reused. Runs must then be sequential (concurrency 1).
+  const dir = process.env.AB_FIXED_DIR ? path.join(scratch, "runs", "FIXED") : path.join(scratch, "runs", id);
+  const outDir = path.join(scratch, "results");
+  mkdirSync(outDir, { recursive: true });
+  rmSync(dir, { recursive: true, force: true });
+  cpSync(path.join(scratch, "base"), dir, { recursive: true, verbatimSymlinks: true });
+  const mcpPath = applyArm(dir, arm);
+  // A prebuilt CCE index and graph (AB_FIXED_DIR, or AB_REUSE_INDEX now that indexes relocate),
+  // as an initialized project or a CI cache restore would have them.
+  const reuse = process.env.AB_FIXED_DIR || process.env.AB_REUSE_INDEX;
+  const cacheRoot = process.env.AB_CACHE_DIR || scratch;
+  const cceCache = path.join(cacheRoot, "cce-cache");
+  if (reuse && arm !== "baseline" && existsSync(cceCache)) cpSync(cceCache, path.join(dir, ".graphward/providers/cce"), { recursive: true });
+  const graphCache = path.join(cacheRoot, "graph-cache");
+  if (reuse && arm !== "baseline" && existsSync(graphCache)) cpSync(graphCache, path.join(dir, ".graphward/graph"), { recursive: true });
+  if (task.setup) { task.setup(dir); run(dir, process.execPath, ["scripts/build.mjs"]); }
+  run(dir, "git", ["init", "-q"]);
+  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
+  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", "snapshot"]);
+
+  // The full GraphWard arm needs session persistence so a simulated user can paste the
+  // task-contract approval challenge as a second prompt (what a human does interactively).
+  const persist = arm === "graphward" || arm === "graphward-nopack";
+  const common = ["--model", MODEL, "--output-format", "stream-json", "--verbose",
+    "--permission-mode", "bypassPermissions", "--setting-sources", "project,local",
+    "--strict-mcp-config", "--max-budget-usd", BUDGET];
+  if (!persist) common.push("--no-session-persistence");
+  if (mcpPath) common.push("--mcp-config", mcpPath);
+  const invoke = (args) => new Promise((resolve) => {
+    const child = spawn(CLAUDE, args, { cwd: dir, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "ab-bench" } });
+    let out = "", err = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { err += d; });
+    const timer = setTimeout(() => child.kill("SIGTERM"), TIMEOUT_MS);
+    child.on("close", (code) => { clearTimeout(timer); resolve({ out, err, code }); });
+  });
+  const parse = (out) => out.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const started = Date.now();
+  const stream = await invoke(["-p", task.prompt, ...common]);
+  let events = parse(stream.out);
+  const results = [events.findLast((e) => e.type === "result") || {}];
+  let prompts = 1;
+  const MAX_APPROVALS = 2;
+  while (persist && prompts <= MAX_APPROVALS) {
+    const last = results.at(-1);
+    const text = String(last.result || "");
+    const challenge = /Approve GraphWard task [0-9a-f-]{36} revision \d+ [0-9a-f]{64}/.exec(text) || /Accept reduced context for GraphWard task [0-9a-f-]{36} [0-9a-f]{64} generation [0-9a-f]{64}/.exec(text);
+    if (!challenge || !last.session_id) break;
+    const next = await invoke(["-p", challenge[0], "--resume", last.session_id, ...common]);
+    stream.out += next.out; stream.err += next.err; stream.code = next.code;
+    const ev = parse(next.out); events = events.concat(ev);
+    results.push(ev.findLast((e) => e.type === "result") || {});
+    prompts++;
+  }
+  const wallMs = Date.now() - started;
+  writeFileSync(path.join(outDir, `${id}.stream.jsonl`), stream.out);
+  const sumUsage = (k) => results.reduce((a, r) => a + (r.usage?.[k] || 0), 0);
+  const result = {
+    ...results.at(-1),
+    num_turns: results.reduce((a, r) => a + (r.num_turns || 0), 0),
+    total_cost_usd: results.reduce((a, r) => a + (r.total_cost_usd || 0), 0),
+    duration_ms: results.reduce((a, r) => a + (r.duration_ms || 0), 0),
+    usage: Object.fromEntries(["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].map((k) => [k, sumUsage(k)])),
+  };
+  const toolUses = [];
+  const hookBlocks = [];
+  for (const e of events) {
+    if (e.type === "assistant") for (const c of e.message?.content || []) if (c.type === "tool_use") toolUses.push(c.name);
+    if (e.type === "user") for (const c of e.message?.content || []) if (c.type === "tool_result" && c.is_error && /hook|GraphWard|task contract/i.test(JSON.stringify(c.content))) hookBlocks.push(String(typeof c.content === "string" ? c.content : JSON.stringify(c.content)).slice(0, 200));
+  }
+  const toolCounts = toolUses.reduce((a, n) => ({ ...a, [n]: (a[n] || 0) + 1 }), {});
+  let grade;
+  try { grade = task.grade(dir, result.result || ""); } catch (e) { grade = { pass: false, score: 0, detail: `grader error: ${e.message}` }; }
+  const record = {
+    id, arm, task: taskId, rep: Number(rep), model: MODEL, exitCode: stream.code, prompts,
+    subtype: result.subtype ?? null, isError: result.is_error ?? null,
+    numTurns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null,
+    durationMs: result.duration_ms ?? null, wallMs, usage: result.usage ?? null,
+    toolCalls: toolUses.length, toolCounts,
+    mcpCalls: toolUses.filter((n) => n.startsWith("mcp__")).length,
+    hookBlocks: hookBlocks.length, hookBlockSamples: hookBlocks.slice(0, 3),
+    grade, finalTextTail: String(result.result || "").slice(-600), stderrTail: stream.err.slice(-400),
+  };
+  writeFileSync(path.join(outDir, `${id}.json`), JSON.stringify(record, null, 2));
+  console.log(JSON.stringify({ id, prompts, pass: grade.pass, score: grade.score, turns: record.numTurns, cost: record.costUsd, tools: record.toolCalls, mcp: record.mcpCalls, hookBlocks: record.hookBlocks }));
+}
+
+const [cmd, scratch, ...rest] = process.argv.slice(2);
+if (cmd === "prepare") prepare(scratch);
+else if (cmd === "one") await one(scratch, ...rest);
+else { console.error("usage: run.mjs prepare|one <scratch> [arm task rep]"); process.exit(1); }

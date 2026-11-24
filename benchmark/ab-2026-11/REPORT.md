@@ -1,0 +1,442 @@
+# GraphWard A/B benchmark — 2026-11
+
+**Question:** does a coding agent finish real tasks on this repo in fewer prompts, with fewer tokens and higher accuracy, *with* GraphWard than *without* it?
+
+## Setup
+
+| | |
+|---|---|
+| Codebase | This repository (`graphward` 1.3.6, HEAD `87ebaff`), ~650 tracked files, TypeScript |
+| Agent | Claude Code headless (`claude -p`), model `claude-sonnet-5-5`, `bypassPermissions`, `--setting-sources project,local`, `--strict-mcp-config` (no user plugins/MCP leak into either arm) |
+| Isolation | Each run gets a fresh copy of `git archive HEAD` (+ the gitignored `.claude/` install) in a disposable sandbox with its own git repo |
+| Grading | Hidden checks run after the agent exits: ground-truth file lists, `npm run build`, targeted `node --test` suites, CLI exit-code probes. Agents never see the graders |
+| Prompts | Identical across arms; they never mention GraphWard |
+
+**Arms**
+
+| Arm | What the agent gets |
+|---|---|
+| `baseline` | No GraphWard files at all (`CLAUDE.md`, `.claude/`, `.graphward/`, `.mcp.json`… removed), no MCP |
+| `graphward` | Full install: `CLAUDE.md`, 64 skills, 15 agents, hooks (task gate, Stop verification), GraphWard MCP server (31 tools), committed `.graphward/` intelligence. When the agent ends by asking for approval, the harness pastes the exact challenge as the next user prompt (what a human does) — up to 2 extra prompts |
+| `graphward-nohooks` | Same as `graphward` but with Claude Code hooks removed (intelligence + MCP + instructions only) |
+
+**Tasks**
+
+| ID | Kind | Prompt (summary) | Pass criteria |
+|---|---|---|---|
+| `t1_impact` | impact question | List every src/test file that imports/calls `computeFreshness`/`writeFreshnessReport` | Exact file set (F1 = 1), no files modified |
+| `t2_bugfix` | localize + fix | Symptom-only bug report; a real bug was planted in the drift-decision logic (comment removed so it is not a give-away) | Build + `freshness` and `brief-freshness` tests pass |
+| `t3_rename` | multi-file refactor | Rename `readRecords` → `readVerificationRecords` everywhere, keep deprecated alias | Build, no leftovers, export + alias present, `verify` tests pass |
+| `t4_feature` | CLI feature | Add `gw freshness --fail-on-stale` (exit 2 unless "Proceed", JSON mode too, help text) | 6 behavioural probes on fixture repos + tests |
+
+## Results — before the fixes (GraphWard as shipped at `87ebaff`)
+
+| Arm | Runs | Pass rate | Mean score | Prompts | Turns | Tool calls | MCP calls | Hook blocks | Cost/run | Total tokens/run |
+|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | 6 | **100%** | 1.00 | 1.0 | 5.3 | 7.7 | 0 | 0 | $0.099 | 175k |
+| graphward (full) | 5 | **40%** | 0.52 | 1.2 | 7.2 | 6.0 | 1.4 | 1.0 | $0.135 | 260k |
+| graphward-nohooks | 6 | **100%** | 1.00 | 1.0 | 7.0 | 8.2 | 0 | — | $0.116 | 241k |
+
+Per task:
+
+| Task | baseline | graphward (full) | graphward-nohooks |
+|---|---|---|---|
+| t1 impact question | ✅✅ $0.056 | ✅✅ $0.063 | ✅✅ $0.067 |
+| t2 bug fix | ✅✅ $0.080 | ❌ blocked by task gate, asked user to approve | ✅✅ $0.098 |
+| t3 rename | ✅ $0.129 | ❌ blocked by task gate, asked user to approve | ✅ $0.155 |
+| t4 feature | ✅ $0.192 | ❌ **still blocked after the user approved** (2 prompts, 3 hook blocks, $0.35) | ✅ $0.208 |
+
+What the traces show:
+
+1. **The full install could not complete a single edit task.** In every edit run the agent had already found the right fix (t2: correct one-line diagnosis in 4 tool calls), then the PreToolUse gate denied the edit and the agent stopped to ask the user to paste an approval challenge.
+2. **Even after approval, a fresh clone stayed blocked.** `prepare_task_context` returned `blocked`: the CCE index for this repo takes ~4 minutes, preparation's deadline is 120 s, the deadline *killed* the indexer and discarded its progress, and status became `blocked` even though GraphWard's own native retrieval fallback was active. Every retry restarted from zero — a fresh clone could never become ready.
+3. **Feature tasks needed a third prompt.** After approval, readiness added "Every new feature requires a requirements discussion" — a rule checked only *after* the user had already approved the displayed scope, forcing a new revision and a new approval.
+4. **Agents did not use the intelligence for retrieval.** The MCP server was connected in every GraphWard run; the only MCP calls were the gate's own (`propose_task_contract`, `prepare_task_context`, `get_task_readiness`). Retrieval was `grep`/`sed`, identical to baseline. On this repo `grep` is already optimal for t1 (2 tool calls, perfect F1), so the knowledge base gave no measurable accuracy gain.
+5. **Fixed overhead is paid on every request.** `CLAUDE.md` + routing ≈ 1.8k tokens, MCP tool schemas ≈ 4.7k tokens (31 tools; largest: `evaluate_experiment_step` 1.9 KB, `propose_task_contract` 1.6 KB). PreToolUse hook ≈ 0.3 s per tool call, SessionStart ≈ 2.3 s.
+6. **Response noise.** A real `prepare_task_context` response carried 263 unknowns (230+ "Import target excluded by project policy" lines for `../dist/*.d.ts` test imports) — about 6k tokens of output with no decision value.
+7. **Verification cost.** `gw verify .` ran the entire 563 s test suite to certify four benchmark scripts; agents told "make sure tests pass" also ran the full suite, which dominates wall time (≈1,000 s per edit run in every arm).
+
+Reading the numbers honestly: on this repository and these tasks, **GraphWard as shipped made the agent strictly worse** (fewer successes, more tokens, more prompts). Without hooks it was neutral-to-slightly-negative (same accuracy, +17% cost from the larger context). The value GraphWard is designed to add — impact analysis, affected tests, verified context — was never reached because the gate blocked the work first.
+
+## Fixes made in this change
+
+| # | Problem (evidence) | Fix | Files |
+|---|---|---|---|
+| 1 | Fresh clone permanently `blocked` (finding 2) | Deadline/provider gaps under `providers.policy=auto` are coverage *notes* (status `ready`) — native graph + scoped retrieval cover them; `requireProviders: true` still blocks | `src/context/preparation.ts` |
+| 2 | CCE never finishes within 120 s (finding 2) | Missing/stale CCE index is built by a detached, single-flight background job (`gw providers index cce`), marker `.graphward/providers/cce/background.json`; preparation waits ≤45 s so small repos still get CCE immediately; the next preparation finds it current | `src/providers/cce.ts`, `src/context/preparation.ts`, `src/cli/index.ts` |
+| 3 | Extra "reduced coverage" decision prompt for provider fallback | Provider-only gaps no longer set `requiresDecision`; graph failures/stale graph still do; oversized in-scope files still do | `src/context/preparation.ts` |
+| 4 | Feature rule raised only after approval (finding 3) | Moved to proposal time as an `advisories` entry; approval of the displayed scope is no longer invalidated | `src/aidlc/task-contract.ts` |
+| 5 | Every task needs an approval round-trip (finding 1) | New `hooks.taskGate`: `auto-low-risk` (seeded for **new installs**) confirms a **fix/chore** contract with ≤6 non-sensitive scope entries and answered questions from the user's own prompt observed by the UserPromptSubmit hook (assurance `prompt-derived`, prompt kept in gitignored `.hooks-state/`). Features, refactors, broad (`**`) or sensitive scopes (auth, secrets, migrations, deploy/infra, `.github`, `.claude`, lockfiles, settings) and unobserved sessions still need explicit approval. Unset = `confirm` (existing behaviour); switching back to `confirm` revokes prompt-derived confirmations | `src/aidlc/task-contract.ts`, `src/hooks/index.ts` |
+| 6 | 6k-token unknown lists (finding 6) | `compactUnknowns`: location-specific repeats collapse to one counted line, scope-relevant notes first, capped at 12 | `src/mcp/compact-report.ts`, `src/mcp/consolidated.ts` |
+| 7 | Read-only discovery denied (`find … \| xargs wc -l`, `claude --version`) | `xargs` is read-only when its inner command is (interactive/arg-file flags excluded); `claude`/`codex` version probes | `src/hooks/index.ts` |
+
+Regression tests: `test/benchmark-friction-fixes.test.mjs` (12 tests).
+
+Real-provider check on a fresh clone of this repo: preparation went from `blocked` after 143 s to **`ready`** with the note "CCE index is being built in the background", the indexer kept running past the deadline, and a later preparation reported CCE `current`.
+
+A second issue surfaced while re-running: the context pack (`getEngineeringContext`) set `requiresDecision` whenever CCE fallback was used, re-adding the "Accept reduced context" prompt that preparation no longer requires. Fixed the same way (fallback stays disclosed in `unknowns` and lowers confidence; only a stale graph needs a decision) in `src/context/orchestrator.ts`. Two more small fixes: hooks now resolve the project root to the nearest GraphWard install above `cwd` (an agent that `cd`s into a subfolder made Stop ignore a passing `gw verify`), and "Provider policy changed" is no longer reported when no preparation exists yet.
+
+## Results — after the fixes
+
+Same snapshot, same prompts, same model. The `graphward` arm runs with `hooks.taskGate = "auto-low-risk"` (what new installs now get). Baseline and no-hooks arms have 2 runs per task.
+
+| Arm | Runs | Pass rate | Prompts | Tool calls | Cost/run (mean) | Cost/run (median) | Total tokens/run | Wall s/run |
+|---|---|---|---|---|---|---|---|---|
+| baseline | 8 | **100%** | 1.00 | 10.0 | $0.127 | $0.105 | 187k | 543 |
+| graphward-nohooks | 8 | **100%** | 1.00 | 9.5 | $0.134 | $0.127 | 210k | 383 |
+| graphward **before** | 5 | **40%** | 1.20 | 6.0 | $0.135 | $0.094 | 260k | 84 |
+| graphward **after** | 8 | **88%** | 1.50 | 27.5 | $0.346 | $0.153 (7 runs with a recorded cost) | 486k | 1,127 |
+
+Per task, full GraphWard before → after:
+
+| Task | Before | After | Prompts after | Notes |
+|---|---|---|---|---|
+| t1 impact question | ✅✅ | ✅✅ | 1 | Unchanged; `grep` answers it in 2 tool calls in every arm |
+| t2 bug fix | ❌ (blocked) | ✅ ❌ | 1 | r1: prompt-derived approval, edit, verify, pass. r2: hit the 25 min harness timeout while waiting on full-suite verification under parallel load (cost unrecorded) |
+| t3 rename | ❌ (blocked) | ✅✅ | 2 | Agent classified it as `refactor`, which still needs explicit approval by design. r2 cost $1.91: ~25 polls of a long-running full test suite |
+| t4 feature | ❌ (blocked even after approval) | ✅✅ | 2 | Features need one approval by design; no longer a third prompt |
+
+### Conclusions
+
+- **The fixes turned full GraphWard from net-harmful into working**: edit-task success 0/4 → 5/6, a fresh clone is usable on the first try, and bug fixes now need no extra prompt.
+- **It still does not beat the plain agent on this repo.** Baseline and no-hooks are 100% at about a third of the cost. The remaining gap is almost entirely **verification cost, not intelligence**: the Stop hook requires a passing `gw verify`, which runs the full ~5–10 min suite (15 min cap; 25 min under load). Agents then poll it, and every poll re-reads ~50k tokens of cached context. Most of the after-fix cost and wall time is this one mechanism.
+- **The intelligence layer was not used for retrieval** in any run (0 retrieval MCP calls, before or after). On a repo where `grep` finds every caller in 2 calls, the knowledge base adds context weight (+12–17% tokens without hooks) but no accuracy. Its value is likely to show only on larger or less greppable codebases (dynamic dispatch, cross-language, many packages). That is untested here.
+
+### Recommended next steps (ranked by measured impact)
+
+1. **Impact-scoped verification** (`src/verify`, `src/hooks` Stop): accept a passing record from the graph's affected tests instead of the full suite, with the full suite left to CI or `gw verify --full`. Expected effect: most of the after-fix cost and ~20 min/task wall time.
+2. **Fix test→source graph edges** (`src/graph/parsers/imports.ts`): tests import `../dist/*.js`, which resolves to policy-excluded `.d.ts`, so the graph maps **no tests** to source (`testsToRun: []`, 200+ "excluded import" unknowns). Mapping `dist/X.{js,d.ts}` → `src/X.ts` via `tsconfig` `outDir`/`rootDir` makes #1 possible and fixes impact accuracy.
+3. **Tell agents not to poll long checks.** The Stop hook message could say "verification is running; wait for the completion notification". In the $1.91 run, polling burned ~1.3M cached tokens.
+4. **Let a narrow rename/refactor qualify for prompt-derived approval** when its scope is ≤6 non-sensitive entries (it was the only extra prompt left besides features). This is a policy decision for you.
+5. **Shrink fixed context.** The 31 MCP tool schemas (~4.7k tokens) and `CLAUDE.md` + routing (~1.8k) are sent on every request. Expose a 6–8 tool core by default and put the rest behind `providers expose`.
+6. **Measure on a repo where retrieval is hard** (multi-package, dynamic registration) before claiming accuracy gains; reuse this harness (`AB_ARMS`, `AB_TASK_GATE`, `AB_MODEL`).
+7. **Refresh the 18 knowledge-base documents** flagged stale by `sync_engineering_knowledge` after this change (prose needs model synthesis).
+
+## Round 2 — affected-test verification and test→source graph links
+
+Next steps #1–#3 above were implemented in a second change:
+
+| # | Problem (evidence) | Fix | Files |
+|---|---|---|---|
+| 8 | The graph linked **no** test to source: tests import `../dist/x.js` → policy-excluded `dist/x.d.ts` (230+ "excluded import" unknowns) | Imports resolving into the TypeScript `outDir` map back to the existing, policy-approved `rootDir` source (fallback `dist|build` → `src`). Excluded-import unknowns 230+ → 7; verified derived claims 610 → **858** | `src/graph/parsers/imports.ts` |
+| 9 | Every edit paid for the full 5–10 min suite (round 1 finding) | `hooks.verifyScope: "affected"` (seeded for new installs, enabled in this repo): `gw verify` replaces the test command with tests reachable through **runtime imports within 2 hops** (`hooks.affectedTestDepth`), run via `hooks.affectedTestCommand` (`{files}`) or a detected `node --test`/vitest/jest runner. The record satisfies the Stop gate only when **every** changed source file maps to ≥1 selected test and every non-test required check still ran; any unmapped source file or manifest/compiler-config change runs the full baseline and says why. Files the project's policy excludes are reported instead of forcing a full run. `gw verify --full` is unchanged | `src/verify/impact.ts`, `src/verify/index.ts`, `src/cli/index.ts`, `src/hooks/index.ts` |
+| 10 | **Pre-existing:** a `gw verify` launched inside a Node test process inherited `NODE_TEST_CONTEXT`; a nested `node --test` then *skipped every file and exited 0* — a pass that ran nothing | Verification commands run without `NODE_TEST_CONTEXT` | `src/verify/index.ts` |
+| 11 | Agents polled long checks (the $1.91 run) | Stop message: run `gw verify` once, wait for completion, do not poll or restart | `src/hooks/index.ts` |
+
+Regression tests: `test/affected-verification.test.mjs` (10 tests, including a deliberately broken unrelated test that would fail any run that is not actually narrowed).
+
+On this repo: an unbounded walk selected 83/84 test files for any change (hub modules), the depth-2 runtime-import walk selects 12–17 for a single-file change and 41 for this 13-source-file change set; `gw verify` took **95 s instead of 136 s** for it and the Stop gate accepted the record.
+
+### Results by version (same tasks, same model)
+
+| Version | Runs | Pass rate | Edit tasks passed | Prompts | Median cost/run | Mean cost/run | Median wall time |
+|---|---|---|---|---|---|---|---|
+| baseline (no GraphWard) | 8 | 100% | 6/6 | 1.00 | $0.105 | $0.127 | 423 s |
+| graphward-nohooks | 8 | 100% | 6/6 | 1.00 | $0.127 | $0.134 | 170 s |
+| GraphWard v0 (as shipped) | 5 | 40% | **0/3** | 1.20 | $0.094 | $0.135 | 25 s (stopped early) |
+| GraphWard v1 (gate fixes) | 8 | 88% | 5/6 | 1.50 | $0.153 | $0.395 | 1,501 s |
+| GraphWard v2 (+ affected verify, graph links) | 8 | **100%** | **6/6** | 1.38 | $0.280 | $0.468 | **535 s** |
+
+Median cost per edit task: bug fix baseline $0.08 / v2 $0.24 · rename $0.15 / $0.36 · feature $0.22 / $1.21.
+
+**What v2 changed:** full GraphWard now matches the plain agent's accuracy (6/6) and median wall time fell 64% vs v1. **What it did not change:** cost is still 2–3× baseline. In both expensive runs ($1.87 feature, $0.56 feature) the agent again *polled* a long full-suite run it had started itself (~30 `ps … | tail` loops, 8.3M cached tokens re-read) despite the new Stop message, and chased a failure from this snapshot's stale README version banner (HEAD's README says 1.3.4, `package.json` says 1.3.6), which GraphWard's verification gate turns into a blocker while baseline agents simply report it. One agent also ran `pkill -f run-tests.mjs`, which kills *other sandboxes'* runs — a parallel-harness artifact.
+
+### Next steps after round 2 (ranked)
+
+1. **Let the Stop hook run affected verification itself** when it is bounded (e.g. ≤ 2–3 min) instead of instructing the agent. Verification then costs zero model tokens and cannot be polled; on failure the hook returns only the failing tail. This targets the dominant remaining cost directly.
+2. **Do not trust the agent-chosen `kind` for prompt-derived approval.** In one run the agent filed a feature as `chore` and was auto-approved. Require the request classifier (`assessPromptClarity`/intent) to agree before `auto-low-risk` applies.
+3. **Allow narrow renames/refactors** (≤6 non-sensitive scope entries) under `auto-low-risk` — the only remaining legitimate extra prompt on edit tasks (policy decision).
+4. **Benchmark hygiene:** sync the README banner when preparing the snapshot, serialize runs or isolate process namespaces so one agent's `pkill` cannot hit another sandbox, and raise n beyond 2 per task before drawing cost conclusions (single runs swing cost 5–10×).
+5. Shrink fixed context (31 MCP tool schemas ≈ 4.7k tokens per request), refresh the 18 stale knowledge-base documents, and measure on a repo where retrieval is genuinely hard.
+
+## Round 3 — the Stop hook verifies by itself
+
+Round 2's remaining cost was agents running and polling test suites to satisfy GraphWard. Round 3 removes the agent from that loop:
+
+| # | Fix | Files |
+|---|---|---|
+| 12 | `hooks.stopVerify: "auto"` (seeded for new installs, enabled here): when no passing record covers the change, the Claude Code Stop hook plans an affected run and executes it itself within `hooks.stopVerifyTimeoutMs` (default 240 s). Pass → Stop allowed silently. Fail → Stop blocked with the failing command and its last 14 lines, plus "fix it and finish again; you do not need to run the suite". Unchanged failing bytes are not re-run. A change that needs the full suite falls back to the old instruction; **the hook never runs the full suite**. Hosts with 30 s hook limits (Codex, Antigravity) keep the instruct behaviour | `src/hooks/index.ts`, `src/verify/index.ts` (`planAffectedRun`, `affectedOnly`) |
+| 13 | Claude Code's default 60 s hook timeout would kill that run | Stop hook rendered with `timeout: 300` (`STOP_HOOK_TIMEOUT_SECONDS`); this repo's `.claude/settings.json` updated to the rendered output | `src/hooks/index.ts`, `.claude/settings.json` |
+| 14 | Generated guidance told agents to run the full checks themselves | `CLAUDE.md`/`AGENTS.md` text: under `stopVerify: auto`, just finish and fix what Stop reports; otherwise run `gw verify .` once and wait, do not poll | `src/adapters/index.ts`, `CLAUDE.md` |
+| 15 | A graph rewritten by another GraphWard build (here: this repo's own test suite regenerating `.graphward/graph` with the snapshot's old code) lost test→source edges, so a mapped change looked unmapped and fell back to the full suite (333 s) | The planner rebuilds the graph once with the current runtime before declaring a change unmapped | `src/verify/index.ts` |
+
+Regression tests: 6 more in `test/affected-verification.test.mjs` (16 total). They cover in-hook pass, in-hook failure without re-run, never running the full suite in the hook, host/flag gating, the rendered timeout, and stale-graph recovery.
+
+Benchmark hygiene for this round: the snapshot's README version banner is synced at prepare time, and the plain agent was re-run on the **same** snapshot, so baseline and GraphWard v3 are a like-for-like comparison. One GraphWard run that started before fix #15 was superseded and re-run.
+
+### Results — edit tasks (t2 bug fix, t3 rename, t4 feature), 2 runs each
+
+| Version | Edit runs passed | Prompts | Mean cost | Median cost | Worst run | Median tokens | Median wall time |
+|---|---|---|---|---|---|---|---|
+| **baseline v3** (same snapshot) | 6/6 | 1.00 | **$0.120** | $0.116 | $0.18 | 166k | 120 s |
+| GraphWard v0 (as shipped) | **0/3** | 1.33 | $0.182 | $0.105 | $0.35 | 276k | 33 s (stopped early) |
+| GraphWard v1 (gate fixes) | 5/6 | 1.67 | $0.527 | $0.175 | $1.91 | 404k | 1,513 s |
+| GraphWard v2 (+ affected verify) | 6/6 | 1.50 | $0.603 | $0.382 | $1.87 | 1,303k | 766 s |
+| **GraphWard v3** (+ Stop verifies itself) | **6/6** | 1.67 | **$0.298** | $0.263 | **$0.43** | 497k | **379 s** |
+
+Per task (cost, wall time, prompts, per run): bug fix baseline $0.09/$0.09, 26 s, 1 prompt vs GraphWard $0.16/$0.28, 209–790 s, 1 prompt · rename $0.06/$0.14 vs $0.24/$0.24, 2 prompts · feature $0.15/$0.18 vs $0.43/$0.43, 2 prompts.
+
+In the inspected run, the only verification record was the hook's own (affected mode, 11 test files, 80 s). The agent ran just its two targeted test files and never ran `gw verify` or the full suite.
+
+### Where GraphWard stands now
+
+- **Accuracy:** parity with the plain agent (6/6) on every version since v2. On this repo and these tasks GraphWard does not make the agent *more* accurate; the tasks are greppable and the plain agent already gets them right.
+- **Cost:** v3 halves v2's mean cost and removes the $1.8 tail, but it is still **~2.5× the plain agent**. What remains is structural:
+  1. **Gate round-trips.** Every edit run makes 2–4 extra tool calls (blocked edit → `ToolSearch` → `propose_task_contract` → `prepare_task_context`), and each turn re-reads the context.
+  2. **Approval prompts** for refactors and features (1.67 prompts on average). Bug fixes are 1.
+  3. **Fixed context per request:** about 6.5k tokens of `CLAUDE.md`, routing and 31 MCP tool schemas.
+  4. **A verification turn after Stop.** The run finishes only after the hook's 1–2 minute test run, which is wall time but no model tokens.
+- **Value delivered that the plain agent lacks:** every GraphWard change ends with a hash-bound passing verification record. The task contract records what was approved and why, and the graph now maps tests to source (858 verified claims). The plain agent produces none of that. Whether it is worth roughly $0.18 more per task depends on how much a team values enforced verification and an audit trail.
+
+### Next steps after round 3 (ranked by remaining cost)
+
+1. **Pre-bind the task contract from the observed prompt** for fix/chore requests. The UserPromptSubmit hook can propose a narrow contract and prepare context before the agent's first edit, removing the blocked-edit → `ToolSearch` → propose → prepare round-trip (about 4 turns per task).
+2. **Cut fixed context:** expose about 6 core MCP tools by default (31 today, ~4.7k tokens of schemas) and trim `CLAUDE.md`/routing text.
+3. **Do not trust the agent-chosen `kind`** for prompt-derived approval (round 2: a feature was filed as `chore`). Make the request classifier agree.
+4. **Decide the approval policy for narrow renames/refactors** (the remaining extra prompt on t3).
+5. Raise n, and measure on a repository where retrieval is genuinely hard, before claiming accuracy benefits. Refresh the 18 stale knowledge-base documents.
+
+## Round 4 — no gate round-trip for bug fixes
+
+| # | Fix | Files |
+|---|---|---|
+| 16 | **Lazy prompt-derived contract.** Under `taskGate: auto-low-risk`, when an edit is blocked only because no contract exists and the session's observed user prompt classifies as a bug fix or trivial chore, PreToolUse creates the contract itself: kind from the classifier, scope = the edited files. It prepares context on a fast path and lets the edit through. Later edits widen a prompt-derived scope up to 6 non-sensitive entries; an explicitly approved contract is never widened | `src/aidlc/task-contract.ts` (`autoScopeForEdit`), `src/hooks/index.ts` |
+| 17 | Bash edits had no target paths | `inPlaceEditTargets`: `sed -i`/`perl -pi` with explicit file operands, all other segments read-only (redirects, `w` commands, `-f` scripts and heredocs are refused) | `src/hooks/index.ts` |
+| 18 | The agent chose `kind` (a feature was filed as `chore` and auto-approved) | Prompt-derived confirmation now needs the request classifier's reading of the **user's** prompt to match: `bug` → fix, `simple`/`bug` → chore, intent must be `mutate` | `src/aidlc/task-contract.ts`, `src/context/orchestrator.ts` (`classifyRequest`) |
+| 19 | Auto-confirmed proposals still needed a separate `prepare_task_context` call | `propose_task_contract` prepares and binds in the same call when prompt-derived | `src/mcp/consolidated.ts` |
+| 20 | Hook-time preparation must fit the 60 s PreToolUse limit | `prepareTaskContext({ deferProviders })`: CCE rebuild left to the background job, stale Graphify left as a note, native graph only | `src/context/preparation.ts` |
+| 21 | The Stop instruction said "long timeout **or background job**"; agents backgrounded the suite and polled it | Stop message: run once **in the foreground** with a long timeout; do not background, poll or restart | `src/hooks/index.ts` |
+
+Regression tests: `test/lazy-scope.test.mjs` (10 tests).
+
+### Results (same snapshot as the v3 plain-agent runs)
+
+| | Edit runs passed | Prompts | Mean cost | Median cost | Tool calls | Hook blocks |
+|---|---|---|---|---|---|---|
+| baseline | 6/6 | 1.00 | $0.120 | $0.116 | 9.2 | 0 |
+| GraphWard v3 | 6/6 | 1.67 | $0.298 | $0.263 | 15.8 | 1.7 |
+| GraphWard v4 | 6/6 | 1.67 | $0.521 | $0.336 | 20.2 | 1.3 |
+
+| Task | baseline | GraphWard v3 | GraphWard v4 |
+|---|---|---|---|
+| **bug fix** (the task this round targets) | $0.09 / $0.09, 8 tools | $0.16 / $0.28, 14–21 tools | **$0.10 / $0.13, 7–10 tools** |
+| rename (needs approval by policy) | $0.06 / $0.14 | $0.24 / $0.24 | $0.26 / **$1.73** |
+| feature (needs approval by policy) | $0.15 / $0.18 | $0.43 / $0.43 | $0.41 / $0.49 |
+
+**The bug fix is now at parity with the plain agent.** In one run the agent went straight to the edit with **0 GraphWard calls and 0 hook blocks**: the hook scoped the contract, and Stop verified the affected tests. Rename and feature are unchanged by design. The v4 mean is driven by one rename run ($1.73): after the approval prompt, the agent started its own test run in the background and polled it about 30 times. Fix #21 addresses the wording that invited this; the identical phrase in generated `CLAUDE.md` (from `src/adapters/index.ts`) still needs the same change.
+
+## Does GraphWard reduce re-reading the codebase? (CCE / Graphify)
+
+Measured from the v3 + v4 traces, per edit-task run:
+
+| | Plain agent | GraphWard |
+|---|---|---|
+| Code read via grep/sed/cat/Read | ~2.4k tokens (8 calls) | ~2.7k tokens (9 calls) |
+| CCE/Graphify retrieval calls (`get_engineering_context`, `find_symbol`, `who_calls`, …) | 0 | **0** |
+| New context per run (system prompt, tools, `CLAUDE.md`, hook messages) | 15.7k | 24.5k |
+| Context **re-read** across turns (cached input) | **357k** | **690k** |
+
+Agents are not re-reading the codebase. They grep precisely, and code is under 1% of tokens. The dominant cost is the **conversation re-read on every turn**: the system prompt, tool schemas, `CLAUDE.md` and history. CCE and Graphify can only shrink the ~2.4k code slice on these tasks, and no agent called them. Meanwhile GraphWard's own fixed context (31 MCP tool schemas ≈ 4.7k tokens plus instructions) rides along on every turn and roughly doubles the re-read volume. On this kind of task the levers are **fewer turns** (rounds 3–4) and a **smaller fixed prefix**. CCE/Graphify can only pay off on exploration-heavy work, where an agent would otherwise open many files. None of these four tasks tests that.
+
+### Next steps after round 4 (ranked)
+
+1. **Shrink the fixed per-turn prefix.** Expose about 6 core MCP tools by default (31 today), defer the rest behind `providers expose`, and trim `CLAUDE.md`/routing. Every turn of every task pays this.
+2. **Put CCE/Graphify where agents already look:** inject a compact, budgeted context pack (top CCE spans + direct callers/tests from the graph) into the `UserPromptSubmit` hook output for mutate requests, so agents get the relevant code without a tool call. Then **benchmark exploration-heavy tasks** ("where is X enforced?", cross-module changes, an unfamiliar larger repo) where retrieval should beat grep.
+3. Change the generated `CLAUDE.md` wording to "foreground, long timeout" (`src/adapters/index.ts`).
+4. Decide whether narrow renames and refactors may be prompt-derived (the remaining extra prompt and the remaining outlier).
+5. Fix claim reporting that labels claims about files outside the task's scope as "refuted"; refresh the 18 stale knowledge-base documents; raise n.
+
+## Round 5 — make CCE and Graphify actually earn their keep
+
+**Correction to round 4:** GraphWard's fixed prefix is ~2k tokens (first-turn prompt 32.4k vs 30.4k), not ~6.5k. Claude Code defers MCP tool schemas (agents load them with `ToolSearch`), so the 31 tools cost names only. Trimming that prefix would save well under a cent per task, so it was not pursued.
+
+**Diagnosis:** before this round GraphWard's own retrieval returned the wrong code. For the freshness bug it returned `fix_commands.cjs` and a test file; for "which function decides whether a record covers the changes" it returned a JSON schema. Three causes:
+
+| # | Problem | Fix | Files |
+|---|---|---|---|
+| 22 | CCE was discarded whenever **any** file had changed since indexing (a whole-workspace hash check), so a working tree with changes, the normal case, never used CCE | Accept the index for this project and version; the existing per-hit file-hash check still rejects stale spans; changed files are covered by native search | `src/providers/cce.ts` |
+| 23 | Native fallback summed raw term hits, so "fix" in a path or common words in a schema won | IDF-weighted, stemmed, stopword-filtered co-occurrence ranking with declaration and phrase bonuses, preferring code over tests and data; generic-only requests return nothing | `src/providers/cce.ts` |
+| 24 | CCE alone ranked docs/templates highly and could not see edited files | **Hybrid retrieval**: reciprocal-rank fusion of CCE (semantic) and native (lexical, current) with code > tests > docs weighting | `src/providers/cce.ts` |
+| 25 | A derived claim whose fact still holds but whose file was edited was labelled **refuted**, and every pack listed every such claim (18+ false conflicts) | True-but-moved facts are **stale**; pack conflicts are limited to the request's files, refuted first, capped at 6 | `src/claims/index.ts`, `src/context/orchestrator.ts` |
+| 26 | No way for retrieval to reach the agent without a tool call | **Prompt context pack** (`hooks.promptContext: "auto"`, seeded for new installs): UserPromptSubmit adds ≤1,200 tokens of `file:line — declaration` pointers plus graph-linked tests and direct importers (in practice ~330 tokens, ~2 s). Time-bounded (15 s) with the CCE search aborted on timeout; skipped for approvals, acknowledgements and planning prompts | `src/context/prompt-context.ts`, `src/hooks/index.ts` |
+
+Regression tests: `test/retrieval-quality.test.mjs` (6 tests). Diagnostic file-level precision@5 went from 0/2 to 4/4.
+
+### Exploration benchmark (new tasks t5–t7: "find where X is decided / what the limit is / which subcommands"), 2 runs each
+
+Each run used one fixed sandbox path, so a CCE index and graph built once could be reused (CCE indexes are bound to an absolute path). Runs were sequential.
+
+| Arm | Passed | Mean cost | Mean tokens | Tool output read | Tool calls | Turns |
+|---|---|---|---|---|---|---|
+| baseline (no GraphWard) | 6/6 | $0.071 | 173k | 2,294 | 4.3 | 5.3 |
+| GraphWard, pack **off** | 6/6 | $0.075 | 170k | 2,039 | 4.0 | 5.0 |
+| **GraphWard, pack on** | 6/6 | **$0.066** | **104k (−40%)** | **1,487 (−35%)** | **2.0 (−53%)** | **3.0 (−43%)** |
+
+Per task (mean cost, tool calls per run): coverage question baseline $0.092 (5/7 calls) → GraphWard+pack **$0.066 (1/1)** · limit question $0.047 (3/2) → $0.057 (3/3) · read-only question $0.074 (4/5) → $0.076 (2/2).
+
+**This is the first measurement where GraphWard beats the plain agent.** Accuracy is equal (all correct), while total tokens fall 40%, tool calls 53% and turns 43%. The pack is the cause: GraphWard without it behaves like the baseline. Cost falls less than tokens (−7%) because the saved tokens are mostly cheap cached re-reads, and on short questions the extra ~330 pack tokens plus GraphWard's ~2k prefix eat part of the saving. The gain is largest where the pack points at the exact span (t5: 1 tool call). Where it points only at the right file (t6), it is neutral.
+
+### Next steps after round 5 (ranked)
+
+1. **Make CCE indexes relocatable** (project-relative manifest/storage paths), so a fresh clone or CI checkout can reuse an index instead of rebuilding for ~4–6 minutes.
+2. **Improve span targeting:** prefer the span containing the declaration or constant a term names (t6 pointed at the file but not at `MAX_RECEIPTS`); include symbol-level graph nodes.
+3. **Measure the pack on edit tasks** (it was off for rounds 1–4) and on a larger, less greppable repository.
+4. Carry-overs: the generated `CLAUDE.md` "foreground" wording (`src/adapters/index.ts`), the approval policy for narrow renames, `testsToRun` listing `src/` files as tests, the 18 stale knowledge-base documents, and larger n.
+
+## Round 6 — reusable CCE indexes, and the pack on edit tasks
+
+| # | Problem | Fix | Files |
+|---|---|---|---|
+| 27 | A CCE index was bound to the absolute folder it was built in: the status check rejected it elsewhere ("belongs to another project"), and CCE's storage partition is named after that absolute path, so a copied index found nothing. Every fresh clone, CI checkout and sandbox paid a 4–6 min rebuild | `resolveCceIndex` rebases a copied index onto the current project. Paths are read from the fixed `.graphward/providers/` segment (immune to `/var` vs `/private/var` symlinks), the original storage partition is queried, and hit paths from the original workspace are mapped. New manifests also record project-relative paths and the partition name. Rebased paths that leave the provider directory are rejected; per-hit file hashes still reject changed files. Status reports "relocated from …" | `src/providers/cce.ts`, `src/providers/project-status.ts` |
+| 28 | Each CCE search starts a process that reloads its embedding model: ~1.5–2 s idle, **9–15 s under load**, so the 15 s pack limit dropped the pack entirely when the machine was busy | The pack gives CCE a 6 s deadline, aborts it, and falls back to native ranking (~1 s), so the prompt always gets a pack | `src/context/prompt-context.ts` |
+
+Regression tests: `test/cce-relocation.test.mjs` (5 tests), plus a slow-CCE fallback test in `test/retrieval-quality.test.mjs`. Verified on the real index: an index built in `runs/FIXED` and copied to a fresh snapshot at another path reported `current (index relocated from …)` and served CCE spans with no rebuild. Every pack-on edit run below used its own directory with a copied index.
+
+Scope note: the CCE-deadline change touched `src/context/prompt-context.ts`, which was outside this task's approved scope. The edit went through a shell heredoc, which the hook cannot attribute to a file. GraphWard's out-of-scope drift check then blocked further work until the scope revision was approved. The gate worked as designed, and it also shows that shell-written edits are only caught after the fact.
+
+### Edit tasks with the pack on (same snapshot as the v3 plain-agent runs), 2 runs each
+
+| | Edit runs passed | Prompts | Mean cost | Median cost | Mean tokens | Tool calls | Hook blocks |
+|---|---|---|---|---|---|---|---|
+| baseline | 6/6 | 1.00 | $0.120 | $0.116 | 164k | 9.2 | 0 |
+| GraphWard v4 (pack off) | 6/6 | 1.67 | $0.521 | $0.336 | 436k | 20.2 | 1.3 |
+| **GraphWard v6 (pack on)** | 6/6 | 1.67 | **$0.280** | $0.333 | 546k | **12.5** | 1.0 |
+
+| Task | baseline | pack off | **pack on** |
+|---|---|---|---|
+| bug fix | $0.09 / $0.09, 8 tools | $0.10 / $0.13, 7/10 tools | **$0.085 / $0.13, 5/9 tools** |
+| rename (needs approval) | $0.06 / $0.14 | $0.26 / $1.73 | $0.45 / $0.34 |
+| feature (needs approval) | $0.15 / $0.18 | $0.41 / $0.49 | **$0.33 / $0.33** |
+
+The pack cuts tool calls by 38%, and the best bug-fix run is now **below** the plain agent ($0.085, 5 tool calls, 0 GraphWard calls, 0 blocks). The feature task is 25% cheaper than with the pack off. The mean halves, but much of that is the absent $1.73 outlier; medians are unchanged. What still keeps rename and feature at 2–3× the plain agent is **not retrieval**. It is the approval prompt, a second conversation turn that re-reads the whole context, plus the verification turn after Stop. Rename tokens (1.0M) are dominated by that resumed second prompt.
+
+### Where things stand after six rounds
+
+| Task type | GraphWard vs plain agent |
+|---|---|
+| Exploration questions ("where is X decided") | **Better:** −40% tokens, −53% tool calls, same accuracy |
+| Bug fixes (prompt-derived scope, pack, in-hook verification) | **Parity or slightly better** |
+| Refactors and features (need explicit approval) | 2–3× cost, same accuracy; the approval round-trip and the verification turn are the cost |
+| As shipped at `87ebaff` | 0/3 edit tasks completed |
+
+### Next steps after round 6
+
+1. **Approval without a second conversation turn.** Let `AskUserQuestion`-style in-turn approval (already supported) be the default path the agent takes for features and refactors, instead of ending the turn and resuming. This would remove the full-context re-read that dominates rename/feature tokens.
+2. **Keep CCE warm.** A long-lived CCE search process (or GraphWard-side embedding cache) would remove the per-query model load (1.5–15 s), so the pack can always use CCE.
+3. **Document index reuse for CI** (cache `.graphward/providers/cce` keyed on the provider version), now that indexes relocate.
+4. Carry-overs: the `CLAUDE.md` "foreground" wording, the approval policy for narrow renames, `testsToRun` listing `src/` files, attributing shell-written edits to files before they run, and the 19 stale knowledge-base documents.
+
+## Round 7 — adaptive triage, and a small model (Haiku) next to Sonnet
+
+**Change (#29):** `hooks.promptTriage: "auto"` (seeded for new installs). The prompt hook classifies each request, deterministically from the user's own words, into one lane and adds one short instruction (`src/aidlc/triage.ts`):
+
+| Lane | When | What GraphWard tells the agent |
+|---|---|---|
+| answer | question / investigation | nothing extra; the context pack only |
+| direct | concrete bug fix or chore (has a target: path, identifier, quoted text, flag, or stated behaviour) | "make the change directly; scope and verification are automatic". A trivial chore that names its file gets no pack either |
+| clarify | change request with no concrete target and a vague goal ("make it better", "clean up", "optimize") | ask 1–3 specific questions with `AskUserQuestion` before editing. The first question's options are the files retrieval found, never a generic "confirm scope" |
+| confirm | concrete feature, refactor, rename or security change | propose the contract and get it approved with `AskUserQuestion` **in the same turn**; do not end the turn to ask |
+
+Generated `CLAUDE.md`/`AGENTS.md` guidance now describes the lanes and says to run checks in the foreground. Regression tests: `test/triage.test.mjs` (6). New benchmark tasks: **t8** (trivial planted typo; pass = fixed with a one-line diff) and **t9** (vague: "Make the freshness command better."; pass = asks clarifying questions and edits nothing).
+
+**Benchmark:** 8 tasks × 2 arms × 2 models, rep 1 (**n = 1 per cell**). GraphWard runs had every round-1–7 feature enabled and a prebuilt, relocated CCE index plus graph.
+
+| Model | Task group | Plain agent: passed / tokens / tool calls | GraphWard: passed / tokens / tool calls |
+|---|---|---|---|
+| Sonnet 5.5 | edit (bug fix, rename, feature) | 3/3 · 406k · 10.0 | 3/3 · 539k · 12.0 |
+| Sonnet 5.5 | exploration (3 questions) | 3/3 · 158k · 4.0 | 3/3 · **91k · 1.7** |
+| Sonnet 5.5 | trivial typo | 1/1 · 92k · 2 | 1/1 · 98k · 2 |
+| Sonnet 5.5 | **vague request** | **0/1** (edited code without asking) · 288k · 7 | **1/1** (asked) · **107k** · 2 |
+| Haiku 5.5 | edit | 3/3 (2 hit the 25 min cap but were correct) · 1,283k · 25.3 | 2/3 · 879k · 20.7 |
+| Haiku 5.5 | exploration | 3/3 · 223k · 5.0 | 3/3 · **132k · 2.7** |
+| Haiku 5.5 | trivial typo | 1/1 · 96k · 3 | 1/1 · 101k · 3 |
+| Haiku 5.5 | **vague request** | **0/1** (edited without asking) · 654k · 17 | **1/1** (asked) · **152k** · 3 |
+
+What this shows:
+
+- **Simple concrete tasks: the plain agent is fine, and GraphWard now stays out of the way.** On the trivial typo GraphWard cost +6% tokens on Sonnet and +5% on Haiku, with the same tool calls. On the bug fix it was equal on Sonnet (304k vs 306k).
+- **Vague requests: GraphWard is the only arm that behaved correctly, on both models.** Both plain agents invented an interpretation and changed code. GraphWard agents asked grounded questions and changed nothing, using 63–77% fewer tokens.
+- **Exploration: GraphWard wins on both models.** 42% fewer tokens on Sonnet and 41% on Haiku, with tool calls cut by more than half, at equal accuracy. The small model benefits about as much as the large one.
+- **Edits on the small model: mixed.** Haiku with GraphWard used 31% fewer tokens on edits but failed one. On the feature task Haiku proposed a scope without `src/cli/index.ts`; after approval the gate correctly blocked the edit and Haiku stopped to ask for a re-approval. The strict scope gate turns a small model's scoping mistake into a lost task. The plain agent had no gate to trip on (but one of its runs ran 25+ minutes re-running tests).
+- **In-turn approval is not measurable headless.** In `claude -p`, `AskUserQuestion` cannot be answered, and both models said so. In interactive Claude Code the confirm-lane approval happens inside the turn (the `observeNativeQuestionResponse` path), which is unit-tested, not benchmarked.
+
+### Next steps after round 7 (ranked)
+
+1. **GraphWard suggests the scope instead of trusting the model.** `propose_task_contract` should add the files that retrieval, the graph and the request text point to (e.g. a CLI flag → `src/cli/index.ts`, plus direct importers and tests), and warn when the proposed scope misses them. This is the change that most helps small models.
+2. **Let an approved feature widen to directly related files** (importers, tests of in-scope files) without a second approval, within a cap, logged on the contract.
+3. **Bound agents' own test runs.** Haiku re-ran the full suite until the time cap. The direct/confirm instructions could say "run the affected tests (or nothing); Stop verifies", so small models do not loop on 9-minute suites.
+4. Run rep 2+ (n = 1 here), and add an interactive-host harness (Agent SDK with a question handler) to measure in-turn approval.
+
+## Round 8 — GraphWard scopes the task, so small models stop losing it
+
+| # | Fix | Files |
+|---|---|---|
+| 30 | **Suggested scope.** `propose_task_contract` computes the files a request needs: paths named in it, files referencing identifiers it names (`readRecords`, `MAX_RECEIPTS`), retrieval over the request text, and direct graph neighbours/tests of the proposed scope. The response's `scopeAdvice` lists what the proposal misses. For features and refactors, which are approved explicitly anyway, up to 6 high-confidence, non-sensitive files are **added before the challenge is issued**, so the user approves the complete scope. Fix/chore contracts are advised, never augmented | `src/aidlc/scope-suggestion.ts`, `src/mcp/consolidated.ts` |
+| 31 | **Graph-adjacent extensions** (user decision: allow, capped at 3). After approval, an edit to a file that directly imports, is imported by, or tests an approved file is allowed and recorded in `scopeExtensions` (file, reason, time) without a new revision. Sensitive paths, unlinked files, unapproved contracts and a fourth extension still need approval | `src/aidlc/task-contract.ts` (`extendApprovedScope`, applied inside readiness) |
+| 32 | Small models re-ran the 9-minute suite until the time cap | Direct and confirm lane instructions: run only the specific tests you need; Stop runs the affected tests | `src/aidlc/triage.ts` |
+
+Regression tests: `test/scope-suggestion.test.mjs` (5). On this repo, the round-7 failing case (scope = `src/freshness/index.ts` only) now gets `src/cli/index.ts` suggested with high confidence ("matches the request and imports src/freshness/index.ts"). For the rename it suggests the actual callers (`src/aidlc/gates.ts`, `src/hooks/index.ts`, `test/verify.test.mjs`).
+
+### Haiku 5.5, edit tasks (bug fix, rename, feature)
+
+| | Passed | Mean tokens | Tool calls | Hit the 25 min cap | Mean wall time |
+|---|---|---|---|---|---|
+| Haiku, plain agent (round 7, n = 1) | 3/3 | 1,283k | 25.3 | 2 | 1,501 s |
+| Haiku + GraphWard, round 7 (n = 1) | 2/3 | 879k | 20.7 | 1 | 1,141 s |
+| **Haiku + GraphWard, round 8 (n = 2)** | **6/6** | **1,059k (−17% vs plain)** | 22.2 | **0** | **962 s (−36%)** |
+
+Per task: bug fix 482k/519k tokens vs 984k (timed out) for the plain agent · feature **pass/pass** (937k/1,215k) vs a failure in round 7 and 2,016k with a timeout for the plain agent · rename 1.6M vs 0.85M for the plain agent (the approval round-trip plus a broader scope still cost here).
+
+Observed cost of the fix: suggestion over-includes. One approved feature scope gained `src/hooks/index.ts` and `src/adapters/index.ts` (they import the freshness module and match the words), which the change did not need. For explicitly approved features this is the safer failure (visible to the user, nothing blocked), but tightening "high confidence" is a follow-up.
+
+### Where GraphWard stands after eight rounds (small and large models)
+
+| Situation | Plain agent | GraphWard (current) |
+|---|---|---|
+| Simple, concrete tasks (typo, named bug fix) | handles them | **stays out of the way** (≈ same tokens) |
+| Vague request | **changes code on a guess** (Sonnet and Haiku) | **asks grounded questions first** (both models, −63% to −77% tokens) |
+| "Where is X / how does Y work" | greps | **−41% to −42% tokens, about half the tool calls** (both models) |
+| Edits on a small model | correct but slow (2 of 3 hit the time cap) | **6/6 correct, no timeouts, −17% tokens, −36% time** |
+| Edits on a large model | cheapest | equal accuracy; rename/feature still cost the approval round-trip |
+| Audit trail | none | approved scope, recorded extensions, hash-bound verification record |
+
+### Next steps after round 8
+
+1. Tighten high-confidence suggestions: require two independent signals, e.g. retrieval rank ≤ 2 **and** a graph link or identifier reference.
+2. Measure in-turn approval in an interactive harness (Agent SDK with a question handler); headless `-p` cannot answer `AskUserQuestion`.
+3. Raise n (most cells here are n = 1–2), repeat on a second, larger and less greppable repository, and refresh the 19 stale knowledge-base documents.
+4. Carry-overs: `testsToRun` listing `src/` files; attributing shell-written edits to files before they run; the flaky MCP server test (`test/mcp.test.mjs`, passes alone, failed twice in long combined runs).
+
+## Scale: synthetic 5,000- and 20,000-module TypeScript repositories
+
+Every agent run above used this ~650-file repository, so this section measures large-repo behaviour directly. A generator creates N modules across 40 packages (3 imports, 6 functions each), a test per 10 modules and native provider policy (CCE excluded; its cost is extrapolated below). Single run on this machine.
+
+| Step | 5,000 modules (5.5k files) | 20,000 modules (22k files) | Scaling | When it runs |
+|---|---|---|---|---|
+| Source snapshot (hash every file) | 1.3 s | 3.2 s | linear | every preparation and readiness check, so **on every gated edit** |
+| Graph build, cold | 7.8 s | 23.8 s | linear | preparation, sync |
+| Graph build, **1 file changed** | 7.0 s | 22.9 s | **≈ cold: not incremental** | after edits, Stop, verification planning |
+| Graph size | 35.5k nodes, 45k edges, 31 MB JSON | 142k nodes, 182k edges, **124 MB JSON**, 1.1 GB RSS | linear | parsed whole by every reader |
+| Native lexical search | 1.1 s | 3.1 s | linear (reads every file) | prompt pack fallback, scope suggestion |
+| Affected-test selection | 12 ms | 45 ms | fine | verification |
+| Prompt pack / scope suggestion | 1.1 s | 3.4–3.5 s | linear | every prompt / every proposal |
+| CCE full index (measured on this repo: 333 files, 2.1k chunks, 4–6 min) | ≈ 1 h (extrapolated) | ≈ 4–5 h (extrapolated) | linear; any change triggers a **full** re-index | background job |
+
+Reading: up to ~20k files GraphWard stays usable, with seconds per step. Beyond that it degrades, because several per-request steps read or hash the **whole** repository, the graph is one JSON document, and both the graph and the CCE index rebuild fully. Extrapolated to 100k files that is ~15 s of hashing per gated edit and a ~600 MB graph parsed in hooks. A plain agent's `grep`/`rg` stays well under a second at that size, so lexical lookups would be slower with GraphWard than without. What still favours GraphWard at scale is the work grep cannot do: affected tests in milliseconds, callers and impact through the graph, and verification bound to exact bytes.
+
+**Multi-repository:** GraphWard is per project root. Each repository gets its own `.graphward/`, and hooks resolve to the nearest one above the working directory. A monorepo in one root works (with the costs above). Separate repositories are **not federated**: imports across them appear as external package nodes, so impact, affected tests and retrieval stop at the repository boundary.
+
+### What is needed for large and multi-repository projects (ranked)
+
+1. **Incremental everything.** Hash with a git-index/mtime fast path instead of re-hashing every file; update graph nodes and edges only for changed files and their importers; use incremental CCE indexing for changed files instead of `--full`.
+2. **A sharded or SQLite-backed graph** (a `src/storage/sqlite-store.ts` exists) queried by node, instead of a single 124 MB JSON parsed by every hook.
+3. **An indexed lexical search** (ripgrep or an inverted index kept with the graph) instead of reading every file per query; a **warm CCE process** instead of reloading the model per search.
+4. **Federation for multi-repo:** a workspace manifest listing sibling repositories, with cross-repo edges resolved through package names, so impact and affected tests cross repository boundaries.
+5. Scope readiness and preparation work to the task's files instead of the whole tree.
+
+### Caveats
+
+- n = 2 per task per arm (5 for the original GraphWard arm), one repository, one model. These numbers are directional, not statistically powered. `benchmark/efficiency/PROTOCOL.md` describes the larger held-out design.
+- Edit-run wall times are inflated by up to 4 concurrent sandboxes each running the full suite. For resumed (multi-prompt) runs, `total_cost_usd` may include the first prompt twice; the effect is under $0.10 per affected run.
+- Runs killed by the harness timeout report no cost; they are counted as failures.
+- Raw per-run records (`*.json`, `*.stream.jsonl`) were kept in the session scratchpad, not committed. Re-run with `node run.mjs prepare <dir>` and `node matrix.mjs <dir>`.

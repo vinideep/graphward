@@ -41,6 +41,40 @@ async function resolveRelative(specifier: string, fromFile: string, root: string
   return null;
 }
 
+/**
+ * Tests commonly import the compiled build (`../dist/x.js`, resolved to `dist/x.d.ts`), which
+ * project policy excludes as generated output. Treating that as an external dependency left
+ * every such test with no edge to the code it exercises, so impact analysis selected no tests.
+ * Map build output back to its source through the TypeScript `outDir` -> `rootDir` relation
+ * (falling back to `dist|build` -> `src` when no config declares an outDir). Only an existing,
+ * policy-approved source file is returned; otherwise the import stays an honest unknown.
+ */
+const BUILD_OUTPUT_SUFFIX = /(?:\.d\.(?:m|c)?ts|\.(?:m|c)?js)$/;
+const SOURCE_EXTS = [".ts", ".tsx", ".mts", ".cts"];
+async function sourceForBuildOutput(candidate: string, root: string, configs: Array<{ options?: { outDir?: string; rootDir?: string } }>, policy: ProjectFilePolicy): Promise<string | undefined> {
+  const pairs: Array<{ outDir: string; rootDirs: string[] }> = [];
+  for (const config of configs) {
+    const outDir = config.options?.outDir;
+    if (!outDir) continue;
+    pairs.push({ outDir: path.resolve(root, outDir), rootDirs: config.options?.rootDir ? [path.resolve(root, config.options.rootDir)] : [path.join(root, "src"), root] });
+  }
+  if (!pairs.length) for (const out of ["dist", "build"]) pairs.push({ outDir: path.join(root, out), rootDirs: [path.join(root, "src")] });
+  for (const { outDir, rootDirs } of pairs) {
+    const relativeToOut = path.relative(outDir, path.resolve(root, candidate));
+    if (!relativeToOut || relativeToOut.startsWith("..") || path.isAbsolute(relativeToOut) || !BUILD_OUTPUT_SUFFIX.test(relativeToOut)) continue;
+    const stem = relativeToOut.replace(BUILD_OUTPUT_SUFFIX, "");
+    for (const rootDir of rootDirs) {
+      for (const ext of SOURCE_EXTS) {
+        const source = path.join(rootDir, `${stem}${ext}`);
+        const relative = path.relative(root, source).replace(/\\/g, "/");
+        if (relative.startsWith("..") || path.isAbsolute(relative) || !(await isFile(source))) continue;
+        if ((await policy.explainExisting(relative))?.included) return relative;
+      }
+    }
+  }
+  return undefined;
+}
+
 // Resolve a JS/TS specifier to a stable node id
 function resolveSpecifier(specifier: string, sourceFile: string, root: string): { id: string; kind: "module" | "package" | "external"; label: string; filePath?: string } {
   if (specifier.startsWith(".")) {
@@ -193,8 +227,9 @@ async function extractJSImports(filePath: string, root: string, existingPolicy?:
       if (specifier.startsWith(".") || localResolution) {
         const candidate = localResolution ?? await resolveRelative(specifier, filePath, root);
         const decision = candidate ? await policy.explainExisting(candidate) : undefined;
-        const resolvedPath = candidate && decision?.included ? candidate : undefined;
-        if (candidate && decision && !decision.included) {
+        const fromBuildOutput = candidate && decision && !decision.included ? await sourceForBuildOutput(candidate, root, configs, policy) : undefined;
+        const resolvedPath = fromBuildOutput ?? (candidate && decision?.included ? candidate : undefined);
+        if (candidate && decision && !decision.included && !fromBuildOutput) {
           targetId = `external:${candidate}`;
           targetNode = { id: targetId, kind: "external", label: path.basename(candidate), confidence: "unknown", metadata: { external: true, excludedPath: candidate, policySource: decision.source, policyReason: decision.reason }, evidence: [`${relFile}:${line}`] };
           unknowns.push(`Import target excluded by project policy at ${relFile}:${line}: ${candidate} (${decision.reason})`);

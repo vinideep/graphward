@@ -73,7 +73,9 @@ export interface VerificationRecord {
   runtimeGeneration?: string;
   requiredCommands?: string[];
   requiredChecksSatisfied?: boolean;
-  executionSpecification?: { plannedCommands: string[]; timeoutMs: number; mode: "baseline" | "impact"; selectedArgs?: string[] };
+  executionSpecification?: { plannedCommands: string[]; timeoutMs: number; mode: "baseline" | "impact"; selectedArgs?: string[]; affectedTests?: string[]; affectedDepth?: number };
+  /** Present when an affected-scope selection replaced the full test command. */
+  affectedSelection?: { tests: string[]; perFile: Record<string, string[]>; maxDepth: number; testCommand: string; excluded?: string[] };
   executionSpecificationHash?: string;
 }
 
@@ -86,6 +88,14 @@ export interface VerifyOptions {
   timeoutMs?: number;
   mode?: "baseline" | "impact";
   impactOnly?: boolean;
+  /**
+   * hooks.verifyScope = "affected": replace the project test command with only the graph-selected
+   * tests when the selection provably covers every changed source file; otherwise run the full
+   * baseline. Unlike explicit `mode: "impact"`, an incomplete selection never fails or skips.
+   */
+  affected?: boolean;
+  /** With `affected`: refuse (throw) instead of falling back to the full baseline. Used inside hooks. */
+  affectedOnly?: boolean;
   changedFiles?: string[];
   provenance?: 'human' | 'agent' | 'unknown';
 }
@@ -168,6 +178,32 @@ export async function detectCheckCommands(root: string): Promise<string[]> {
     try { await readFile(path.join(root, marker), "utf8"); return [cmd]; } catch { /* next */ }
   }
   return [];
+}
+
+/**
+ * A `{files}` command template that runs only the given test files, from configuration
+ * (`hooks.affectedTestCommand`) or a recognised single-runner `test` script. Undefined means
+ * affected-scope verification is unavailable and the full baseline runs.
+ */
+export async function affectedTestCommand(root: string): Promise<string | undefined> {
+  try {
+    const { loadGwConfig } = await import("../config/index.js");
+    const configured = (await loadGwConfig(root)).hooks?.affectedTestCommand;
+    if (typeof configured === "string" && configured.includes("{files}")) return configured;
+  } catch { /* fall through to detection */ }
+  try {
+    const script = (JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as { scripts?: Record<string, string> }).scripts?.test ?? "";
+    if (/[;&|`$<>]/.test(script)) return undefined; // composite scripts need an explicit template
+    if (/^node(?:\s+--[\w=-]+)*\s+--test(?:\s|$)/.test(script)) {
+      // Keep the runner and its flags; drop the script's own file/directory/glob operands.
+      const words = script.trim().split(/\s+/);
+      const flags = words.slice(1).filter(word => word.startsWith("--"));
+      return ["node", ...flags, "{files}"].join(" ");
+    }
+    if (/^vitest(?:\s+run)?(?:\s|$)/.test(script)) return "npx vitest run {files}";
+    if (/^jest(?:\s|$)/.test(script)) return "npx jest --runTestsByPath {files}";
+  } catch { /* not a node project */ }
+  return undefined;
 }
 
 /** Includes every auto-detection input and configured checks, even when commands were explicit. */
@@ -319,7 +355,10 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
     ? { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", command], windowsVerbatimArguments: true }
     : { command: "/bin/sh", args: ["-c", command] };
   const request = args ? { command: process.execPath, args } : shell;
-  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024 });
+  // A verification launched from inside a Node test process inherits NODE_TEST_CONTEXT, and a
+  // nested `node --test` then skips every file and exits 0: a "pass" that ran nothing.
+  const { NODE_TEST_CONTEXT: _nestedTestContext, ...env } = process.env;
+  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env });
   return {
     command,
     exitCode: result.exitCode,
@@ -408,6 +447,61 @@ export async function withinNonGitScope(root: string, files: string[]): Promise<
   return files.filter((file) => universe.has(file));
 }
 
+export type AffectedRunPlan =
+  | { ok: true; commands: string[]; narrowedCommand: string; selection: NonNullable<VerificationRecord["affectedSelection"]>; reason: string }
+  | { ok: false; reason: string };
+
+/**
+ * Whether `changed` can be verified by graph-selected tests alone, and the commands that would
+ * do it. Never runs anything: the Stop hook uses this to decide whether it may verify in-hook.
+ */
+export async function planAffectedRun(root: string, commands: string[], changed: string[]): Promise<AffectedRunPlan> {
+  try {
+    const { loadGwConfig } = await import("../config/index.js");
+    const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
+    const graphPath = path.join(root, ".graphward/graph/dependency-graph.json");
+    let graph = JSON.parse(await readFile(graphPath, "utf8"));
+    const { selectAffectedTests } = await import("./impact.js");
+    // Files the project's own policy (.gwignore, generated paths) keeps out of GraphWard are
+    // never graph-mapped; they are reported instead of forcing the whole suite.
+    const { ProjectFilePolicy } = await import("../project-files/index.js");
+    const policy = await ProjectFilePolicy.load(root);
+    const excludedByPolicy = new Set<string>();
+    for (const file of changed) { try { const decision = await policy.explainExisting(file); if (decision && !decision.included) excludedByPolicy.add(file); } catch { /* deleted or unreadable: stays mappable */ } }
+    const select = () => selectAffectedTests(changed, graph, { maxDepth: typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2, isExcluded: file => excludedByPolicy.has(file) });
+    let selection = select();
+    // A graph written by another GraphWard build (an older runtime, or a project's own tests
+    // regenerating it) can lack test->source edges. Rebuild once with this runtime before
+    // concluding a change is unmapped and paying for the full suite.
+    if (selection.unmapped.length) {
+      const { buildGraph } = await import("../graph/index.js");
+      await buildGraph(root, { write: true });
+      graph = JSON.parse(await readFile(graphPath, "utf8"));
+      selection = select();
+    }
+    if (selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
+    if (selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
+    if (!selection.tests.length) throw new Error("no changed source file needs tests");
+    for (const file of selection.tests) {
+      if (!/^[A-Za-z0-9_.@+/-]+$/.test(file) || file.startsWith("-") || file.split("/").includes("..") || !(await hashFile(root, file))) throw new Error(`unsafe or missing selected test path: ${file}`);
+    }
+    const template = await affectedTestCommand(root);
+    if (!template) throw new Error("no affected-test command; set hooks.affectedTestCommand, e.g. \"npm run build && node --test {files}\"");
+    const testCommand = commands.find(command => /^(?:npm test|npm run test|pnpm test|pnpm run test|yarn test|yarn run test)$/.test(command));
+    if (!testCommand) throw new Error(`required checks have no test command to narrow (${commands.join(", ") || "none"})`);
+    const narrowedCommand = template.replace("{files}", selection.tests.map(file => `'${file}'`).join(" "));
+    return {
+      ok: true,
+      commands: commands.map(command => command === testCommand ? narrowedCommand : command),
+      narrowedCommand,
+      selection: { tests: selection.tests, perFile: selection.perFile, maxDepth: selection.maxDepth, testCommand, ...(selection.excluded.length ? { excluded: selection.excluded } : {}) },
+      reason: `Affected scope: ${selection.tests.length} test file(s) selected through runtime imports (depth ${selection.maxDepth}) for ${Object.keys(selection.perFile).length} changed source file(s)${selection.excluded.length ? `; ${selection.excluded.length} changed file(s) outside GraphWard's project policy are not test-mapped (${selection.excluded.slice(0, 3).join(", ")}${selection.excluded.length > 3 ? ", …" : ""})` : ""}; full suite left to \`gw verify --full\`/CI`,
+    };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /**
  * Execute the project's checks and write a receipt binding the outcome to the
  * exact bytes verified. Hashes are captured AFTER the commands run, so a receipt
@@ -446,6 +540,15 @@ export async function runVerification(root: string, options: VerifyOptions = {})
     }
   }
   const inGitRepo = (await git(root, ["rev-parse", "--is-inside-work-tree"]))?.trim() === "true";
+  let affectedSelection: VerificationRecord["affectedSelection"];
+  let narrowedCommand: string | undefined;
+  if (options.affected && mode === "baseline" && (!options.commands || JSON.stringify(options.commands) === JSON.stringify(requiredCommands))) {
+    const plan = await planAffectedRun(root, commands, options.changedFiles ?? (inGitRepo ? await changedFiles(root) : []));
+    if (plan.ok) {
+      commands = plan.commands; narrowedCommand = plan.narrowedCommand; affectedSelection = plan.selection; mode = "impact"; selectionReason = plan.reason;
+    } else if (options.affectedOnly) throw new Error(`Affected-test selection unavailable: ${plan.reason}`);
+    else selectionReason = `Affected-test selection unavailable, so the full baseline ran: ${plan.reason}`;
+  }
   const scope = new Set([...(options.changedFiles ?? []), ...(inGitRepo ? await changedFiles(root) : await nonGitProjectFiles(root))]);
   const snapshot = async (files: Iterable<string>) => {
     const hashes: Record<string, string> = {};
@@ -474,8 +577,13 @@ export async function runVerification(root: string, options: VerifyOptions = {})
   let runtimeAfter: string | undefined;
   try { runtimeAfter = resolveRuntimeInvocation().generation; } catch { /* Invalid or replaced runtime cannot validate this execution. */ }
   const verdict = runs.length > 0 && runs.length === commands.length && runs.every((run) => run.exitCode === 0 && !run.timedOut && !run.error) && changedDuringChecks.length === 0 && headAfter === head && runtimeAfter === runtimeGeneration && specificationBefore === await checkSpecificationHash(root) ? "pass" : "fail";
-  const executionSpecification = {plannedCommands,timeoutMs,mode,...(selectedArgs ? {selectedArgs} : {})};
-  const requiredChecksSatisfied = verdict === "pass" && mode === "baseline" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && requiredCommands.every(command => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error));
+  const executionSpecification = {plannedCommands,timeoutMs,mode,...(selectedArgs ? {selectedArgs} : {}),...(affectedSelection ? {affectedTests:affectedSelection.tests,affectedDepth:affectedSelection.maxDepth} : {})};
+  const passed = (command: string) => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error);
+  // An affected-scope run satisfies the requirement only through a complete selection: every
+  // non-test required command still ran, and the narrowed test command stands in for the suite.
+  const requiredChecksSatisfied = verdict === "pass" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
+    mode === "baseline" ? requiredCommands.every(passed)
+    : !!affectedSelection && requiredCommands.every(command => command === affectedSelection!.testCommand ? !!narrowedCommand && passed(narrowedCommand) : passed(command)));
   const record: VerificationRecord = {
     schemaVersion: RECEIPT_SCHEMA_VERSION, createdAt: new Date().toISOString(), head, projectRoot: await realpath(root),
     commands: runs, plannedCommands, skippedCommands, files, gitAvailable: inGitRepo, verdict,
@@ -483,6 +591,7 @@ export async function runVerification(root: string, options: VerifyOptions = {})
     provenance: options.provenance ?? "unknown", provenanceAssurance: "declared",
     checkSpecificationHash: specificationBefore, runtimeGeneration,
     requiredCommands, requiredChecksSatisfied, executionSpecification, executionSpecificationHash:hashContent(JSON.stringify(executionSpecification)),
+    ...(affectedSelection ? { affectedSelection } : {}),
   };
   record.verificationHash = hashContent(JSON.stringify(record));
   await writeRecord(root, record);

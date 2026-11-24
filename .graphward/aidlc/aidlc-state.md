@@ -1,21 +1,21 @@
 # AI-DLC State
-<!-- freshness: last_checked=2026-10-27 -->
+<!-- freshness: last_checked=2026-11-24 -->
 
 ## Current Position
 
 | Field | Value |
 |---|---|
 | Phase | construction |
-| Stage | Local audit repairs verified and synchronized |
+| Stage | Suggested scope + graph-adjacent extensions (cap 3) + bounded test runs verified (full PASS, 31 files); Haiku edits 6/6, 0 timeouts, -17% tokens vs plain Haiku |
 | Active workflow | `graphward` |
 | Active hat | graphward |
-| Active unit | AUDIT-REPAIR-20261026 |
-| Completion status | complete |
+| Active unit | IMP-ab-2026-11-scope-suggestion |
+| Completion status | in-progress |
 
 ## Progress Breadcrumb
 
 ```
-AI-DLC: Construction -> Local audit repairs verified and synchronized -> Complete locally
+AI-DLC: construction -> verification -> complete
 ```
 
 ## Active Delivery

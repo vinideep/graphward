@@ -240,7 +240,10 @@ export async function verifyClaims(root: string): Promise<VerifyClaimsReport> {
       // The sentence is regenerated from the descriptor and the descriptor is
       // re-computed from source, so this genuinely checks the claim, not the anchor.
       statement = renderFact(claim.fact!);
-      status = currentFacts.has(factKey(claim.fact!)) && missingEvidence.length === 0 && staleEvidence.length === 0 ? "verified" : "refuted";
+      // Refuted means re-derivation no longer finds the fact. A fact that still holds but whose
+      // evidence bytes moved (any edit to that file) is stale: calling it refuted flooded every
+      // later context pack with false conflicts about files the task had just edited.
+      status = !currentFacts.has(factKey(claim.fact!)) ? "refuted" : missingEvidence.length || staleEvidence.length ? "stale" : "verified";
     } else if (missingEvidence.length > 0) {
       status = "missing";
     } else if (staleEvidence.length > 0) {

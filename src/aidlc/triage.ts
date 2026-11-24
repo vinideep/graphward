@@ -1,0 +1,119 @@
+import { requestIntent } from "../routing/catalog.js";
+import { classifyRequest } from "../context/orchestrator.js";
+
+/**
+ * Per-request triage (hooks.promptTriage = "auto"). Six benchmark rounds showed one fixed workflow
+ * is wrong for every request: a plain agent already handles concrete fixes well (GraphWard must stay
+ * out of the way), "where is X" questions gain from retrieval, features need the user's approval,
+ * and a vague change request should be clarified before anyone edits. Triage picks the lane from
+ * the user's own words, deterministically, so the agent gets one short instruction instead of the
+ * whole workflow.
+ *
+ *  answer  - a question or investigation: retrieval pack only.
+ *  direct  - a concrete bug fix or chore: just make it; scope and verification are automatic.
+ *  clarify - a change request without a concrete target or outcome: ask before editing.
+ *  confirm - a concrete feature/refactor: propose the scope and get it approved in the same turn.
+ *  plan    - planning/design: no gate instructions.
+ */
+export type TriageLane = "answer" | "direct" | "clarify" | "confirm" | "plan";
+export interface TriageQuestion { question: string; options: string[] }
+export interface TriagePointer { path: string; line: number; signature: string }
+export interface Triage {
+  lane: TriageLane;
+  kind?: "fix" | "chore" | "feature" | "refactor";
+  anchors: string[];
+  vague: string[];
+  reasons: string[];
+  questions: TriageQuestion[];
+  /** A small, fully specified chore that names its file: retrieval adds nothing. */
+  trivial: boolean;
+}
+
+const ANCHORS: Array<[RegExp, string]> = [
+  [/(?:^|[\s`'"(])(?:\.{0,2}\/)?[\w.-]+\/[\w./-]+\.\w{1,5}\b|\b[\w-]+\.(?:tsx?|jsx?|mjs|cjs|py|go|rs|java|rb|json|ya?ml|md|toml|sql|css|html|sh)\b/, "file path"],
+  [/`[^`]{2,}`/, "code span"],
+  [/["“'][^"”']{3,}["”']/, "quoted text"],
+  [/(?:^|\s)--[a-z][\w-]{2,}/, "CLI flag"],
+  [/\b[a-z]+[A-Z][A-Za-z0-9]+\b|\b[a-z]+_[a-z0-9_]+\b|\b[A-Z][a-z]+[A-Z][A-Za-z]+\b/, "identifier"],
+  [/\b(?:error|exception|traceback|crash(?:es|ed)?|exit(?:s|ed)? with|status code|reports?|throws?|returns? (?:the |a |an )?\w+)\b/i, "observed behaviour"],
+  [/\b(?:should|must|instead of|expected|so that|exit with|exits with)\b/i, "expected behaviour"],
+];
+const TARGET_ANCHORS = new Set(["file path", "code span", "quoted text", "CLI flag", "identifier"]);
+const VAGUE_TERMS = /\b(?:improve|improvements?|better|enhance|optimi[sz]e|clean(?:\s|-)?up|tidy(?: up)?|polish|modernize|nicer|cleaner|faster|slicker|rework|revamp|overhaul|sort out|fix (?:the |all |some )?(?:issues|problems|bugs|stuff|things)|make (?:it|this|things) work|do something|refactor (?:the )?(?:code|codebase|project|module|everything))\b/gi;
+const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i;
+
+export function triageRequest(prompt: string, pointers: TriagePointer[] = []): Triage {
+  const text = prompt.trim();
+  const intent = requestIntent(text);
+  const anchors = ANCHORS.filter(([pattern]) => pattern.test(text)).map(([, label]) => label);
+  const vague = [...new Set((text.match(VAGUE_TERMS) ?? []).map(term => term.toLowerCase()))];
+  const reasons: string[] = [];
+  const base = { anchors, vague, questions: [] as TriageQuestion[], trivial: false };
+
+  if (intent === "plan") return { ...base, lane: "plan", reasons: ["planning or design request"] };
+  if (intent === "read" || intent === "discuss") return { ...base, lane: "answer", reasons: [`${intent} request: no change is asked for`] };
+
+  const targets = anchors.filter(anchor => TARGET_ANCHORS.has(anchor));
+  const behaviour = anchors.filter(anchor => !TARGET_ANCHORS.has(anchor));
+  // Underspecified: no concrete target and either a vague goal or no stated behaviour at all.
+  if (!targets.length && (vague.length || !behaviour.length)) {
+    reasons.push(vague.length ? `vague goal (${vague.join(", ")}) with no concrete target` : "no concrete target or expected behaviour");
+    return { ...base, lane: "clarify", reasons, questions: clarifyingQuestions(text, vague, pointers) };
+  }
+  if (intent === "ambiguous" && !behaviour.length) return { ...base, lane: "answer", reasons: ["no change is clearly requested"] };
+
+  const classification = classifyRequest(text);
+  const kind: Triage["kind"] = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug" ? "refactor"
+    : classification.kind === "bug" ? "fix"
+    : classification.kind === "simple" ? "chore"
+    : "feature";
+  if (kind === "fix" || kind === "chore") {
+    reasons.push(`concrete ${kind}: ${[...targets, ...behaviour].join(", ")}`);
+    return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path") };
+  }
+  reasons.push(`concrete ${kind} (${classification.kind}, risk ${classification.risk}): scope needs the user's approval`);
+  return { ...base, lane: "confirm", kind, reasons };
+}
+
+/** Questions specific to the request and grounded in the code retrieval found; never a generic "confirm scope". */
+function clarifyingQuestions(text: string, vague: string[], pointers: TriagePointer[]): TriageQuestion[] {
+  const questions: TriageQuestion[] = [];
+  const files = [...new Map(pointers.map(pointer => [pointer.path, pointer])).values()].slice(0, 3);
+  if (files.length) {
+    questions.push({
+      question: "Which part should change?",
+      options: [...files.map(pointer => `${pointer.path} (${pointer.signature.replace(/\s*[{(].*$/, "").slice(0, 60)})`), "Something else (describe it)"],
+    });
+  } else {
+    questions.push({ question: "Which file, command or component should change?", options: ["Name the file or command", "Describe the user-visible behaviour instead"] });
+  }
+  const speed = vague.some(term => /faster|optimi/.test(term));
+  questions.push({
+    question: "What outcome counts as done?",
+    options: speed
+      ? ["A measurable speed-up (give the target and how to measure it)", "Less resource use (memory, tokens, I/O)", "Something else"]
+      : ["Fix a specific incorrect behaviour (describe what happens and what should)", "Change or add user-visible behaviour (describe it)", "Restructure the code without changing behaviour", "Something else"],
+  });
+  if (!/\b(?:test|tests|breaking|compatib|api)\b/i.test(text)) {
+    questions.push({ question: "May existing behaviour or output change for users?", options: ["Yes, if the result is clearly better", "No, keep it backward compatible"] });
+  }
+  return questions.slice(0, 3);
+}
+
+/** The instruction the prompt hook adds for a lane, or undefined when the lane needs none. */
+export function triageInstruction(triage: Triage, session: { host: string; sessionId: string }): string | undefined {
+  switch (triage.lane) {
+    case "direct":
+      return `GraphWard triage: concrete ${triage.kind} (${triage.anchors.slice(0, 3).join(", ")}). Make the change directly; GraphWard scopes it from this request and verifies the affected tests when you finish. No proposal or verification command is needed: run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
+    case "clarify":
+      return [
+        `GraphWard triage: this change request is underspecified (${triage.reasons.join("; ")}). Before editing, ask the user in ONE AskUserQuestion call (adjust the options to what you find; skip any question the repository already answers):`,
+        ...triage.questions.map((question, index) => `${index + 1}. ${question.question} Options: ${question.options.join(" | ")}`),
+        "Then proceed with their answers in this same turn.",
+      ].join("\n");
+    case "confirm":
+      return `GraphWard triage: concrete ${triage.kind}; its scope needs the user's approval. Inspect only what you need to define the scope, call propose_task_contract (host ${session.host}, sessionId ${session.sessionId}), then in this same turn call AskUserQuestion with the returned challenge in the question text and an "Approve scope" option, and continue implementing once approved. Do not end your turn to ask for approval. Include every file the change needs (GraphWard suggests missing ones); directly linked files can be added later automatically. Run only the specific tests you need; Stop runs the affected tests.`;
+    default:
+      return undefined;
+  }
+}

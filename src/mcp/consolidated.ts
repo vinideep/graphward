@@ -19,7 +19,7 @@ import { assessPromptClarity, checkPhaseGate, freezeRequirements, loadAidlcState
 import { createSessionHandoff, getSessionHandoff, listActiveFlights } from "../flight/index.js";
 import { migrateLegacyRegressionPatterns, promoteLearnedPattern, queryProjectMemory, recordLearnedPattern } from "../learning/index.js";
 import { packRows } from "./shaper.js";
-import { compactReport } from "./compact-report.js";
+import { compactReport, compactUnknowns } from "./compact-report.js";
 import { McpToolRegistry } from "./registry.js";
 import { prepareTaskContext } from "../context/preparation.js";
 import { toCanonicalPath } from "../providers/workspace.js";
@@ -49,7 +49,36 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
     properties: { kind: { type: "string", enum: ["feature", "fix", "refactor", "chore"] }, request: string, intendedUsers: strings, behavior: { ...strings, minItems: 1 }, nonGoals: strings, acceptanceCriteria: { ...strings, minItems: 1 }, scope: { ...strings, minItems: 1 }, constraints: strings, questions: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "question", "options"], properties: { id: string, question: string, options: strings, answer: string } } } },
   };
   registry.register({ name: "host_support_status", description: "Separate generated configuration from actual host discovery, enabled state, connection, invocation and enforcement qualification. Report potential global skill conflicts.", inputSchema: { type: "object", additionalProperties: false, properties: { root: rootProperty, host: { type: "string", enum: [...IDE_IDS] } } }, handler: async args => hostSupportStatus(rootOf(args, projectRoot), args.host as IdeId | undefined) });
-  registry.register({ name: "propose_task_contract", description: "Record complete scope/questions/answers under an independent task revision. This cannot approve itself. Show the contract and exact confirmation challenge to the user, reuse previous decisions, and bind the native host/session.", inputSchema: { type: "object", additionalProperties: false, required: ["contract"], properties: { root: rootProperty, taskId: string, host: string, sessionId: string, contract } }, handler: async args => proposeTask(rootOf(args, projectRoot), args.contract, { taskId: args.taskId as string | undefined, host: args.host as string | undefined, sessionId: args.sessionId as string | undefined }) });
+  registry.register({ name: "propose_task_contract", description: "Record complete scope/questions/answers under an independent task revision. This cannot approve itself. Show the contract and exact confirmation challenge to the user, reuse previous decisions, and bind the native host/session.", inputSchema: { type: "object", additionalProperties: false, required: ["contract"], properties: { root: rootProperty, taskId: string, host: string, sessionId: string, contract } }, handler: async args => {
+    const root = rootOf(args, projectRoot);
+    // GraphWard-suggested scope: report what the proposal misses, and for features/refactors
+    // (approved explicitly anyway) add high-confidence files so the user approves the full scope.
+    let contractInput = args.contract as any;
+    let scopeAdvice: Record<string, unknown> | undefined;
+    try {
+      const { suggestScope } = await import("../aidlc/scope-suggestion.js");
+      const { scopeMatches, promptDerivedIneligibility } = await import("../aidlc/task-contract.js");
+      if (contractInput && Array.isArray(contractInput.scope) && typeof contractInput.request === "string") {
+        const advice = await suggestScope(root, { request: contractInput.request, behavior: contractInput.behavior ?? [], acceptanceCriteria: contractInput.acceptanceCriteria ?? [], scope: contractInput.scope }, file => contractInput.scope.some((entry: string) => scopeMatches(entry, file)));
+        const augmentable = contractInput.kind === "feature" || contractInput.kind === "refactor";
+        const added = augmentable ? advice.missing.filter(item => item.confidence === "high" && promptDerivedIneligibility({ ...contractInput, kind: "fix", questions: [], scope: [item.file] }).every(reason => !/sensitive|outside the project/.test(reason))).slice(0, 6) : [];
+        if (added.length) contractInput = { ...contractInput, scope: [...contractInput.scope, ...added.map(item => item.file)] };
+        scopeAdvice = { added: added.map(item => ({ file: item.file, reason: item.reason })), stillMissing: advice.missing.filter(item => !added.includes(item)).map(item => ({ file: item.file, reason: item.reason, confidence: item.confidence })) };
+      }
+    } catch { /* advice is best-effort */ }
+    const proposal = { ...(await proposeTask(root, contractInput, { taskId: args.taskId as string | undefined, host: args.host as string | undefined, sessionId: args.sessionId as string | undefined })), ...(scopeAdvice ? { scopeAdvice } : {}) };
+    // Prompt-derived confirmation needs no user round-trip, so prepare and bind context in the
+    // same call instead of making the agent call prepare_task_context next.
+    if (!proposal.autoConfirmation?.confirmed) return proposal;
+    try {
+      const preparation = await prepareTaskContext(root, { deferProviders: true, timeoutMs: 40_000 });
+      if (["blocked", "cancelled"].includes(preparation.status)) return { ...proposal, contextPrepared: false, next: `Context preparation is ${preparation.status}; call prepare_task_context with taskId.` };
+      await bindTaskContext(root, proposal.task.taskId);
+      return { ...proposal, contextPrepared: true, next: "Confirmed and context bound: edit within scope now." };
+    } catch (error) {
+      return { ...proposal, contextPrepared: false, next: `Context could not be prepared automatically (${error instanceof Error ? error.message : String(error)}); call prepare_task_context with taskId.` };
+    }
+  } });
   registry.register({ name: "record_task_change_mapping", description: "Record requirement-to-change-to-test evidence, including rationale. Entries merge by criterion, so criteria can be mapped incrementally; the result lists criteria still unmapped. Does not claim tests passed.", inputSchema: { type: "object", additionalProperties: false, required: ["taskId", "entries"], properties: { root: rootProperty, taskId: string, entries: { type: "array", minItems: 1, items: { type: "object", additionalProperties: false, required: ["criterion", "files", "tests", "rationale"], properties: { criterion: string, files: { ...strings, minItems: 1 }, tests: { ...strings, minItems: 1 }, rationale: string } } } } }, handler: async args => recordTaskChangeMapping(rootOf(args, projectRoot), args.taskId as string, args.entries as any) });
   registry.register({ name: "get_task_readiness", description: "Check task/project/revision confirmation, scope and current prepared context. Prompt scores and empty documents cannot authorize edits.", inputSchema: { type: "object", additionalProperties: false, properties: { root: rootProperty, taskId: string, host: string, sessionId: string, files: filesProperty, stage: { type: "string", enum: ["requirements", "implementation"] } } }, handler: async args => checkTaskReadiness(rootOf(args, projectRoot), args as any) });
   registry.register({
@@ -61,13 +90,13 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
       const preparation = await prepareTaskContext(root, { retry: args.retry === true, timeoutMs: args.timeoutMs as number | undefined, signal: context?.signal });
       // The bound context pack is persisted on the task; returning it whole here
       // overflowed agent tool-result limits (100K+ chars). Return the decision-relevant receipt.
-      const summary = { id: preparation.id, status: preparation.status, requiresDecision: preparation.requiresDecision, sourceGeneration: preparation.sourceGeneration, policy: preparation.policy, providers: preparation.providers.map(run => ({ name: run.name, health: run.health, fallback: run.fallback })), unknowns: preparation.unknowns };
+      const summary = { id: preparation.id, status: preparation.status, requiresDecision: preparation.requiresDecision, sourceGeneration: preparation.sourceGeneration, policy: preparation.policy, providers: preparation.providers.map(run => ({ name: run.name, health: run.health, fallback: run.fallback })), unknowns: compactUnknowns(preparation.unknowns) };
       if (!args.taskId || ["blocked", "cancelled"].includes(preparation.status)) return summary;
       const bound = await bindTaskContext(root, args.taskId as string);
       return {
         preparation: summary,
         task: { taskId: bound.task.taskId, revision: bound.task.revision, revisionHash: bound.task.revisionHash, scope: bound.task.contract.scope },
-        context: { classification: bound.context.classification, risk: bound.context.risk, overallConfidence: bound.context.overallConfidence, stopReason: bound.context.stopReason, requiresDecision: bound.context.requiresDecision === true, unknowns: bound.context.unknowns, conflicts: bound.context.conflicts, tokenAllocation: bound.context.tokenAllocation },
+        context: { classification: bound.context.classification, risk: bound.context.risk, overallConfidence: bound.context.overallConfidence, stopReason: bound.context.stopReason, requiresDecision: bound.context.requiresDecision === true, unknowns: compactUnknowns(bound.context.unknowns, bound.task.contract.scope), conflicts: bound.context.conflicts, tokenAllocation: bound.context.tokenAllocation },
         next: "Context is bound to this task. Call get_task_readiness, then get_engineering_context with a focused task/files for code evidence. Edits inside the confirmed scope keep this context valid.",
       };
     },

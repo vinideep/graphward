@@ -1,0 +1,71 @@
+/**
+ * Per-request triage. One fixed workflow is wrong for every request: concrete fixes need GraphWard
+ * out of the way, questions gain from retrieval, features need approval, and vague change requests
+ * should be clarified before anyone edits.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { triageRequest, triageInstruction } from '../dist/aidlc/triage.js';
+import { runHook, defaultConfigFile } from '../dist/hooks/index.js';
+
+const lane = prompt => triageRequest(prompt).lane;
+
+test('questions and investigations are answered with context only', () => {
+  assert.equal(lane('How does the Stop hook decide to block a session?'), 'answer');
+  assert.equal(lane('Where does this repository decide that a shell command is read-only?'), 'answer');
+  assert.equal(lane('Plan the migration of storage to SQLite'), 'plan');
+});
+
+test('concrete fixes and chores go direct; a chore naming its file is trivial', () => {
+  const bug = triageRequest('Bug report: running `gw freshness` on a project whose only problem is an uncited document reports "Block implementation". Please find the cause and fix it.');
+  assert.equal(bug.lane, 'direct');
+  assert.equal(bug.kind, 'fix');
+  const typo = triageRequest('Fix the typo "retreival" in the comment at the top of src/freshness/index.ts');
+  assert.equal(typo.lane, 'direct');
+  assert.equal(typo.trivial, true);
+});
+
+test('vague change requests are clarified first, with questions grounded in retrieved code', () => {
+  const pointers = [{ path: 'src/freshness/index.ts', line: 226, signature: 'function computeDriftDecision(' }, { path: 'src/cli/index.ts', line: 737, signature: 'if (options.command === "freshness") {' }];
+  const triage = triageRequest('Make the freshness command better', pointers);
+  assert.equal(triage.lane, 'clarify');
+  assert.ok(triage.questions.length >= 2 && triage.questions.length <= 3);
+  assert.ok(triage.questions[0].options.some(option => option.startsWith('src/freshness/index.ts')), JSON.stringify(triage.questions[0]));
+  assert.ok(!triage.questions.some(question => /confirm the (?:proposed|intended) scope/i.test(question.question)), 'never a generic confirm-scope question');
+  for (const prompt of ['Clean up the hooks code', 'Optimize the graph build', 'Improve things']) assert.equal(lane(prompt), 'clarify', prompt);
+  assert.match(triageRequest('Optimize the graph build').questions[1].options[0], /measurable speed-up/);
+});
+
+test('concrete features, refactors and security changes are confirmed in the same turn', () => {
+  for (const prompt of ['Add a --fail-on-stale flag to the `gw freshness` command that exits with status 2', 'Rename readRecords to readVerificationRecords in src/verify/index.ts', 'Fix JWT expiration in src/auth.ts']) assert.equal(lane(prompt), 'confirm', prompt);
+  const instruction = triageInstruction(triageRequest('Rename readRecords to readVerificationRecords in src/verify/index.ts'), { host: 'claude-code', sessionId: 'abc' });
+  assert.match(instruction, /propose_task_contract \(host claude-code, sessionId abc\)/);
+  assert.match(instruction, /in this same turn call AskUserQuestion/);
+  assert.match(instruction, /Do not end your turn/);
+});
+
+test('the prompt hook adds the lane instruction; triage off adds none', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-triage-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, 'src/freshness.ts'), 'export function computeDriftDecision() { return "Proceed"; }\n');
+  const context = async (hooks, prompt) => {
+    await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks }));
+    const out = (await runHook('user-prompt-submit', root, { session_id: 's1', prompt, cwd: root }, 'claude-code')).stdout;
+    return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
+  };
+  const grounded = await context({ promptTriage: 'auto', promptContext: 'auto' }, 'Make the freshness drift decision better');
+  assert.match(grounded, /underspecified[\s\S]*AskUserQuestion[\s\S]*1\. Which part should change\? Options: src\/freshness\.ts/);
+  assert.match(await context({ promptTriage: 'auto' }, 'Make the freshness drift decision better'), /1\. Which file, command or component should change\?/, 'without retrieval the question stays open-ended');
+  assert.match(await context({ promptTriage: 'auto' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /sessionId s1/);
+  assert.match(await context({ promptTriage: 'auto' }, 'Bug report: computeDriftDecision returns "Block implementation" for uncited docs; it should return "Proceed". Fix it.'), /Make the change directly/);
+  assert.equal(await context({ promptTriage: 'off' }, 'Make the freshness drift decision better'), '');
+});
+
+test('new installs seed promptTriage = auto', () => {
+  assert.equal(JSON.parse(defaultConfigFile()).hooks.promptTriage, 'auto');
+});

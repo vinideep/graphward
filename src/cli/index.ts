@@ -54,7 +54,7 @@ interface Options {
   offline: boolean;
   requireProviders?: boolean;
   expertMode: boolean;
-  providerAction?: "status" | "install" | "repair" | "upgrade" | "expose" | "hide" | "purge";
+  providerAction?: "status" | "install" | "repair" | "upgrade" | "expose" | "hide" | "purge" | "index";
   providerName?: ProviderName;
   note?: string;
   targetIde?: string;
@@ -385,7 +385,7 @@ function parseArgs(args: string[]): Options {
     } else if ((command === "claims" || command === "context" || command === "experiment" || command === "aidlc" || command === "handoff" || command === "learn" || command === "snapshot") && positional === undefined) {
       positional = arg;
     } else if (command === "providers" && providerAction === undefined) {
-      if (!["status", "install", "repair", "upgrade", "expose", "hide", "purge"].includes(arg)) throw new Error(`Unknown providers action "${arg}".`);
+      if (!["status", "install", "repair", "upgrade", "expose", "hide", "purge", "index"].includes(arg)) throw new Error(`Unknown providers action "${arg}".`);
       providerAction = arg as Options["providerAction"];
     } else if (command === "providers" && providerName === undefined && (arg === "graphify" || arg === "cce")) {
       providerName = arg;
@@ -553,7 +553,9 @@ async function main(): Promise<void> {
     const host = isHookHost(options.host) ? options.host : "claude-code";
     const payload = normalizeInput(host, await readStdin());
     // The host passes the project directory as cwd; honour it over the process cwd.
-    const root = path.resolve(options.root !== process.cwd() ? options.root : (payload.cwd ?? process.cwd()));
+    const { resolveHookProjectRoot } = await import("../hooks/index.js");
+    const explicit = options.root !== process.cwd();
+    const root = explicit ? path.resolve(options.root) : resolveHookProjectRoot(payload.cwd ?? process.cwd(), process.env.CLAUDE_PROJECT_DIR);
     const result = await runHook(event, root, payload, host);
     if (result.stdout) output.write(`${result.stdout}\n`);
     process.exitCode = result.exitCode;
@@ -581,6 +583,18 @@ async function main(): Promise<void> {
         await setProviderExpertMode(options.root, action === "expose");
         output.write(action === "expose" ? "Expert provider tools enabled for the GraphWard MCP server.\n" : "Expert provider tools hidden; consolidated GraphWard tools remain available.\n");
       }
+      if (readline) readline.close();
+      return;
+    }
+    if (action === "index") {
+      // Full, unbounded CCE index build. prepare_task_context runs this detached when the
+      // index is missing or stale, so a slow first index never blocks a task.
+      const { runCceIndex, clearCceBackgroundJob } = await import("../providers/cce.js");
+      try {
+        const result = await runCceIndex(options.root, { onProgress: message => process.stderr.write(message + "\n") });
+        output.write(`${result.message}\n`);
+        process.exitCode = result.ok ? 0 : 1;
+      } finally { await clearCceBackgroundJob(options.root); }
       if (readline) readline.close();
       return;
     }
@@ -762,6 +776,7 @@ async function main(): Promise<void> {
       commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
       timeoutMs: typeof config.verifyTimeoutMs === "number" ? config.verifyTimeoutMs : undefined,
       mode: options.impactOnly && !options.full ? "impact" : "baseline",
+      affected: !options.full && !options.impactOnly && config.verifyScope === "affected",
       changedFiles: cf,
       provenance: options.provenance ?? "unknown",
     });
@@ -774,7 +789,9 @@ async function main(): Promise<void> {
         output.write(`${run.exitCode === 0 ? "PASS" : "FAIL"}  ${run.command}  (${run.durationMs}ms)\n`);
       }
       const covered = Object.keys(record.files).length;
-      output.write(`Verdict: ${record.verdict.toUpperCase()} — ${record.requiredChecksSatisfied ? `required baseline covers ${covered} changed file(s)` : "local check result only; required baseline remains unverified"}.\n`);
+      const scope = record.affectedSelection ? `affected tests (${record.affectedSelection.tests.length} file(s))` : "required baseline";
+      if (record.selectionReason && (record.affectedSelection || config.verifyScope === "affected")) output.write(`Scope: ${record.selectionReason}\n`);
+      output.write(`Verdict: ${record.verdict.toUpperCase()} — ${record.requiredChecksSatisfied ? `${scope} covers ${covered} changed file(s)` : "local check result only; required baseline remains unverified"}.\n`);
       if (record.verdict === "fail") {
         const failing = record.commands.find((r) => r.exitCode !== 0);
         if (failing?.outputTail) output.write(`${failing.outputTail.trimEnd()}\n`);

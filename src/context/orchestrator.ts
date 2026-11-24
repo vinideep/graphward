@@ -132,6 +132,9 @@ function words(value: string): string[] {
   return [...new Set(value.toLowerCase().match(/[a-z0-9_]+/g) ?? [])].filter((word) => word.length > 2);
 }
 
+/** The deterministic request classification used for routing, exposed for gate decisions. */
+export function classifyRequest(task: string, files: string[] = []): TaskClassification { return classify(task, files); }
+
 function classify(task: string, files: string[]): TaskClassification {
   const text = `${task} ${files.join(" ")}`.toLowerCase();
   const intent = requestIntent(task);
@@ -615,8 +618,17 @@ export async function getEngineeringContext(
     if (!claim || !claim.evidence.some((item) => relevantPaths.has(item.path))) return [];
     return [{ id: result.id, statement: result.statement, evidence: claim.evidence.map((item) => item.lines ? `${item.path}:${item.lines[0]}-${item.lines[1]}` : item.path) }];
   });
+  // Only conflicts about the files this request is about, refuted first, capped: listing every
+  // stale claim in the project buried the pack (one pack carried 18 such lines, all noise).
+  const conflictRank: Record<string, number> = { refuted: 0, missing: 1, stale: 2 };
+  const relevantConflicts = claimReport.results
+    .filter((result) => ["refuted", "stale", "missing"].includes(result.status))
+    .filter((result) => { const claim = claimStore.claims.find((candidate) => candidate.id === result.id); return !claim || claim.evidence.some((item) => relevantPaths.has(item.path)); })
+    .sort((a, b) => (conflictRank[a.status] ?? 9) - (conflictRank[b.status] ?? 9));
+  const MAX_CLAIM_CONFLICTS = 6;
   const conflicts = [
-    ...claimReport.results.filter((result) => ["refuted", "stale", "missing"].includes(result.status)).map((result) => `${result.id} is ${result.status}: ${result.statement}`),
+    ...relevantConflicts.slice(0, MAX_CLAIM_CONFLICTS).map((result) => `${result.id} is ${result.status}: ${result.statement}`),
+    ...(relevantConflicts.length > MAX_CLAIM_CONFLICTS ? [`…${relevantConflicts.length - MAX_CLAIM_CONFLICTS} more stale/refuted claim(s) about these files omitted.`] : []),
     ...architecture.edges.filter((edge) => edge.trustState === "contested").map((edge) => `Contested ${edge.relation}: ${edge.from} -> ${edge.to}`),
   ];
   const graphUnknowns = architecture.graph?.unknowns ?? [];
@@ -902,7 +914,11 @@ export async function getEngineeringContext(
     projectRoot: root,
     sourceGeneration: snapshot.workspaceHash,
     retrievalScope: approvedScope,
-    requiresDecision: retrieval.fallbackUsed || providerRuns.some(run => run.fallback) || !graphCurrent,
+    // Provider fallback is disclosed in unknowns and providerContribution. When providers are
+    // required it already failed above; under policy "auto" native retrieval is the designed
+    // fallback and asking the user to accept it cost an extra prompt per task. A stale graph
+    // still needs a decision because impact analysis would describe old code.
+    requiresDecision: !graphCurrent,
     providerContribution: {
       cceAccepted: trimmed.filter(chunk => chunk.provider === "cce").length,
       graphifyNodes: architecture.nodes.filter(node => { const metadata = architecture.graph?.nodes.find(item => item.id === node.id)?.metadata; return metadata?.provider === "graphify" || Array.isArray(metadata?.providers) && metadata.providers.includes("graphify"); }).length,

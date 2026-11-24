@@ -18,7 +18,7 @@ import path from "node:path";
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { resolveRuntimeInvocation, quoteShellArgument } from "../runtime/invocation.js";
-import { checkTaskReadiness, observeUserPrompt, observeNativeQuestionResponse } from "../aidlc/task-contract.js";
+import { autoScopeForEdit, checkTaskReadiness, observeUserPrompt, observeNativeQuestionResponse } from "../aidlc/task-contract.js";
 import { computeFreshness } from "../freshness/index.js";
 import { defaultGwConfig, loadGwConfig } from "../config/index.js";
 import { toCanonicalPath } from "../providers/workspace.js";
@@ -91,7 +91,45 @@ export interface HookConfig {
   verifyCommands: string[];
   /** Per-command timeout for `verify`, in ms; unset uses the built-in 15 minutes. */
   verifyTimeoutMs?: number;
+  /**
+   * "full" (the default when unset) runs every required check. "affected" (seeded for new
+   * installs) replaces the test command with the graph-selected tests when they cover every
+   * changed source file, and falls back to the full baseline otherwise. `gw verify --full` forces it.
+   */
+  verifyScope?: "full" | "affected";
+  /** Command template for affected tests; `{files}` becomes the quoted test paths. Auto-detected for node --test, vitest and jest. */
+  affectedTestCommand?: string;
+  /** Runtime-import hops from a changed file to a test (default 2). */
+  affectedTestDepth?: number;
+  /**
+   * "auto" (seeded for new installs): with verifyScope "affected", the Claude Code Stop hook runs
+   * the affected tests itself when no passing record covers the change, so agents never run or
+   * poll the suite for GraphWard. "instruct" (the default when unset) only tells the agent to run it.
+   */
+  stopVerify?: "auto" | "instruct";
+  /** Budget for in-hook verification, in ms (default 240 000; the rendered Stop timeout is 300 s). */
+  stopVerifyTimeoutMs?: number;
+  /**
+   * "auto" (seeded for new installs): UserPromptSubmit adds a small CCE + graph context pack
+   * (file:line pointers, tests, direct importers) to real requests. Unset/"off" adds nothing.
+   */
+  promptContext?: "auto" | "off";
+  /** Token budget for that pack (default 1 200). */
+  promptContextTokens?: number;
+  /** Time limit for building it, in ms (default 15 000); on timeout the prompt proceeds without it. */
+  promptContextTimeoutMs?: number;
+  /**
+   * "auto" (seeded for new installs): UserPromptSubmit triages each request into answer / direct /
+   * clarify / confirm and adds one short instruction for that lane (see src/aidlc/triage.ts).
+   */
+  promptTriage?: "auto" | "off";
   unavailableValidationPolicy?: "block" | "allow-explicit";
+  /**
+   * "confirm" (the default when unset) requires explicit approval of every task contract.
+   * "auto-low-risk" (seeded for new installs) lets a narrow fix/chore contract be confirmed
+   * by the user's own observed prompt; features and broad/sensitive scopes still need approval.
+   */
+  taskGate?: "confirm" | "auto-low-risk";
 }
 
 export const DEFAULT_HOOK_CONFIG: HookConfig = {
@@ -141,13 +179,17 @@ export function claudeCodeHookSettings(): string {
         PostToolUse: [
           { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|AskUserQuestion|ExitPlanMode|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("post-tool-use") }] },
         ],
-        Stop: [{ hooks: [{ type: "command", command: hookCommand("stop") }] }],
+        // In-hook affected verification (hooks.stopVerify = "auto") needs more than the 60 s default.
+        Stop: [{ hooks: [{ type: "command", command: hookCommand("stop"), timeout: STOP_HOOK_TIMEOUT_SECONDS }] }],
       },
     },
     null,
     2,
   ) + "\n";
 }
+/** Rendered Claude Code Stop hook timeout; the in-hook verification budget stays below it. */
+export const STOP_HOOK_TIMEOUT_SECONDS = 300;
+const DEFAULT_STOP_VERIFY_MS = 240_000;
 
 /**
  * `.cursor/hooks.json` wiring the same enforcement to Cursor's agent-hooks system.
@@ -402,7 +444,7 @@ const READ_ONLY_GIT = new Set(["status", "diff", "log", "show", "ls-files", "rev
  *  LD_PRELOAD, BASH_ENV...) can make a "read" command execute arbitrary code. */
 const SAFE_ENV = /^(TZ|LANG|LANGUAGE|LC_[A-Z]+|NO_COLOR|FORCE_COLOR|TERM|COLUMNS|LINES|CLICOLOR)=/;
 /** Toolchains whose version probe is a read. */
-const VERSION_PROBES = new Set(["node", "npm", "npx", "pnpm", "yarn", "bun", "deno", "python", "python3", "pip", "pip3", "uv", "go", "cargo", "rustc", "java", "ruby", "gem", "dotnet", "docker", "kubectl", "terraform", "tsc", "git", "gh", "gw", "graphward"]);
+const VERSION_PROBES = new Set(["node", "npm", "npx", "pnpm", "yarn", "bun", "deno", "python", "python3", "pip", "pip3", "uv", "go", "cargo", "rustc", "java", "ruby", "gem", "dotnet", "docker", "kubectl", "terraform", "tsc", "git", "gh", "gw", "graphward", "claude", "codex"]);
 const VERSION_FLAGS = new Set(["--version", "-v", "-V", "version"]);
 /** curl flags that write local files or send local files. */
 const CURL_WRITES = /^--(?:output|output-dir|remote-name|remote-name-all|dump-header|cookie-jar|upload-file|config|create-dirs|libcurl|trace|trace-ascii|stderr|form|form-string)(?:=|$)/;
@@ -484,6 +526,19 @@ function isReadOnlySegment(words: string[]): boolean {
     case "sort": return !args.some(arg => arg === "-o" || /^--output/.test(arg) || /^-[A-Za-z]*o/.test(arg));
     case "uniq": return args.filter(arg => !arg.startsWith("-")).length <= 1; // a second operand is an output file
     case "find": return !args.some(arg => FIND_WRITES.has(arg));
+    case "xargs": {
+      // `xargs [options] <read-only command>`: the inner command decides. Interactive or
+      // file-sourcing options are not proven harmless.
+      let index = 0;
+      while (index < args.length && args[index].startsWith("-")) {
+        const flag = args[index];
+        if (/^-(?:p|-interactive|o|-open-tty|a|-arg-file)(?:=|$)/.test(flag)) return false;
+        if (/^-[nLPsEdI]$/.test(flag) || /^--(?:max-args|max-lines|max-procs|max-chars|eof|delimiter|replace)$/.test(flag)) index += 2;
+        else index += 1;
+      }
+      const inner = args.slice(index);
+      return inner.length > 0 && inner[0] !== "xargs" && isReadOnlySegment(inner);
+    }
     case "rg": return !args.some(arg => /^--(?:pre|pre-glob|hostname-bin)(?:=|$)/.test(arg));
     case "sed": {
       // Only `sed -n '<line-range>p' [files]`; the first operand is the script and must be a pure print.
@@ -506,10 +561,72 @@ function isReadOnlySegment(words: string[]): boolean {
   }
 }
 
+/**
+ * Files an in-place stream edit writes, when that is provably all the command writes:
+ * `sed -i`/`perl -pi` segments with explicit file operands, every other segment read-only.
+ * Returns undefined for anything else (heredocs, redirects, unknown writers), which keeps the
+ * normal gate. Used only to scope a prompt-derived contract; it never authorizes by itself.
+ */
+export function inPlaceEditTargets(command: string): string[] | undefined {
+  const segments = splitShellSegments(command.trim());
+  if (!segments) return undefined;
+  const targets: string[] = [];
+  for (const words of segments) {
+    if (isReadOnlySegment(words)) continue;
+    const [name, ...args] = words;
+    const files: string[] = [];
+    let inPlace = false, script = false;
+    if (name === "sed") {
+      for (let index = 0; index < args.length; index++) {
+        const arg = args[index];
+        if (arg === "-i" || arg === "--in-place") { inPlace = true; if (args[index + 1] === "") index++; continue; }
+        if (/^-i\S+$/.test(arg) || arg.startsWith("--in-place=")) { inPlace = true; continue; }
+        if (arg === "-e" || arg === "--expression" || arg === "-f" || arg === "--file") { if (arg === "-f" || arg === "--file") return undefined; script = true; index++; continue; }
+        if (arg.startsWith("--expression=")) { script = true; continue; }
+        if (/^-[EnrsuzE]+$/.test(arg) || arg === "--regexp-extended" || arg === "--quiet" || arg === "-n") continue;
+        if (arg.startsWith("-")) return undefined;
+        if (!script) { script = true; if (/(?:^|[;}\s])w\s|\/w\s/.test(arg)) return undefined; continue; } // the `w` command writes elsewhere
+        files.push(arg);
+      }
+    } else if (name === "perl") {
+      for (let index = 0; index < args.length; index++) {
+        const arg = args[index];
+        if (/^-[pnli]*i[^e]*$/.test(arg) && arg.includes("i")) { inPlace = true; if (arg.includes("e")) { script = true; index++; } continue; }
+        if (/^-[pnli]*e$/.test(arg) || arg === "-e") { script = true; index++; continue; }
+        if (/^-[pnl]+$/.test(arg)) continue;
+        if (arg.startsWith("-")) return undefined;
+        if (!script) return undefined;
+        files.push(arg);
+      }
+    } else return undefined;
+    if (!inPlace || !script || !files.length) return undefined;
+    targets.push(...files);
+  }
+  return targets.length ? [...new Set(targets)] : undefined;
+}
+
 /** True when every segment of a shell command (pipelines and && / ; lists included) is read-only. */
 export function isReadOnlyShellCommand(command: string): boolean {
   const segments = splitShellSegments(command.trim());
   return !!segments && segments.every(isReadOnlySegment);
+}
+
+/**
+ * The GraphWard project a hook event belongs to. Hosts report the shell's current directory,
+ * which moves when the agent `cd`s into a subfolder; treating that subfolder as the project
+ * made every check (verification records, task contracts, readiness) miss and Stop block
+ * after a passing `gw verify`. Use the nearest ancestor of cwd with a GraphWard install, else
+ * the host's project directory when it is one, else cwd unchanged.
+ */
+export function resolveHookProjectRoot(cwd: string, hostProjectDir?: string): string {
+  const isProject = (dir: string) => existsSync(path.join(dir, ".graphward", "install-manifest.json")) || existsSync(path.join(dir, ".graphward", "gw.config.json"));
+  const start = path.resolve(cwd);
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    if (isProject(dir)) return dir;
+    if (path.dirname(dir) === dir) break;
+  }
+  if (hostProjectDir && isProject(path.resolve(hostProjectDir))) return path.resolve(hostProjectDir);
+  return start;
 }
 
 /** The default config file the installer seeds. Exported so the adapter renders it. */
@@ -522,6 +639,16 @@ export function defaultConfigFile(): string {
         requireValidationOnStop: DEFAULT_HOOK_CONFIG.requireValidationOnStop,
         // Empty = auto-detect the project's own check commands.
         verifyCommands: DEFAULT_HOOK_CONFIG.verifyCommands,
+        // Narrow fix/chore tasks from the user's own prompt need no second approval prompt.
+        taskGate: "auto-low-risk",
+        // Verify only the tests the graph links to the change; CI or `gw verify --full` runs everything.
+        verifyScope: "affected",
+        // Stop runs those affected tests itself; the agent only fixes failures.
+        stopVerify: "auto",
+        // Point the agent at the relevant code (CCE + graph) instead of letting it grep.
+        promptContext: "auto",
+        // One instruction per request: act directly, ask first, or get scope approved in-turn.
+        promptTriage: "auto",
     },
   }), null, 2) + "\n";
 }
@@ -873,8 +1000,21 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
       const isReport = (relative: string) => /^\.graphward\/(?:reports|handoffs)\//.test(relative.replace(/\\/g, "/"));
       return isReport(path.relative(path.resolve(root),path.resolve(root,file))) && isReport(path.relative(toCanonicalPath(root),canonicalTarget(path.resolve(root,file))));
     });
-    const readiness = await checkTaskReadiness(root, { host, sessionId: input.session_id, files: paths, ...(reportingOnly ? { stage: "requirements" as const } : {}) });
-    if (!readiness.ready) return deny(`GraphWard task readiness blocked this mutation: ${readiness.blockers.join(' ')}. Discover → clarify → confirm scope → prepare_task_context → implement → validate.`);
+    let readiness = await checkTaskReadiness(root, { host, sessionId: input.session_id, files: paths, ...(reportingOnly ? { stage: "requirements" as const } : {}) });
+    let autoNote = "";
+    // hooks.taskGate = "auto-low-risk": scope a bug-fix/chore request from the user's own prompt
+    // to the files being edited, instead of sending the agent through propose -> prepare first.
+    const shellTargets = effect.kind === "shell" && effect.command !== undefined ? inPlaceEditTargets(effect.command)?.filter(file => isInsideProject(root, path.resolve(root, file))) : undefined;
+    const autoTargets = effect.kind === "edit" ? paths : shellTargets ?? [];
+    if (!readiness.ready && autoTargets.length && !reportingOnly && config.taskGate === "auto-low-risk") {
+      const auto = await autoScopeForEdit(root, host, input.session_id ?? "", autoTargets);
+      if (auto.ok) {
+        readiness = await checkTaskReadiness(root, { host, sessionId: input.session_id, files: autoTargets });
+        if (readiness.ready) autoNote = auto.created ? `GraphWard scoped task ${auto.taskId} from the user's request to the edited file(s); later edits extend it automatically.` : "";
+      } else autoNote = ` Automatic scoping did not apply: ${auto.reason}.`;
+    }
+    if (!readiness.ready) return deny(`GraphWard task readiness blocked this mutation: ${readiness.blockers.join(' ')}${autoNote}. Discover → clarify → confirm scope → prepare_task_context → implement → validate.`);
+    if (autoNote) return context(autoNote);
     if (effect.kind === "edit" && !paths.length) return deny('Mutation payload does not expose a supported target.');
   }
 
@@ -940,6 +1080,74 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
   return ALLOW; // tracking is invisible
 }
 
+/** Context pack for a prompt, or undefined when not wanted, empty, failing or too slow. Never throws. */
+async function promptContextFor(root: string, prompt: string, config: HookConfig): Promise<import("../context/prompt-context.js").PromptContext | undefined> {
+  try {
+    const { buildPromptContext, wantsPromptContext } = await import("../context/prompt-context.js");
+    if (!wantsPromptContext(prompt)) return undefined;
+    const limit = typeof config.promptContextTimeoutMs === "number" && config.promptContextTimeoutMs > 0 ? config.promptContextTimeoutMs : 15_000;
+    // Abort, not just race: a still-running CCE search would keep the hook process alive.
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => { controller.abort(); resolve(undefined); }, limit); });
+    const pack = await Promise.race([buildPromptContext(root, prompt, { budgetTokens: typeof config.promptContextTokens === "number" ? config.promptContextTokens : 1200, signal: controller.signal }), timeout]);
+    if (timer) clearTimeout(timer);
+    return pack;
+  } catch { return undefined; }
+}
+
+/**
+ * In-hook affected verification for hooks.stopVerify = "auto". Agents told to "run gw verify"
+ * started long suites and then polled them, re-reading their whole context each time (one
+ * benchmark run spent $1.87 that way). Verifying here costs no model tokens. It only ever runs
+ * graph-selected tests within a bounded budget; anything needing the full suite returns
+ * "unavailable" so the caller falls back to instructing the agent.
+ */
+async function verifyAtStop(root: string, candidates: string[], config: HookConfig): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string }> {
+  const verify = await import("../verify/index.js");
+  const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
+  const changed = await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : candidates;
+  const plan = await verify.planAffectedRun(root, required, changed);
+  if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.` };
+  const failure = (record: import("../verify/index.js").VerificationRecord, cached: boolean) => {
+    const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
+    const tail = (run?.outputTail ?? "").trim().split("\n").slice(-14).join("\n");
+    return [
+      `GraphWard ran the affected tests for your change (${record.affectedSelection?.tests.length ?? plan.selection.tests.length} test file(s)) and they ${run?.timedOut ? "timed out" : "failed"}${cached ? " (unchanged since the last run, so not re-run)" : ""}:`,
+      run ? `\`${run.command.length > 160 ? `${run.command.slice(0, 157)}...` : run.command}\` exited ${run.exitCode}` : "",
+      tail,
+      "Fix the failure, then finish again: the Stop hook re-runs the affected tests itself. You do not need to run the test suite or `gw verify`.",
+    ].filter(Boolean).join("\n");
+  };
+  // Stopping again without changing anything must not pay for the same failing run twice.
+  const last = (await verify.readRecords(root))[0];
+  if (last?.verdict === "fail" && last.mode === "impact" && last.affectedSelection) {
+    let same = true;
+    for (const file of candidates) {
+      let hash = "missing";
+      try { hash = verify.hashContent(await readFile(path.join(root, file))); } catch { /* deleted */ }
+      const value = last.files[file];
+      if ((typeof value === "string" ? value : value?.hash) !== hash) { same = false; break; }
+    }
+    if (same) return { kind: "fail", message: failure(last, true) };
+  }
+  const budget = typeof config.stopVerifyTimeoutMs === "number" && config.stopVerifyTimeoutMs > 0 ? config.stopVerifyTimeoutMs : DEFAULT_STOP_VERIFY_MS;
+  let record: import("../verify/index.js").VerificationRecord;
+  try {
+    ({ record } = await verify.runVerification(root, {
+      commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
+      affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
+      timeoutMs: Math.max(10_000, Math.floor(budget / Math.max(1, plan.commands.length))),
+    }));
+  } catch (error) {
+    return { kind: "unavailable", message: `GraphWard could not run the affected tests itself (${error instanceof Error ? error.message : String(error)}).` };
+  }
+  if (record.verdict === "pass" && record.requiredChecksSatisfied && (await verify.coverageFor(root, candidates)).covered) return { kind: "pass", message: "" };
+  if (record.commands.some(run => run.timedOut)) return { kind: "unavailable", message: `The affected tests did not finish within the ${Math.round(budget / 1000)} s Stop budget.` };
+  if (record.changedDuringChecks?.length) return { kind: "unavailable", message: `Files changed while GraphWard verified them (${record.changedDuringChecks.slice(0, 3).join(", ")}); verification must see a stable tree.` };
+  return { kind: "fail", message: failure(record, false) };
+}
+
 async function onStop(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
   // Always record real token telemetry at session end (best-effort, never blocks).
   if (typeof input.transcript_path === "string" && input.transcript_path) {
@@ -975,6 +1183,13 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   if (coverage.covered) {
     return ALLOW; // a passing record vouches for these exact bytes
   }
+  let autoNote: string | undefined;
+  if (config.stopVerify === "auto" && config.verifyScope === "affected" && host === "claude-code") {
+    const auto = await verifyAtStop(root, candidates, config);
+    if (auto.kind === "pass") return ALLOW;
+    if (auto.kind === "fail") return block(auto.message);
+    autoNote = auto.message;
+  }
   const records = await (await import("../verify/index.js")).readRecords(root);
   const lastFailed = records.find((r) => r.verdict === "fail");
   const checks = config.verifyCommands.length > 0
@@ -984,6 +1199,7 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
 
   const reason: string[] = [
     "GraphWard: these source changes have no passing verification record.",
+    ...(autoNote ? [autoNote] : []),
     "Validation must be a fact this tool produced, not a command that looked test-shaped.",
     "Unverified files:",
     ...coverage.uncovered.slice(0, 8).map((f) => `  - ${f}`),
@@ -1000,7 +1216,7 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   }
   reason.push(
     checks.length > 0
-      ? `Run \`${runtimeCommand()} verify .\` (will run: ${checks.join(", ")}).`
+      ? `Run \`${runtimeCommand()} verify .\` once (${config.verifyScope === "affected" ? "affected tests when the graph covers every changed file, otherwise " : ""}${checks.join(", ")}). It can take minutes: run it once in the foreground with a long timeout (up to 10 minutes) and read its result. Do not background it, poll it, or start it again.`
       : `No check command could be detected. Configure \`hooks.verifyCommands\` in .graphward/gw.config.json.${config.unavailableValidationPolicy === "allow-explicit" ? " If checks are genuinely unavailable, state 'Validation is unavailable; no check commands are configured.' This records an unavailable outcome for this session and exact source; it never establishes a pass." : " Validation remains unavailable under the current blocking policy; an explicit hooks.unavailableValidationPolicy=allow-explicit policy permits a scoped honest unavailable outcome."}`,
   );
   return block(reason.join("\n"));
@@ -1085,7 +1301,22 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           const identity = await unavailableIdentity(root, input, config, host);
           if (identity) { const state = await readState(root, input); state.unavailableValidation = {identity, quote:input.prompt,host,recordedAt:new Date().toISOString()}; await writeState(root, input, state); }
         }
-        decision = observed.confirmed ? context(`GraphWard scope confirmed for task ${"taskId" in observed ? observed.taskId : ""}. Prepare current context before implementation.`) : ALLOW; break;
+        const confirmedNote = observed.confirmed ? `GraphWard scope confirmed for task ${"taskId" in observed ? observed.taskId : ""}. Prepare current context before implementation.` : "";
+        const promptText = typeof input.prompt === "string" ? input.prompt : "";
+        const pack = config.promptContext === "auto" && promptText ? await promptContextFor(root, promptText, config) : undefined;
+        let guidance: string | undefined;
+        let packText = pack?.text;
+        if (config.promptTriage === "auto" && promptText && !observed.confirmed) {
+          const { triageRequest, triageInstruction } = await import("../aidlc/triage.js");
+          const { wantsPromptContext } = await import("../context/prompt-context.js");
+          if (wantsPromptContext(promptText)) {
+            const triage = triageRequest(promptText, pack?.pointers ?? []);
+            guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
+            if (triage.trivial) packText = undefined; // the request already names its target
+          }
+        }
+        const note = [confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
+        decision = note ? context(note) : ALLOW; break;
       }
       case "pre-tool-use":  decision = await onPreToolUse(root, input, config, host); break;
       case "post-tool-use": {

@@ -3,37 +3,37 @@
 <!-- Generated deterministically from the dependency graph. ~500-token orientation digest. -->
 <!-- freshness derives from the current graph and package manifest evidence below. -->
 (evidence: .graphward/graph/dependency-graph.json, package.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=8457c1e8327dee49535a64ca1b4d3b7f86411bcc10f2cfe16503917349b8efce package.json=02b4c2c4c13df0d95a3996729e4d88ee78f56fb85d3b52e1ef4202a282f61275 -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=9d9a5b0c2caf168e3286324df42d7d7f4a36fee2bc3fdbe628754ed3af32b070 package.json=d95f0c35bc4c35a39ad0ef6a5bffc7c875024451b034059a7ca63cb79a1bb473 -->
 
-- **Scale**: 217 source modules, 1350 symbols, 13 external packages, 6130 edges.
-- **Languages**: TypeScript (130), JavaScript (87).
+- **Scale**: 227 source modules, 1433 symbols, 13 external packages, 6317 edges.
+- **Languages**: TypeScript (133), JavaScript (94).
 - **Entry points**: bin `graphward`: `./dist/cli/index.js`; bin `gw-mcp`: `./dist/mcp/cli.js`; bin `gw`: `./dist/cli/index.js`.
 
 ## Most depended-on modules
 These are the load-bearing files — changes here ripple widest.
-- `src/config/index` (31 importers)
-- `src/process/index` (27 importers)
-- `src/providers/workspace` (19 importers)
-- `src/project-files/index` (19 importers)
-- `src/graph/index` (18 importers)
-- `src/runtime/invocation` (16 importers)
-- `src/gates/index` (15 importers)
-- `src/manifest/lock` (15 importers)
-- `src/graph/schema` (15 importers)
-- `src/evidence/index` (14 importers)
+- `src/graph/index` (43 importers)
+- `src/config/index` (34 importers)
+- `src/process/index` (31 importers)
+- `src/project-files/index` (30 importers)
+- `src/providers/workspace` (27 importers)
+- `src/runtime/invocation` (21 importers)
+- `src/gates/index` (20 importers)
+- `src/templates` (19 importers)
+- `src/evidence/index` (19 importers)
+- `src/manifest/lock` (18 importers)
 
 ## Hotspots (highest churn, last 90 days)
 - `src/cli/index.ts` (35 changes/90d)
 - `src/adapters/index.ts` (29 changes/90d)
 - `src/mcp/index.ts` (26 changes/90d)
-- `test/adapters.test.mjs` (19 changes/90d)
+- `test/adapters.test.mjs` (20 changes/90d)
 - `src/hooks/index.ts` (17 changes/90d)
 - `src/graph/index.ts` (16 changes/90d)
-- `src/mcp/consolidated.ts` (15 changes/90d)
 - `test/mcp.test.mjs` (15 changes/90d)
+- `src/mcp/consolidated.ts` (15 changes/90d)
 
 ## Tests
-82 test module(s), concentrated in: `test/` (82).
+176 test module(s), concentrated in: `test/` (89), `src/graph/parsers/` (7), `src/graph/` (6), `src/providers/` (6), `src/context/` (6).
 
 ---
 _Query deeper: `analyze_impact <file>` (what breaks), `who_calls <fn>` (callers), `find_symbol <name>` (locate). Graph auto-refreshes before each query._

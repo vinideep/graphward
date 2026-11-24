@@ -1,0 +1,94 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { searchCodeContext } from "../providers/cce.js";
+import { requestIntent } from "../routing/catalog.js";
+
+/**
+ * Compact, budgeted context for a prompt (hooks.promptContext = "auto"). The benchmark showed
+ * agents never called GraphWard's retrieval tools; they grepped. This puts CCE + graph results
+ * where agents already look, the prompt itself, as file:line pointers with the span's
+ * declaration line, plus the tests and direct importers the graph links to those files. It never
+ * includes whole spans: pointers cost ~15 tokens each and let the agent open exactly what matters.
+ */
+export interface PromptContext { text: string; tokens: number; files: string[]; pointers: Array<{ path: string; line: number; signature: string }>; provider: string; elapsedMs: number }
+
+const DECLARATION = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class|interface|type|enum|const|let|var|def|fn|func)\s+[A-Za-z_$][\w$]*/;
+const TEST_PATH = /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/;
+const estimate = (text: string) => Math.ceil(text.length / 4);
+
+function signature(content: string): string {
+  const lines = content.split("\n");
+  const line = lines.find(item => DECLARATION.test(item)) ?? lines.find(item => item.trim().length > 0) ?? "";
+  const trimmed = line.trim().replace(/\s+/g, " ");
+  return trimmed.length > 110 ? `${trimmed.slice(0, 107)}...` : trimmed;
+}
+
+/** Whether a prompt is worth a context pack: a real request, not an approval reply or a one-word ack. */
+export function wantsPromptContext(prompt: string): boolean {
+  const text = prompt.trim();
+  if (text.length < 25 || /^(?:Approve|Accept reduced context for) GraphWard task\b/.test(text)) return false;
+  return requestIntent(text) !== "plan";
+}
+
+/**
+ * CCE starts a process that loads its embedding model on every search: ~1.5 s on an idle machine,
+ * 10–15 s under load. A prompt must not wait for that, so CCE gets a short deadline and the
+ * search falls back to native ranking (about 1 s) when it is exceeded.
+ */
+const DEFAULT_CCE_DEADLINE_MS = 6_000;
+
+export async function buildPromptContext(root: string, prompt: string, options: { budgetTokens?: number; topK?: number; signal?: AbortSignal; cceDeadlineMs?: number } = {}): Promise<PromptContext | undefined> {
+  const started = Date.now();
+  const budget = Math.max(200, options.budgetTokens ?? 1200);
+  const cceController = new AbortController();
+  const forward = () => cceController.abort();
+  options.signal?.addEventListener("abort", forward, { once: true });
+  const deadline = setTimeout(() => cceController.abort(), Math.max(500, options.cceDeadlineMs ?? DEFAULT_CCE_DEADLINE_MS));
+  let retrieval: Awaited<ReturnType<typeof searchCodeContext>>;
+  try { retrieval = await searchCodeContext(root, prompt, [], { topK: options.topK ?? 6, signal: cceController.signal }); }
+  finally { clearTimeout(deadline); options.signal?.removeEventListener("abort", forward); }
+  if (options.signal?.aborted) return undefined;
+  if (!retrieval.chunks.length) return undefined;
+  const chunks = retrieval.chunks;
+  const files = [...new Set(chunks.map(chunk => chunk.path))];
+
+  let graph: { nodes: Array<{ id: string; path?: string }>; edges: Array<{ from: string; to: string; relation: string }> } | undefined;
+  try { graph = JSON.parse(await readFile(path.join(root, ".graphward/graph/dependency-graph.json"), "utf8")); } catch { graph = undefined; }
+  const tests = new Set<string>();
+  const callers = new Set<string>();
+  if (graph) {
+    const pathOf = new Map(graph.nodes.filter(node => node.path).map(node => [node.id, node.path as string]));
+    const idsFor = (file: string) => new Set(graph!.nodes.filter(node => node.path === file).map(node => node.id));
+    // Only the two best-ranked source files: hub modules otherwise list half the repository.
+    for (const file of files.filter(item => !TEST_PATH.test(item)).slice(0, 2)) {
+      const ids = idsFor(file);
+      for (const edge of graph.edges) {
+        if (edge.relation !== "imports" || !ids.has(edge.to)) continue;
+        const from = pathOf.get(edge.from);
+        if (!from || from === file) continue;
+        if (TEST_PATH.test(from)) tests.add(from); else callers.add(from);
+      }
+    }
+  }
+
+  const header = `GraphWard context for this request (${retrieval.provider === "cce" ? "CCE + native hybrid" : "native lexical"} retrieval and the dependency graph, checked against current files). Open these spans directly instead of searching the whole repository:`;
+  const lines = [header];
+  let used = estimate(header);
+  for (const chunk of chunks) {
+    const line = `- ${chunk.path}:${chunk.startLine}-${chunk.endLine} — ${signature(chunk.content)}`;
+    if (used + estimate(line) > budget) break;
+    lines.push(line); used += estimate(line);
+  }
+  const list = (label: string, items: Set<string>) => {
+    if (!items.size) return;
+    const all = [...items].sort();
+    let shown = all.slice(0, 8);
+    let line = `${label}: ${shown.join(", ")}${all.length > shown.length ? ` (+${all.length - shown.length} more)` : ""}`;
+    while (shown.length > 1 && used + estimate(line) > budget) { shown = shown.slice(0, -1); line = `${label}: ${shown.join(", ")} (+${all.length - shown.length} more)`; }
+    if (used + estimate(line) <= budget) { lines.push(line); used += estimate(line); }
+  };
+  list("Tests importing these files", tests);
+  list("Direct importers", callers);
+  const text = lines.join("\n");
+  return { text, tokens: estimate(text), files, pointers: chunks.map(chunk => ({ path: chunk.path, line: chunk.startLine, signature: signature(chunk.content) })), provider: retrieval.provider, elapsedMs: Date.now() - started };
+}

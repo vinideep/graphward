@@ -27,6 +27,48 @@ export interface CceRunManifest {
   sourceHashes: Record<string, string>;
   indexedPath: string;
   storagePath: string;
+  /** Project-relative forms (written since relocation support), so a copied index can be rebased. */
+  indexedPathRelative?: string;
+  storagePathRelative?: string;
+  /** Name of the CCE storage partition, derived from the absolute provider-project path at index time. */
+  storagePartition?: string;
+}
+
+/** CCE partitions storage by a slug of the absolute provider-project path. */
+function partitionSlug(location: string): string {
+  return `${path.basename(location).replace(/[^a-zA-Z0-9_-]/g, "-") || "project"}-${sha256(location).slice(0, 6)}`;
+}
+
+export interface ResolvedCceIndex { indexedPath: string; storagePath: string; partition: string; originalWorkspace: string; relocated: boolean; from?: string }
+/**
+ * Where a CCE index lives for *this* project. An index copied from another checkout (a CI cache,
+ * a fresh clone, a sandbox) carries absolute paths of where it was built; rebase them onto the
+ * current root. Undefined when the rebased paths leave GraphWard's provider directory. Freshness
+ * is not decided here: search checks every hit against its indexed file bytes.
+ */
+export function resolveCceIndex(root: string, manifest: CceRunManifest): ResolvedCceIndex | undefined {
+  const canonicalRoot = toCanonicalPath(root);
+  const original = manifest.projectRoot ? toCanonicalPath(manifest.projectRoot) : undefined;
+  const relocated = !!original && original !== canonicalRoot;
+  // Legacy manifests store absolute paths only. Every index path lives under the project's
+  // `.graphward/providers/`, so read the project-relative part from that segment: it is immune to
+  // symlinked prefixes (/var vs /private/var) and to the original root no longer existing.
+  const marker = `${path.sep}${PROVIDER_DIR.split("/").join(path.sep)}${path.sep}`;
+  const relative = (explicit: string | undefined, absolute: string) => {
+    if (explicit) return explicit;
+    const normalized = path.resolve(absolute);
+    const at = normalized.lastIndexOf(marker);
+    return at >= 0 ? normalized.slice(at + 1) : original ? path.relative(original, normalized) : undefined;
+  };
+  const indexedRel = relative(manifest.indexedPathRelative, manifest.indexedPath);
+  const storageRel = relative(manifest.storagePathRelative, manifest.storagePath);
+  if (!indexedRel || !storageRel) return undefined;
+  const providerRoot = path.join(canonicalRoot, PROVIDER_DIR);
+  const indexedPath = path.resolve(canonicalRoot, indexedRel);
+  const storagePath = path.resolve(canonicalRoot, storageRel);
+  const within = (candidate: string) => { const rel = path.relative(providerRoot, candidate); return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel); };
+  if (!within(indexedPath) || !within(storagePath)) return undefined;
+  return { indexedPath, storagePath, partition: manifest.storagePartition ?? partitionSlug(path.dirname(manifest.storagePath)), originalWorkspace: manifest.indexedPath, relocated, ...(relocated ? { from: original } : {}) };
 }
 
 export interface CceIndexResult {
@@ -189,12 +231,69 @@ export async function runCceIndex(
     sourceHashes: await sourceHashes(workspace.manifestPath),
     indexedPath: toCanonicalPath(workspace.path),
     storagePath,
+    indexedPathRelative: path.relative(canonicalRoot, toCanonicalPath(workspace.path)),
+    storagePathRelative: path.relative(canonicalRoot, storagePath),
+    storagePartition: partitionSlug(project),
   };
   await writeAtomic(path.join(root, CCE_RUN_PATH), manifest);
   return { ok: true, degraded: false, status, workspaceHash: workspace.workspaceHash, manifestPath: CCE_RUN_PATH, message: "CCE local retrieval index is current for GraphWard's approved source universe." };
 }
 
-function normalizeCandidatePath(root: string, workspace: string, cceProject: string, raw: string): string | undefined {
+/**
+ * Background CCE indexing. A full index of a mid-size repository takes minutes, longer than
+ * an interactive preparation deadline. Killing it at the deadline discarded all progress, so
+ * every later preparation restarted and timed out again: CCE never became current. Instead,
+ * preparation starts one detached, single-flight job and continues with native retrieval;
+ * the next preparation finds a current index.
+ */
+export const CCE_BACKGROUND_PATH = `${CCE_DIR}/background.json`;
+export const CCE_BACKGROUND_LOG = `${CCE_DIR}/background.log`;
+const CCE_BACKGROUND_STALE_MS = 30 * 60_000;
+export interface CceBackgroundJob { pid: number; startedAt: string; logPath: string }
+
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+/** The running background job, or undefined when none is alive (stale markers are ignored). */
+export async function activeCceBackgroundJob(root: string): Promise<CceBackgroundJob | undefined> {
+  try {
+    const job = JSON.parse(await readFile(path.join(root, CCE_BACKGROUND_PATH), "utf8")) as CceBackgroundJob;
+    if (!Number.isInteger(job.pid) || job.pid <= 0 || !Number.isFinite(Date.parse(job.startedAt))) return undefined;
+    if (Date.now() - Date.parse(job.startedAt) > CCE_BACKGROUND_STALE_MS || !processAlive(job.pid)) return undefined;
+    return job;
+  } catch { return undefined; }
+}
+
+export async function startBackgroundCceIndex(root: string, invocation: { command: string; args: string[] }): Promise<{ started: boolean; job?: CceBackgroundJob; message: string }> {
+  const canonicalRoot = toCanonicalPath(root);
+  const running = await activeCceBackgroundJob(canonicalRoot);
+  if (running) return { started: false, job: running, message: `CCE background indexing is already running (pid ${running.pid}, since ${running.startedAt}); native scoped retrieval is active until it completes.` };
+  const { spawn } = await import("node:child_process");
+  const { openSync, closeSync } = await import("node:fs");
+  await mkdir(path.join(canonicalRoot, CCE_DIR), { recursive: true });
+  const logPath = path.join(canonicalRoot, CCE_BACKGROUND_LOG);
+  const fd = openSync(logPath, "w");
+  try {
+    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: canonicalRoot, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    if (!child.pid) return { started: false, message: "CCE background indexing could not be started; native scoped retrieval remains active." };
+    const job: CceBackgroundJob = { pid: child.pid, startedAt: new Date().toISOString(), logPath: CCE_BACKGROUND_LOG };
+    await writeAtomic(path.join(canonicalRoot, CCE_BACKGROUND_PATH), job);
+    child.unref();
+    return { started: true, job, message: `CCE index is being built in the background (pid ${child.pid}); native scoped retrieval is active until it completes. Progress: ${CCE_BACKGROUND_LOG}.` };
+  } finally { closeSync(fd); }
+}
+
+/** Remove the marker when the finishing process owns it. */
+export async function clearCceBackgroundJob(root: string, pid = process.pid): Promise<void> {
+  try {
+    const location = path.join(toCanonicalPath(root), CCE_BACKGROUND_PATH);
+    const job = JSON.parse(await readFile(location, "utf8")) as CceBackgroundJob;
+    if (job.pid === pid) await rm(location, { force: true });
+  } catch { /* no marker */ }
+}
+
+function normalizeCandidatePath(root: string, workspace: string, cceProject: string, raw: string, originalWorkspace?: string): string | undefined {
   let value = raw.trim().replace(/^`|`$/g, "").replace(/\\/g, "/");
   if (!path.isAbsolute(value)) {
     value = value.replace(/^\.\//, "");
@@ -207,6 +306,12 @@ function normalizeCandidatePath(root: string, workspace: string, cceProject: str
   let absolute: string;
   if (path.isAbsolute(value)) absolute = path.resolve(value);
   else absolute = path.resolve(cceProject, value);
+  // A relocated index reports paths under the workspace where it was built, which no longer
+  // exists here: map them before canonicalisation resolves real paths.
+  if (originalWorkspace) {
+    const fromOriginal = path.relative(path.resolve(originalWorkspace), absolute);
+    if (fromOriginal && !fromOriginal.startsWith("..") && !path.isAbsolute(fromOriginal)) return fromOriginal.replace(/\\/g, "/");
+  }
   absolute = toCanonicalPath(absolute);
   const normalizedWorkspace = toCanonicalPath(workspace);
   const normalizedRoot = toCanonicalPath(root);
@@ -270,25 +375,64 @@ async function verifiedChunk(root: string, relative: string, startLine: number, 
   } catch { return undefined; }
 }
 
+/** Words that describe the request rather than the code, so they must not drive ranking. */
+const QUERY_STOPWORDS = new Set(("the and for that this with from which what where when how does into only its are was were has have had fix bug bugs find cause please make sure function functions file files code project report reports should must not all any one run running whose there then than also still use used using new add change changes decide decides whether current gets get set sets let like want need would could can will about after before every each some such them they their there here our your you why who whom being been more most other others same very just via per").split(" "));
+const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".rb", ".php", ".cs", ".kt", ".swift", ".scala", ".c", ".h", ".cc", ".cpp", ".hpp", ".vue", ".svelte", ".sql", ".sh"]);
+
+/** Query words as match keys: stopwords removed; long words cut to a 5-letter stem ("verification" ~ "verify"). */
 function queryTerms(query: string): string[] {
-  return [...new Set(query.toLowerCase().match(/[a-z0-9_]+/g) ?? [])].filter((word) => word.length > 2);
+  const words = query.toLowerCase().match(/[a-z0-9_]+/g) ?? [];
+  return [...new Set(words.filter(word => word.length > 2 && !QUERY_STOPWORDS.has(word)).map(word => word.length > 5 ? word.slice(0, 5) : word))];
+}
+/** Literal phrases worth an exact-match bonus: quoted text and adjacent content-word pairs. */
+function queryPhrases(query: string): string[] {
+  const quoted = [...query.matchAll(/["'`“”]([^"'`“”]{4,80})["'`“”]/g)].map(match => match[1].toLowerCase().trim());
+  const words = (query.toLowerCase().match(/[a-z0-9_]+/g) ?? []).filter(word => word.length > 2 && !QUERY_STOPWORDS.has(word));
+  const pairs = words.slice(1).map((word, index) => `${words[index]} ${word}`);
+  return [...new Set([...quoted, ...pairs])];
 }
 
+/**
+ * Lexical fallback when CCE cannot answer. Earlier versions summed raw term hits per line, so a
+ * path containing "fix" or a JSON schema repeating common words outranked the implementation.
+ * Scores are now IDF-weighted (a term in most files is worth almost nothing), use distinct-term
+ * co-occurrence within a small window, reward declarations and exact phrases, and prefer source
+ * code over tests and data files.
+ */
 export async function nativeScopedSearch(root: string, query: string, approvedPaths: string[], topK: number): Promise<RetrievedCodeChunk[]> {
   const policy = await ProjectFilePolicy.load(root);
   const terms = queryTerms(query);
+  const phrases = queryPhrases(query);
+  if (!terms.length) return [];
   const candidates = await collectProjectFiles(policy, { accept: (relative) => SEARCHABLE_EXTENSIONS.has(path.extname(relative).toLowerCase()) && inApprovedScope(relative, approvedPaths) });
-  const scored: Array<{ path: string; start: number; end: number; score: number }> = [];
+  const files: Array<{ relative: string; lines: string[] }> = [];
+  const documentFrequency = new Map<string, number>(terms.map(term => [term, 0]));
   for (const absolute of candidates) {
     let content: string;
     try { content = await readFile(absolute, "utf8"); } catch { continue; }
-    const relative = path.relative(root, absolute).replace(/\\/g, "/");
-    const lines = content.split("\n");
-    const pathScore = terms.reduce((score, term) => score + (relative.toLowerCase().includes(term) ? 3 : 0), 0);
+    const lower = content.toLowerCase();
+    for (const term of terms) if (lower.includes(term)) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    files.push({ relative: path.relative(root, absolute).replace(/\\/g, "/"), lines: lower.split("\n") });
+  }
+  const total = Math.max(1, files.length);
+  const idf = new Map(terms.map(term => [term, Math.log((total + 1) / ((documentFrequency.get(term) ?? 0) + 0.5))]));
+  const window = { before: 3, after: 5 };
+  const scored: Array<{ path: string; start: number; end: number; score: number }> = [];
+  for (const { relative, lines } of files) {
+    const lowerPath = relative.toLowerCase();
+    const pathScore = terms.reduce((score, term) => score + (lowerPath.includes(term) ? 0.5 * (idf.get(term) ?? 0) : 0), 0);
+    const extension = path.extname(relative).toLowerCase();
+    const kindWeight = !CODE_EXTENSIONS.has(extension) ? 0.6 : /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\./.test(relative) ? 0.8 : 1;
+    const present = lines.map(line => terms.filter(term => line.includes(term)));
     for (let index = 0; index < lines.length; index += 1) {
-      const lower = lines[index].toLowerCase();
-      const score = pathScore + terms.reduce((total, term) => total + (lower.includes(term) ? 2 : 0), 0);
-      if (score > 0) scored.push({ path: relative, start: Math.max(1, index - 3), end: Math.min(lines.length, index + 5), score });
+      if (!present[index].length) continue;
+      const seen = new Set<string>();
+      for (let near = Math.max(0, index - window.before); near <= Math.min(lines.length - 1, index + window.after); near += 1) for (const term of present[near]) seen.add(term);
+      let score = [...seen].reduce((sum, term) => sum + (idf.get(term) ?? 0), 0);
+      if (/^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const|let|def|fn|func)\b/.test(lines[index])) score += 0.5 * present[index].reduce((sum, term) => sum + (idf.get(term) ?? 0), 0);
+      for (const phrase of phrases) if (lines[index].includes(phrase)) score += Math.max(...[...idf.values()], 1);
+      score = (score + pathScore) * kindWeight;
+      scored.push({ path: relative, start: Math.max(1, index + 1 - window.before), end: Math.min(lines.length, index + 1 + window.after), score });
     }
   }
   scored.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path) || a.start - b.start);
@@ -301,7 +445,7 @@ export async function nativeScopedSearch(root: string, query: string, approvedPa
     perFile.set(item.path, (perFile.get(item.path) ?? 0) + 1);
     if (selected.length >= topK) break;
   }
-  const chunks = await Promise.all(selected.map((item) => verifiedChunk(root, item.path, item.start, item.end, "native", item.score)));
+  const chunks = await Promise.all(selected.map((item) => verifiedChunk(root, item.path, item.start, item.end, "native", Number(item.score.toFixed(3)))));
   return chunks.filter((chunk): chunk is RetrievedCodeChunk => Boolean(chunk));
 }
 
@@ -309,7 +453,7 @@ export async function searchCodeContext(
   root: string,
   query: string,
   approvedPaths: string[],
-  options: { topK?: number; runner?: ProcessRunner; providerHome?: string } = {},
+  options: { topK?: number; runner?: ProcessRunner; providerHome?: string; signal?: AbortSignal } = {},
 ): Promise<CodeRetrievalResult> {
   const topK = Math.max(1, Math.min(options.topK ?? 5, 50));
   const runner = options.runner ?? runProcess;
@@ -320,8 +464,14 @@ export async function searchCodeContext(
   const status = await providerStatus("cce", { runner, providerHome: options.providerHome });
   const manifest = await readJson<CceRunManifest>(path.join(root, CCE_RUN_PATH));
   const currentSnapshot = manifest ? await computeProviderSourceSnapshot(root) : undefined;
-  const currentIndex = manifest?.provider === "cce" && !!manifest.projectRoot && toCanonicalPath(manifest.projectRoot) === toCanonicalPath(root) && manifest.providerVersion === PROVIDER_COMPATIBILITY.cce.version && manifest.workspaceHash === currentSnapshot?.workspaceHash;
-  if (status.health !== "healthy" || !status.executable || !currentIndex) {
+  // The index is usable when it belongs to this project and provider version. Requiring the whole
+  // workspace hash to match discarded it after any edit, so a working tree with changes (the
+  // normal case) never reached CCE. Each hit's file is still checked against its indexed bytes
+  // below, and files changed since indexing are covered by native search instead.
+  const resolved = manifest?.provider === "cce" && manifest.providerVersion === PROVIDER_COMPATIBILITY.cce.version && !!manifest.sourceHashes ? resolveCceIndex(root, manifest) : undefined;
+  const currentIndex = !!resolved;
+  const changedSinceIndex = currentIndex && currentSnapshot ? Object.keys(currentSnapshot.sourceHashes).filter(file => manifest!.sourceHashes[file] !== currentSnapshot.sourceHashes[file]) : [];
+  if (status.health !== "healthy" || !status.executable || !currentIndex || !manifest) {
     if (config.providers.requireProviders) throw new Error("Required CCE context is unavailable or stale. Call prepare_task_context; native fallback is prohibited.");
     const chunks = await nativeScopedSearch(root, query, approvedPaths, topK);
     return { chunks, provider: "native", providerHealth: status.health, fallbackUsed: true, staleRejected: 0, scopeRejected: 0, message: manifest ? "CCE index is stale, incompatible, or unavailable; native scoped retrieval used." : "CCE index is unavailable; native scoped retrieval used." };
@@ -331,7 +481,7 @@ export async function searchCodeContext(
   const cceProject = toCanonicalPath(path.join(canonicalRoot, CCE_PROJECT));
   const overfetch = Math.min(200, Math.max(topK * 4, 20));
   const modelCache = path.join(options.providerHome ?? defaultProviderHome(), "cce", "models");
-  const binaryHash = sha256(await readFile(status.executable));
+  const binaryHash = await readFile(status.executable).then(sha256, () => "unreadable");
   // Pinned CCE search updates stats and opens writable caches. Query a disposable
   // copy so retrieval leaves all project artifacts unchanged.
   const queryProject = toCanonicalPath(await mkdtemp(path.join(os.tmpdir(), "gw-cce-query-")));
@@ -339,13 +489,13 @@ export async function searchCodeContext(
   let providerInvoked = false;
   try {
     const queryStorage = path.join(queryProject, "storage");
-    await cp(manifest.storagePath, queryStorage, { recursive: true, mode: constants.COPYFILE_FICLONE });
-    const slug = (location: string) => `${path.basename(location).replace(/[^a-zA-Z0-9_-]/g, "-") || "project"}-${sha256(location).slice(0, 6)}`;
-    const oldPartition = path.join(queryStorage, slug(cceProject));
-    try { await rename(oldPartition, path.join(queryStorage, slug(queryProject))); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    await cp(resolved!.storagePath, queryStorage, { recursive: true, mode: constants.COPYFILE_FICLONE });
+    // Query the partition the index was built under, which differs after relocation.
+    const oldPartition = path.join(queryStorage, resolved!.partition);
+    try { await rename(oldPartition, path.join(queryStorage, partitionSlug(queryProject))); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     await writeFile(path.join(queryProject, ".context-engine.yaml"), `storage:\n  path: ${JSON.stringify(queryStorage)}\nembedding:\n  model: "BAAI/bge-small-en-v1.5"\n`);
     providerInvoked = true;
-    result = await runner({ command: status.executable, args: ["search", query, "--top-k", String(overfetch)], cwd: queryProject, env: { ...process.env, CI: "1", NO_COLOR: "1", HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", CCE_EMBED_BACKEND: "fastembed", CCE_FASTEMBED_CACHE_PATH: modelCache }, timeoutMs: 2 * 60_000, maxBuffer: 20 * 1024 * 1024 });
+    result = await runner({ command: status.executable, args: ["search", query, "--top-k", String(overfetch)], cwd: queryProject, env: { ...process.env, CI: "1", NO_COLOR: "1", HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", CCE_EMBED_BACKEND: "fastembed", CCE_FASTEMBED_CACHE_PATH: modelCache }, timeoutMs: 2 * 60_000, maxBuffer: 20 * 1024 * 1024, signal: options.signal });
   } catch (error) {
     result = { command: status.executable, args: ["search", query, "--top-k", String(overfetch)], exitCode: 1, stdout: "", stderr: "", error: String(error), timedOut: false };
   } finally { await rm(queryProject, { recursive: true, force: true }); }
@@ -363,7 +513,7 @@ export async function searchCodeContext(
   const hits = parseCceSearchOutput(result.stdout);
   for (let index = 0; index < hits.length && chunks.length < topK; index += 1) {
     const hit = hits[index];
-    const relative = normalizeCandidatePath(root, workspace, cceProject, hit.path);
+    const relative = normalizeCandidatePath(root, workspace, cceProject, hit.path, resolved!.originalWorkspace);
     if (!relative) { scopeRejected += 1; continue; }
     const decision = await policy.explainExisting(relative);
     if (!decision.included || !inApprovedScope(relative, approvedPaths)) { scopeRejected += 1; continue; }
@@ -379,7 +529,21 @@ export async function searchCodeContext(
   if (chunks.length === 0) {
     if (config.providers.requireProviders) throw new Error("Required CCE returned no current in-scope evidence; native fallback is prohibited.");
     const fallback = await nativeScopedSearch(root, query, approvedPaths, topK);
-    return { chunks: fallback, provider: "native", providerHealth: status.health, fallbackUsed: true, staleRejected, scopeRejected, invocation, message: "CCE returned no current in-scope spans; native scoped retrieval used." };
+    return { chunks: fallback, provider: "native", providerHealth: status.health, fallbackUsed: true, staleRejected, scopeRejected, invocation, message: `CCE returned no current in-scope spans (${staleRejected} stale, ${scopeRejected} out of scope); native scoped retrieval used.` };
   }
-  return { chunks, provider: "cce", providerHealth: status.health, fallbackUsed: false, staleRejected, scopeRejected, invocation, message: `CCE returned ${chunks.length} current source span(s) inside the retrieval scope.` };
+  // Hybrid ranking. CCE is semantic but cannot see files edited since indexing and likes prose;
+  // native search is lexical and current. Reciprocal-rank fusion over both lists, with source
+  // code preferred over tests and docs, keeps each method's strengths and covers the other's gaps.
+  const native = await nativeScopedSearch(root, query, approvedPaths, topK * 2);
+  const typeWeight = (file: string) => !CODE_EXTENSIONS.has(path.extname(file).toLowerCase()) ? 0.55 : /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\./.test(file) ? 0.8 : 1;
+  const fused = new Map<string, { chunk: RetrievedCodeChunk; score: number }>();
+  const add = (list: RetrievedCodeChunk[]) => list.forEach((chunk, rank) => {
+    const near = [...fused.keys()].find(key => { const item = fused.get(key)!.chunk; return item.path === chunk.path && Math.abs(item.startLine - chunk.startLine) < 12; });
+    const contribution = typeWeight(chunk.path) / (20 + rank);
+    if (near) fused.get(near)!.score += contribution; else fused.set(`${chunk.path}:${chunk.startLine}`, { chunk, score: contribution });
+  });
+  add(chunks); add(native);
+  const ranked = [...fused.values()].sort((a, b) => b.score - a.score).slice(0, topK).map(item => item.chunk);
+  const fromNative = ranked.filter(chunk => chunk.provider === "native").length;
+  return { chunks: ranked, provider: "cce", providerHealth: status.health, fallbackUsed: false, staleRejected, scopeRejected, invocation, message: `Hybrid retrieval: ${ranked.length - fromNative} CCE span(s) and ${fromNative} native span(s) fused by rank${changedSinceIndex.length ? `; ${changedSinceIndex.length} file(s) changed since indexing are searched natively` : ""}.` };
 }

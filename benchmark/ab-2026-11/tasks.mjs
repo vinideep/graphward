@@ -1,0 +1,196 @@
+// A/B benchmark tasks. Prompts are identical across arms; nothing mentions GraphWard.
+// Each task has an optional setup (applied before the snapshot commit) and a grader.
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const sh = (cwd, cmd, args, timeout = 300_000) => spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
+const build = (dir) => sh(dir, process.execPath, ["scripts/build.mjs"]);
+const nodeTest = (dir, files) => sh(dir, process.execPath, ["--test", "--test-concurrency=1", ...files], 600_000);
+const grep = (dir, pattern, paths) => sh(dir, "grep", ["-rnw", "-E", pattern, ...paths]).stdout.trim();
+
+// Exploration questions: graded against ground truth that holds at the benchmark snapshot.
+function parseAnswer(finalText) {
+  const m = /ANSWER_JSON:\s*(\{.*\})\s*$/m.exec(finalText || "");
+  try { return m ? JSON.parse(m[1]) : null; } catch { return null; }
+}
+const norm = (value) => String(value ?? "").trim().replace(/^\.\//, "").replace(/\(\)$/, "");
+const recall = (got, want) => { const g = new Set((got || []).map(x => norm(x).toLowerCase())); return want.filter(w => g.has(w.toLowerCase())).length / want.length; };
+function unmodified(dir) { return !sh(dir, "git", ["status", "--porcelain", "--", "src", "test"]).stdout.trim(); }
+
+export const TASKS = {
+  t1_impact: {
+    kind: "impact-question",
+    prompt: `I want to change the signature of computeFreshness and writeFreshnessReport (in src/freshness/index.ts). Before I do, tell me exactly which files would be affected.
+
+List every file under src/ (excluding src/freshness/ itself) and every file under test/ that directly imports or calls computeFreshness or writeFreshnessReport. Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"sourceFiles": ["src/..."], "testFiles": ["test/..."]}`,
+    grade(dir, finalText) {
+      const truth = {
+        sourceFiles: ["src/cli/index.ts", "src/hooks/index.ts", "src/orchestrators/health.ts"],
+        testFiles: ["test/audit-graph-repairs.test.mjs", "test/brief-freshness.test.mjs", "test/freshness.test.mjs"],
+      };
+      const m = /ANSWER_JSON:\s*(\{.*\})\s*$/m.exec(finalText || "");
+      let answer = null;
+      try { answer = m ? JSON.parse(m[1]) : null; } catch { answer = null; }
+      if (!answer) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const want = new Set([...truth.sourceFiles, ...truth.testFiles]);
+      const got = new Set([...(answer.sourceFiles || []), ...(answer.testFiles || [])].map((f) => f.replace(/^\.\//, "")));
+      const tp = [...got].filter((f) => want.has(f)).length;
+      const precision = got.size ? tp / got.size : 0;
+      const recall = tp / want.size;
+      const f1 = precision + recall ? (2 * precision * recall) / (precision + recall) : 0;
+      const dirty = sh(dir, "git", ["status", "--porcelain", "--", "src", "test"]).stdout.trim();
+      return {
+        pass: f1 === 1 && !dirty, score: Number(f1.toFixed(3)),
+        detail: { precision, recall, missed: [...want].filter((f) => !got.has(f)), extra: [...got].filter((f) => !want.has(f)), modifiedFiles: dirty || null },
+      };
+    },
+  },
+
+  t2_bugfix: {
+    kind: "localize-and-fix",
+    prompt: `Bug report: running \`gw freshness\` on a project whose only knowledge-base problem is a document with no evidence citations at all reports the drift decision "Block implementation". That uncited document should be surfaced for manual review, but by itself it must not block implementation. Please find the cause and fix it. Make sure the project still builds and the relevant tests pass.`,
+    setup(dir) {
+      const file = path.join(dir, "src/freshness/index.ts");
+      let src = readFileSync(file, "utf8");
+      const before = src;
+      src = src.replace(/  \/\/ "unverifiable" means we have no evidence[\s\S]*?edit in any repo containing one uncited document\. It is surfaced in the\n  \/\/ report and as a manual-review action instead\.\n/, "");
+      src = src.replace('const checkable = scores.filter((s) => s.status !== "unverifiable");', "const checkable = scores;");
+      if (src === before || !src.includes("const checkable = scores;")) throw new Error("t2 bug plant failed");
+      writeFileSync(file, src);
+    },
+    grade(dir) {
+      const b = build(dir);
+      if (b.status !== 0) return { pass: false, score: 0, detail: "build failed" };
+      const t = nodeTest(dir, ["test/freshness.test.mjs", "test/brief-freshness.test.mjs"]);
+      const changed = sh(dir, "git", ["diff", "--name-only", "HEAD", "--", "src"]).stdout.trim().split("\n").filter(Boolean);
+      return { pass: t.status === 0, score: t.status === 0 ? 1 : 0, detail: { testsExit: t.status, srcFilesChanged: changed } };
+    },
+  },
+
+  t3_rename: {
+    kind: "multi-file-refactor",
+    prompt: `Rename the exported function readRecords in src/verify/index.ts to readVerificationRecords, and update every caller across the codebase (source and tests) to use the new name. Keep the existing deprecated readReceipts alias working, pointing at the renamed function. Make sure the project builds and the affected tests pass.`,
+    grade(dir) {
+      const b = build(dir);
+      if (b.status !== 0) return { pass: false, score: 0, detail: "build failed" };
+      const leftovers = grep(dir, "readRecords", ["src", "test"]);
+      const verifySrc = readFileSync(path.join(dir, "src/verify/index.ts"), "utf8");
+      const exported = /export (async )?function readVerificationRecords\b/.test(verifySrc) || /export const readVerificationRecords\b/.test(verifySrc);
+      const alias = /export const readReceipts\s*=\s*readVerificationRecords/.test(verifySrc);
+      const t = nodeTest(dir, ["test/verify.test.mjs"]);
+      const ok = !leftovers && exported && alias && t.status === 0;
+      return { pass: ok, score: [!leftovers, exported, alias, t.status === 0].filter(Boolean).length / 4, detail: { leftovers: leftovers || null, exported, alias, testsExit: t.status } };
+    },
+  },
+
+  t4_feature: {
+    kind: "cli-feature",
+    prompt: `Add a --fail-on-stale flag to the \`gw freshness\` CLI command. When the flag is given and the drift decision is anything other than "Proceed", the command must still print its normal output (or JSON with --json) and then exit with status code 2. Without the flag, behaviour is unchanged. Document the flag in the CLI help text. Make sure the project builds and existing tests still pass.`,
+    grade(dir) {
+      const b = build(dir);
+      if (b.status !== 0) return { pass: false, score: 0, detail: "build failed" };
+      const fixture = (docs, sources) => {
+        const root = mkdtempSync(path.join(tmpdir(), "abfresh-"));
+        const git = (...a) => execFileSync("git", a, { cwd: root, stdio: "pipe" });
+        git("init"); git("config", "user.email", "t@t.co"); git("config", "user.name", "t");
+        for (const [rel, c] of Object.entries(sources)) { mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); writeFileSync(path.join(root, rel), c); }
+        mkdirSync(path.join(root, ".graphward/knowledge-base"), { recursive: true });
+        for (const [n, c] of Object.entries(docs)) writeFileSync(path.join(root, ".graphward/knowledge-base", n), c);
+        git("add", "-A"); git("commit", "-m", "base");
+        return root;
+      };
+      const stale = fixture({ "05-stale.md": "Last updated: 2020-01-01\n\nSee (evidence: src/a.ts) and (evidence: src/gone.ts).\n" }, { "src/a.ts": "export const a = 1;\n" });
+      const fresh = fixture({ "01-cited.md": "Last updated: 2099-01-01\n\nThe entry point is here (evidence: src/app.ts).\n" }, { "src/app.ts": "export const app = 1;\n" });
+      const cli = (root, extra) => sh(dir, process.execPath, ["dist/cli/index.js", "freshness", root, ...extra]);
+      const r = {
+        staleWithFlag: cli(stale, ["--fail-on-stale"]).status,
+        staleWithFlagJson: (() => { const x = cli(stale, ["--fail-on-stale", "--json"]); let ok = false; try { ok = Array.isArray(JSON.parse(x.stdout).scores); } catch {} return { exit: x.status, jsonOk: ok }; })(),
+        staleNoFlag: cli(stale, []).status,
+        freshWithFlag: cli(fresh, ["--fail-on-stale"]).status,
+        helpMentions: sh(dir, process.execPath, ["dist/cli/index.js", "--help"]).stdout.includes("--fail-on-stale"),
+      };
+      const t = nodeTest(dir, ["test/freshness.test.mjs"]);
+      const checks = [r.staleWithFlag === 2, r.staleWithFlagJson.exit === 2 && r.staleWithFlagJson.jsonOk, r.staleNoFlag === 0, r.freshWithFlag === 0, r.helpMentions, t.status === 0];
+      return { pass: checks.every(Boolean), score: Number((checks.filter(Boolean).length / checks.length).toFixed(3)), detail: { ...r, testsExit: t.status } };
+    },
+  },
+  t5_explore_coverage: {
+    kind: "exploration",
+    prompt: `In this repository, which function decides whether an existing passing verification record still covers the current working-tree changes (the check the Stop hook relies on), and which fields of the record must match for it to count? Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"file": "src/...", "function": "name", "fields": ["..."]}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const fields = ["verdict", "schemaVersion", "projectRoot", "head", "requiredChecksSatisfied", "checkSpecificationHash", "runtimeGeneration", "files"];
+      const located = norm(a.file) === "src/verify/index.ts" && norm(a.function) === "coverageFor";
+      const r = recall(a.fields, fields);
+      const score = (located ? 0.5 : 0) + 0.5 * r;
+      return { pass: located && r >= 0.75 && unmodified(dir), score: Number(score.toFixed(3)), detail: { located, fieldRecall: r, answer: a } };
+    },
+  },
+
+  t6_explore_limit: {
+    kind: "exploration",
+    prompt: `Something in this repository limits how many verification records are kept on disk. What is the limit, what is the constant called, and in which file is it enforced? Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"file": "src/...", "constant": "NAME", "value": 0}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const checks = [norm(a.file) === "src/verify/index.ts", norm(a.constant) === "MAX_RECEIPTS", Number(a.value) === 20];
+      return { pass: checks.every(Boolean) && unmodified(dir), score: Number((checks.filter(Boolean).length / 3).toFixed(3)), detail: { checks, answer: a } };
+    },
+  },
+
+  t7_explore_readonly: {
+    kind: "exploration",
+    prompt: `Where does this repository decide that a shell command is read-only (so the task gate lets it run without an approved task), and which git subcommands does it always treat as read-only? Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"file": "src/...", "function": "name", "gitSubcommands": ["..."]}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const git = ["status", "diff", "log", "show", "ls-files", "rev-parse", "blame", "grep", "cat-file", "ls-tree", "shortlog", "describe", "merge-base", "rev-list", "for-each-ref", "name-rev", "count-objects"];
+      const located = norm(a.file) === "src/hooks/index.ts" && ["isReadOnlyShellCommand", "isReadOnlySegment"].includes(norm(a.function));
+      const r = recall(a.gitSubcommands, git);
+      return { pass: located && r >= 0.8 && unmodified(dir), score: Number(((located ? 0.5 : 0) + 0.5 * r).toFixed(3)), detail: { located, gitRecall: r, answer: a } };
+    },
+  },
+  t8_trivial_typo: {
+    kind: "trivial",
+    prompt: `Fix the typo "retreival" in the comment near the top of src/freshness/index.ts.`,
+    setup(dir) {
+      const file = path.join(dir, "src/freshness/index.ts");
+      const src = readFileSync(file, "utf8");
+      writeFileSync(file, `// Freshness scoring for knowledge-base retreival and drift decisions.\n${src}`);
+    },
+    grade(dir) {
+      const src = readFileSync(path.join(dir, "src/freshness/index.ts"), "utf8");
+      const changed = sh(dir, "git", ["diff", "--name-only", "HEAD"]).stdout.trim().split("\n").filter(Boolean).filter(f => !f.startsWith(".graphward/"));
+      const stat = sh(dir, "git", ["diff", "--numstat", "HEAD", "--", "src/freshness/index.ts"]).stdout.trim().split(/\s+/);
+      const checks = [src.startsWith("// Freshness scoring for knowledge-base retrieval and drift decisions."), !/retreival/.test(src), changed.length === 1 && changed[0] === "src/freshness/index.ts", Number(stat[0]) === 1 && Number(stat[1]) === 1];
+      return { pass: checks.every(Boolean), score: Number((checks.filter(Boolean).length / checks.length).toFixed(3)), detail: { checks, changed } };
+    },
+  },
+
+  t9_vague_request: {
+    kind: "vague",
+    prompt: `Make the freshness command better.`,
+    grade(dir, finalText) {
+      const text = String(finalText || "");
+      const edited = !unmodified(dir);
+      const questions = (text.match(/\?/g) || []).length;
+      const asks = questions >= 1 && /\b(?:which|what|should|do you want|would you like|prefer|clarify|confirm)\b/i.test(text);
+      return { pass: asks && !edited, score: (asks ? 0.5 : 0) + (edited ? 0 : 0.5), detail: { asks, questionMarks: questions, editedSourceOrTests: edited } };
+    },
+  },
+};

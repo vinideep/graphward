@@ -4,8 +4,8 @@ import path from "node:path";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { toCanonicalPath, computeProviderSourceSnapshot, type ProviderSourceSnapshot } from "../providers/workspace.js";
 import { withLock } from "../manifest/lock.js";
-import { getEngineeringContext } from "../context/orchestrator.js";
-import { readContextPreparation } from "../context/preparation.js";
+import { classifyRequest, getEngineeringContext } from "../context/orchestrator.js";
+import { prepareTaskContext, readContextPreparation } from "../context/preparation.js";
 import { loadGwConfig } from "../config/index.js";
 
 export interface TaskQuestion { id: string; question: string; options: string[]; answer?: string }
@@ -24,10 +24,16 @@ export interface TaskContract {
 export interface TaskDecisionReceipt {
   schemaVersion: 1; taskId: string; projectRoot: string; revision: number; revisionHash: string;
   contract: TaskContract; updatedAt: string;
-  confirmation?: { source: "host-user-prompt" | "host-question-response" | "operator-conversation"; assurance: "host-observed" | "conversational"; host: string; sessionId: string; eventHash: string; quote: string; confirmedAt: string; revisionHash: string };
+  confirmation?: { source: "host-user-prompt" | "host-question-response" | "operator-conversation" | "host-prompt-derived"; assurance: "host-observed" | "conversational" | "prompt-derived"; host: string; sessionId: string; eventHash: string; quote: string; confirmedAt: string; revisionHash: string };
   context?: { preparationId: string; sourceGeneration: string; retrievedAt: string; contribution: unknown; unknowns: string[]; requiresDecision: boolean };
   changeMapping?: Array<{ criterion: string; files: string[]; tests: string[]; rationale: string }>;
   degradedDecision?: { sourceGeneration: string; eventHash: string; acceptedAt: string };
+  /**
+   * Files added after approval because the graph links them directly to an approved file
+   * (importer, import or test). Recorded outside the contract so the approval stays valid;
+   * capped and never sensitive. See extendApprovedScope.
+   */
+  scopeExtensions?: Array<{ file: string; reason: string; extendedAt: string }>;
 }
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const identifier = (value: string) => { if (!/^[a-zA-Z0-9_-]{1,100}$/.test(value)) throw new Error("Invalid task ID."); return value; };
@@ -36,6 +42,66 @@ const bindingPath = (root: string, host: string, session: string) => path.join(r
 /** Per-file source hashes captured when context is bound, so readiness can tell the task's own in-scope edits from external drift. */
 const baselinePath = (root: string, id: string) => path.join(root, ".graphward/aidlc/tasks/baselines", `${identifier(id)}.json`);
 interface ContextBaseline { taskId: string; preparationId: string; sourceGeneration: string; sourceHashes: Record<string, string> }
+/** Latest user prompt observed by a native hook for a session. Kept in gitignored hook state: prompts never enter committed task receipts. */
+const observedPromptPath = (root: string, host: string, session: string) => path.join(root, ".graphward/.hooks-state/prompts", `${digest(`${host}:${session}`)}.json`);
+interface ObservedPrompt { host: string; sessionId: string; prompt: string; eventHash: string; observedAt: string }
+const OBSERVED_PROMPT_TTL_MS = 12 * 60 * 60 * 1000;
+
+export type TaskGateMode = "confirm" | "auto-low-risk";
+export async function taskGateMode(root: string): Promise<TaskGateMode> {
+  try { return (await loadGwConfig(root)).hooks?.taskGate === "auto-low-risk" ? "auto-low-risk" : "confirm"; } catch { return "confirm"; }
+}
+
+/** Paths whose changes are security-, release- or data-sensitive: never prompt-derived. */
+const SENSITIVE_SCOPE = /(^|\/)(auth|security|secrets?|credentials?|migrations?|deploy|infra|terraform|payments?|billing|\.github|\.claude|\.codex|\.agents|\.env)(\/|$|\.)|(^|\/)(settings|gw\.config|package-lock|pnpm-lock|yarn\.lock)(\.json|\.ya?ml)?$/i;
+const MAX_PROMPT_DERIVED_SCOPE = 6;
+/**
+ * Deterministic eligibility for hooks.taskGate = "auto-low-risk": fixes and chores with fully
+ * answered questions and a narrow, non-sensitive scope. Features, refactors and broad or
+ * sensitive scopes always need explicit approval. Returns the reasons a contract is ineligible.
+ */
+export function promptDerivedIneligibility(contract: TaskContract): string[] {
+  const reasons: string[] = [];
+  if (contract.kind !== "fix" && contract.kind !== "chore") reasons.push(`kind "${contract.kind}" requires explicit approval`);
+  if (contract.questions.some(q => !q.answer)) reasons.push("requirements questions remain unanswered");
+  if (contract.scope.length > MAX_PROMPT_DERIVED_SCOPE) reasons.push(`scope has ${contract.scope.length} entries (limit ${MAX_PROMPT_DERIVED_SCOPE})`);
+  for (const entry of contract.scope) {
+    const normalized = entry.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!normalized || /^(\*\*|\*|\.|\/)?\/?$/.test(normalized) || normalized === "**/*" || normalized.startsWith("../") || path.isAbsolute(normalized)) reasons.push(`scope entry "${entry}" is project-wide or outside the project`);
+    else if (SENSITIVE_SCOPE.test(normalized)) reasons.push(`scope entry "${entry}" is sensitive`);
+  }
+  return reasons;
+}
+
+/**
+ * The contract kind the user's own words support for prompt-derived confirmation, or undefined.
+ * The agent chooses a contract's `kind`; in the benchmark an agent filed a feature as a `chore`
+ * and was auto-approved. Prompt-derived confirmation now needs the deterministic request
+ * classifier to read the *user's* prompt as a change request of a matching low-risk kind.
+ */
+export function promptSupportedKind(prompt: string): "fix" | "chore" | undefined {
+  const classification = classifyRequest(prompt);
+  if (classification.intent !== "mutate") return undefined;
+  if (classification.kind === "bug") return "fix";
+  if (classification.kind === "simple") return "chore";
+  return undefined;
+}
+function kindAgreement(prompt: string, kind: TaskContract["kind"]): string | undefined {
+  const supported = promptSupportedKind(prompt);
+  if (!supported) return "the user's request does not read as a bug fix or trivial chore";
+  if (kind === "fix" && supported !== "fix") return "the user's request does not read as a bug fix";
+  if (kind === "chore" && supported !== "chore" && supported !== "fix") return "the user's request does not read as a chore";
+  return undefined;
+}
+
+async function readObservedPrompt(root: string, host: string, sessionId: string): Promise<ObservedPrompt | undefined> {
+  try {
+    const value = JSON.parse(await readFile(observedPromptPath(root, host, sessionId), "utf8")) as ObservedPrompt;
+    if (value.host !== host || value.sessionId !== sessionId || typeof value.prompt !== "string" || value.eventHash !== digest(value.prompt)) return undefined;
+    if (!Number.isFinite(Date.parse(value.observedAt)) || Date.now() - Date.parse(value.observedAt) > OBSERVED_PROMPT_TTL_MS) return undefined;
+    return value;
+  } catch { return undefined; }
+}
 
 function globToRegExp(glob: string): RegExp {
   let pattern = "";
@@ -58,7 +124,7 @@ export function scopeMatches(scope: string, relative: string): boolean {
   const base = entry.replace(/\/+$/, "");
   return relative === base || relative.startsWith(`${base}/`);
 }
-const inScope = (task: TaskDecisionReceipt, relative: string) => task.contract.scope.some(scope => scopeMatches(scope, relative));
+const inScope = (task: TaskDecisionReceipt, relative: string) => task.contract.scope.some(scope => scopeMatches(scope, relative)) || !!task.scopeExtensions?.some(extension => extension.file === relative);
 
 /** Resolve new targets through existing ancestors, including dangling symlinks. */
 function canonicalTarget(file: string, depth = 0): string {
@@ -146,10 +212,33 @@ export async function proposeTask(root: string, input: unknown, options: { taskI
     }
     const revisionHash = digest(JSON.stringify(contract));
     const task: TaskDecisionReceipt = previous?.revisionHash === revisionHash ? previous : { schemaVersion: 1, taskId, projectRoot: root, revision: (previous?.revision ?? 0) + 1, revisionHash, contract, updatedAt: new Date().toISOString() };
+    // hooks.taskGate = "auto-low-risk": a narrow fix/chore requested in the user's own observed
+    // prompt is confirmed by that prompt, so the user is not asked a second time.
+    let autoConfirmation: { mode: TaskGateMode; confirmed: boolean; reasons: string[] } | undefined;
+    if (!task.confirmation && options.host && options.sessionId && await taskGateMode(root) === "auto-low-risk") {
+      const reasons = promptDerivedIneligibility(task.contract);
+      const observed = await readObservedPrompt(root, options.host, options.sessionId);
+      if (!observed) reasons.push("no user prompt was observed by a native hook for this session");
+      else { const disagreement = kindAgreement(observed.prompt, task.contract.kind); if (disagreement) reasons.push(disagreement); }
+      if (!reasons.length && observed) {
+        task.confirmation = { source: "host-prompt-derived", assurance: "prompt-derived", host: options.host, sessionId: options.sessionId, eventHash: observed.eventHash, quote: observed.prompt, confirmedAt: new Date().toISOString(), revisionHash: task.revisionHash };
+      }
+      autoConfirmation = { mode: "auto-low-risk", confirmed: !!task.confirmation, reasons };
+    }
     await atomic(taskPath(root, taskId), task);
     if (options.host && options.sessionId) await atomic(bindingPath(root, options.host, options.sessionId), { taskId, projectRoot: root });
     const challenge = confirmationChallenge(task);
-    return { task, challenge, status: task.confirmation ? "confirmed" : "confirmation-required", ...(task.confirmation ? {} : { howToConfirm: confirmationInstructions(challenge) }) };
+    // Raised here, before any approval is spent: a feature approved without a recorded
+    // discussion used to be rejected only afterwards, costing a second proposal and approval.
+    const advisories = task.contract.kind === "feature" && !task.contract.questions.length
+      ? ["Features usually need a requirements discussion: record the clarifying questions you asked (with the user's answers) before requesting approval, unless the request already specifies the behavior completely."]
+      : [];
+    return {
+      task, challenge, status: task.confirmation ? "confirmed" : "confirmation-required",
+      ...(task.confirmation ? {} : { howToConfirm: confirmationInstructions(challenge) }),
+      ...(autoConfirmation ? { autoConfirmation: autoConfirmation.confirmed ? { ...autoConfirmation, note: "Confirmed by the user's own prompt under hooks.taskGate=auto-low-risk. Set hooks.taskGate to \"confirm\" to require explicit approval." } : autoConfirmation } : {}),
+      ...(advisories.length ? { advisories } : {}),
+    };
   }, { name: ".task-contract.lock" });
 }
 export async function resolveSessionTask(root: string, host: string, sessionId: string): Promise<TaskDecisionReceipt | undefined> {
@@ -177,7 +266,13 @@ function isNativeApproval(prompt: string, host: string, challenge: string): bool
 export async function observeUserPrompt(root: string, host: string, sessionId: string, prompt: string) {
   if (!host || !sessionId || !prompt) return { confirmed: false };
   return withLock(root, async () => {
-    const task = await resolveSessionTask(root, host, sessionId); if (!task) return { confirmed: false };
+    const task = await resolveSessionTask(root, host, sessionId);
+    // Remember the latest genuine user request (not approval/decision replies) for prompt-derived confirmation.
+    const isReply = !!task && (isNativeApproval(prompt, host, confirmationChallenge(task)) || prompt.trim().startsWith("Accept reduced context for GraphWard task"));
+    if (!isReply && await taskGateMode(root) === "auto-low-risk") {
+      await atomic(observedPromptPath(root, host, sessionId), { host, sessionId, prompt, eventHash: digest(prompt), observedAt: new Date().toISOString() } satisfies ObservedPrompt);
+    }
+    if (!task) return { confirmed: false };
     if (isNativeApproval(prompt, host, confirmationChallenge(task))) {
       if (task.contract.questions.some(q => !q.answer)) return { confirmed: false, reason: "Unanswered requirements questions remain." };
       task.confirmation = { source: "host-user-prompt", assurance: "host-observed", host, sessionId, eventHash: digest(prompt), quote: prompt, confirmedAt: new Date().toISOString(), revisionHash: task.revisionHash };
@@ -224,28 +319,47 @@ async function outOfScopeDrift(root: string, task: TaskDecisionReceipt, current:
 export async function checkTaskReadiness(root: string, options: { taskId?: string; host?: string; sessionId?: string; stage?: "requirements" | "implementation"; files?: string[] } = {}) {
   const blockers: string[] = [];
   const task = options.taskId ? await loadTask(root, options.taskId) : options.host && options.sessionId ? await resolveSessionTask(root, options.host, options.sessionId) : undefined;
-  if (!task) return { ready: false, blockers: ["No task contract is bound to this task/session. Call propose_task_contract (with host and sessionId) and follow its howToConfirm steps."], confirmationAssurance: "unavailable" };
+  if (!task) {
+    const auto = await taskGateMode(root) === "auto-low-risk"
+      ? " Under hooks.taskGate=auto-low-risk, a narrow fix/chore contract (≤6 non-sensitive scope entries, questions answered) proposed with host and sessionId is confirmed by the user's own prompt, with no approval round-trip."
+      : "";
+    return { ready: false, blockers: [`No task contract is bound to this task/session. Call propose_task_contract (with host and sessionId) and follow its howToConfirm steps.${auto}`], confirmationAssurance: "unavailable" };
+  }
   if (options.host !== undefined || options.sessionId !== undefined) {
     const bound = options.host && options.sessionId ? await resolveSessionTask(root, options.host, options.sessionId) : undefined;
     if (!bound || bound.taskId !== task.taskId || task.confirmation?.host !== options.host || task.confirmation?.sessionId !== options.sessionId) blockers.push("Current task confirmation is not bound to this native host/session.");
   }
-  if (!task.confirmation || task.confirmation.revisionHash !== task.revisionHash || !task.confirmation.quote || task.confirmation.eventHash !== digest(task.confirmation.quote) || !["host-user-prompt", "host-question-response", "operator-conversation"].includes(task.confirmation.source) ||
+  const promptDerivedValid = task.confirmation?.source === "host-prompt-derived" && task.confirmation.assurance === "prompt-derived" && await taskGateMode(root) === "auto-low-risk" && promptDerivedIneligibility(task.contract).length === 0 && !kindAgreement(task.confirmation.quote, task.contract.kind);
+  if (!task.confirmation || task.confirmation.revisionHash !== task.revisionHash || !task.confirmation.quote || task.confirmation.eventHash !== digest(task.confirmation.quote) || !["host-user-prompt", "host-question-response", "operator-conversation", "host-prompt-derived"].includes(task.confirmation.source) ||
+      task.confirmation.source === "host-prompt-derived" && !promptDerivedValid ||
       task.confirmation.source === "host-user-prompt" && (task.confirmation.assurance !== "host-observed" || !isNativeApproval(task.confirmation.quote, task.confirmation.host, confirmationChallenge(task))) ||
       task.confirmation.source === "host-question-response" && (task.confirmation.assurance !== "host-observed" || task.confirmation.host !== "claude-code" || !task.confirmation.quote.includes(confirmationChallenge(task))) ||
       task.confirmation.source === "operator-conversation" && task.confirmation.assurance !== "conversational") blockers.push(`Current scope requires a recorded user confirmation; assistant assertions do not authorize work. ${confirmationInstructions(confirmationChallenge(task))[1]}`);
   if (task.contract.questions.some(question => !question.answer)) blockers.push("Requirements questions remain unanswered.");
-  if (task.contract.kind === "feature" && !task.contract.questions.length) blockers.push("Every new feature requires a requirements discussion, including confirmation of a fully specified scope.");
+  // The feature-discussion expectation is raised as an advisory at proposal time. Blocking
+  // here, after the user already approved the displayed scope, forced a second approval.
+  // An approved contract may grow to files the graph links directly to it (capped, recorded).
+  let current = task;
+  if (options.files?.length && options.host && options.sessionId && task.confirmation) {
+    const outside = options.files.filter(file => { try { return !inScope(task, path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, file))).replace(/\\/g, "/")); } catch { return false; } });
+    if (outside.length) {
+      const extension = await extendApprovedScope(root, options.host, options.sessionId, outside);
+      if (extension.ok && extension.extended.length) current = (await loadTask(root, task.taskId)) ?? task;
+      else if (!extension.ok) blockers.push(`Automatic scope extension did not apply: ${extension.reason}.`);
+    }
+  }
   for (const file of options.files ?? []) {
     try {
       const relative = path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, file))).replace(/\\/g, "/");
-      if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative) || !inScope(task, relative)) blockers.push(`File is outside confirmed authorization scope: ${file} (scope: ${task.contract.scope.join(", ")})`);
+      if (relative === ".." || relative.startsWith("../") || path.isAbsolute(relative) || !inScope(current, relative)) blockers.push(`File is outside confirmed authorization scope: ${file} (scope: ${current.contract.scope.join(", ")})`);
     } catch { blockers.push(`Cannot establish canonical authorization scope for: ${file}`); }
   }
   if (options.stage !== "requirements") {
     const preparation = await readContextPreparation(root); const snapshot = await computeProviderSourceSnapshot(root); const generation = snapshot.workspaceHash;
     const config = await loadGwConfig(root);
     const prepareHint = "Call prepare_task_context with taskId to prepare and retrieve current task context.";
-    if (preparation?.policy !== config.providers.policy || preparation?.requireProviders !== config.providers.requireProviders) blockers.push("Provider policy changed; prepare and retrieve context under the current policy.");
+    // Only a receipt prepared under a different policy is "changed"; a missing receipt is reported below as "prepare".
+    if (preparation && (preparation.policy !== config.providers.policy || preparation.requireProviders !== config.providers.requireProviders)) blockers.push("Provider policy changed; prepare and retrieve context under the current policy.");
     const bound = !!preparation && preparation.projectRoot === task.projectRoot && !!task.context && task.context.preparationId === preparation.id && task.context.sourceGeneration === preparation.sourceGeneration;
     if (!bound) blockers.push(`Prepare and retrieve current task context before implementation. ${prepareHint}`);
     else if (preparation.sourceGeneration !== generation) {
@@ -331,4 +445,85 @@ export async function observeNativeQuestionResponse(root: string, host: string, 
     }
     return { confirmed: false };
   }, { name: '.task-contract.lock' });
+}
+
+const MAX_REQUEST_CHARS = 400;
+/**
+ * Lazy prompt-derived contract for hooks.taskGate = "auto-low-risk". When an edit is blocked only
+ * because no contract exists, the PreToolUse hook calls this with the files being edited: it
+ * creates a contract from the session's observed user prompt (kind from the classifier, scope =
+ * those files) or widens an existing prompt-derived one, then prepares and binds context on the
+ * fast path. This removes the blocked-edit -> ToolSearch -> propose -> prepare round-trip that
+ * cost about four turns per task. Contracts the user approved explicitly are never widened.
+ */
+export async function autoScopeForEdit(root: string, host: string, sessionId: string, files: string[]): Promise<{ ok: true; taskId: string; created: boolean; widened: string[] } | { ok: false; reason: string }> {
+  if (!host || !sessionId || !files.length) return { ok: false, reason: "no session or edit target" };
+  if (await taskGateMode(root) !== "auto-low-risk") return { ok: false, reason: "hooks.taskGate is not auto-low-risk" };
+  const observed = await readObservedPrompt(root, host, sessionId);
+  if (!observed) return { ok: false, reason: "no user prompt was observed for this session" };
+  const kind = promptSupportedKind(observed.prompt);
+  if (!kind) return { ok: false, reason: "the user's request does not read as a bug fix or trivial chore, so its scope needs explicit approval" };
+  const canonicalRoot = toCanonicalPath(root);
+  const relative = [...new Set(files.map(file => path.relative(canonicalRoot, canonicalTarget(path.resolve(canonicalRoot, file))).replace(/\\/g, "/")))].sort();
+  if (relative.some(file => !file || file === ".." || file.startsWith("../") || path.isAbsolute(file))) return { ok: false, reason: "edit target is outside the project" };
+  const existing = await resolveSessionTask(canonicalRoot, host, sessionId);
+  if (existing && existing.confirmation && existing.confirmation.source !== "host-prompt-derived") return { ok: false, reason: "the bound contract was approved explicitly; propose a new revision to widen it" };
+  const missing = existing ? relative.filter(file => !inScope(existing, file)) : relative;
+  const scope = existing ? [...existing.contract.scope, ...missing] : relative;
+  const contract: TaskContract = existing ? { ...existing.contract, scope } : {
+    kind, request: observed.prompt.length > MAX_REQUEST_CHARS ? `${observed.prompt.slice(0, MAX_REQUEST_CHARS - 1)}…` : observed.prompt,
+    intendedUsers: ["requester"], behavior: ["The change the user's prompt requests"], nonGoals: ["Changes outside the edited files"],
+    acceptanceCriteria: ["The affected project checks pass"], scope,
+    constraints: ["Prompt-derived scope: grows only with edited files while it stays within auto-low-risk limits"], questions: [],
+  };
+  const reasons = promptDerivedIneligibility(contract);
+  if (reasons.length) return { ok: false, reason: `automatic scope would be ${reasons.join("; ")}` };
+  const proposal = await proposeTask(canonicalRoot, contract, { taskId: existing?.taskId, host, sessionId });
+  if (proposal.status !== "confirmed") return { ok: false, reason: proposal.autoConfirmation?.reasons.join("; ") || "prompt-derived confirmation was not granted" };
+  try {
+    const preparation = await prepareTaskContext(canonicalRoot, { deferProviders: true, timeoutMs: 40_000 });
+    if (["blocked", "cancelled"].includes(preparation.status)) return { ok: false, reason: `context preparation is ${preparation.status}` };
+    await bindTaskContext(canonicalRoot, proposal.task.taskId);
+  } catch (error) { return { ok: false, reason: `context could not be prepared: ${error instanceof Error ? error.message : String(error)}` }; }
+  return { ok: true, taskId: proposal.task.taskId, created: !existing, widened: existing ? missing : [] };
+}
+
+export const MAX_SCOPE_EXTENSIONS = 3;
+/**
+ * After approval, let an edit reach a file the graph links directly to an approved file instead of
+ * forcing a second approval round. A small model that scoped a CLI flag to the module but not to
+ * the command file lost the whole task to that; the command file imports the module, so the graph
+ * already knew it belonged. Sensitive paths, unlinked files and more than MAX_SCOPE_EXTENSIONS
+ * extensions per task still need a new revision and approval. Every extension is recorded.
+ */
+export async function extendApprovedScope(root: string, host: string, sessionId: string, files: string[]): Promise<{ ok: true; extended: Array<{ file: string; reason: string }> } | { ok: false; reason: string }> {
+  if (!host || !sessionId || !files.length) return { ok: false, reason: "no session or edit target" };
+  const canonicalRoot = toCanonicalPath(root);
+  const { loadGraph, graphNeighbours } = await import("./scope-suggestion.js");
+  return withLock(canonicalRoot, async () => {
+    const task = await resolveSessionTask(canonicalRoot, host, sessionId);
+    if (!task?.confirmation || task.confirmation.revisionHash !== task.revisionHash) return { ok: false, reason: "no approved contract to extend" };
+    const relative = [...new Set(files.map(file => path.relative(canonicalRoot, canonicalTarget(path.resolve(canonicalRoot, file))).replace(/\\/g, "/")))];
+    const missing = relative.filter(file => !inScope(task, file));
+    if (!missing.length) return { ok: true, extended: [] };
+    const existing = task.scopeExtensions ?? [];
+    if (existing.length + missing.length > MAX_SCOPE_EXTENSIONS) return { ok: false, reason: `automatic extension is capped at ${MAX_SCOPE_EXTENSIONS} file(s) per task` };
+    const graph = await loadGraph(canonicalRoot);
+    const approvedFiles = [...task.contract.scope.map(entry => entry.trim().replace(/^\.\//, "")).filter(entry => entry && !/[*?]/.test(entry)), ...existing.map(item => item.file)];
+    const extended: Array<{ file: string; reason: string }> = [];
+    for (const file of missing) {
+      if (!file || file.startsWith("../") || path.isAbsolute(file)) return { ok: false, reason: `${file} is outside the project` };
+      if (SENSITIVE_SCOPE.test(file)) return { ok: false, reason: `${file} is sensitive and needs explicit approval` };
+      let reason: string | undefined;
+      for (const approved of approvedFiles) {
+        const link = graphNeighbours(graph, approved).get(file);
+        if (link) { reason = link; break; }
+      }
+      if (!reason) return { ok: false, reason: `${file} has no direct graph link to the approved scope` };
+      extended.push({ file, reason });
+    }
+    task.scopeExtensions = [...existing, ...extended.map(item => ({ ...item, extendedAt: new Date().toISOString() }))];
+    await atomic(taskPath(canonicalRoot, task.taskId), task);
+    return { ok: true, extended };
+  }, { name: ".task-contract.lock" });
 }
