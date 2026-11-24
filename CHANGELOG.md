@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased - Agent workflow reliability (IMP-015)
+## 1.4.0 - 2026-11-24 — One-command setup
+
+### Simple install and CLI
+- **`npx graphward` sets a project up.** The interactive setup detects your coding agents and asks whether you want Full search (semantic plus structural) or Lightweight (built-in only). It shows each step as it runs and says what to do next. In a project that is already set up, it offers Update, Status or Uninstall. `--yes` runs it without prompts, for CI and scripts.
+- **Five visible commands:** `graphward`, `status`, `update`, `verify` and `uninstall`. Older commands still work as hidden aliases, because installed hooks and skills call them; `--help --all` lists them. One behaviour change: `graphward --ide X --yes` now runs the full setup, not only the agent-file install.
+- **New terminal UI with no added dependencies.** Colour and animation turn off in CI, in pipes, and with `NO_COLOR` or `FORCE_COLOR=0`.
+
+### Lighter and faster
+- **The MCP server lists 15 core tools by default instead of 31.** Agents that load every tool schema use about 55% fewer tokens for them. The hidden tools still answer when called by name. Set `"mcp": { "tools": "all" }` in `.graphward/gw.config.json`, or `GRAPHWARD_MCP_TOOLS=all`, to list them all.
+- **Faster code search.** Search steps run in parallel. CCE results are cached per index generation and query, and every hit is still checked against current file contents. On a 1,594-file project, a repeated search takes about 0.7 s instead of 2–3 s.
+- **Faster first setup on large projects.** Merging Graphify's evidence into the graph uses a per-file lookup and produces the same graph: 225 s down to 17 s. Above 400 files, the semantic index builds in the background while built-in search serves queries. Full setup on that project dropped from 158 s, plus minutes of indexing, to 80 s.
+- **Session start reuses cached file hashes** (11.5 s down to 0.45 s). The graph refreshes incrementally in folders that aren't git repositories too.
+
+### Accuracy
+- **Multi-repo workspaces:** a call into another repository resolves only within the same language family. Test detection uses each file's own path.
+- **Features and refactors approve themselves when fully specified.** A request with a concrete target and behaviour, narrow scope and nothing sensitive is approved by the request itself under `hooks.taskGate: "auto-low-risk"`. In-place edits followed by build or test checks count as edits within that scope.
+- **Search uses the request text**, not the answer template, to build retrieval queries.
+
+### Agent workflow reliability (IMP-015)
 - **Task gate**: proposals return `howToConfirm`; Claude `AskUserQuestion` approval accepts the challenge as the selected label or an `Approve scope (Recommended)` label; scope entries accept globs (`src/**`); in-scope edits keep bound context valid (per-file baseline), out-of-scope drift still blocks; file edits outside the project are not gated.
 - **Discovery**: quote-aware read-only shell classifier allows pipelines/lists of `ls`, `cat`, `rg`, `grep`, `find`, `git log|diff|show`, `sed -n 'N,Mp'`; writing flags and substitution still require a task.
 - **Context budgets**: `prepare_task_context` (MCP and `gw aidlc prepare-task`) returns a compact receipt; `get_engineering_context` gains `format` (`json` default, `markdown`, `full`); skeleton outlines and claims are charged to the token budget; per-node provenance badges removed (data already on nodes).

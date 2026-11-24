@@ -4,7 +4,7 @@
 
 GraphWard helps coding agents understand existing behavior, clarify a request, identify affected callers and tests, and record what was validated. It combines project-owned knowledge, dependency graphs and current source evidence. It does not replace your assistant or guarantee correct code or complete dependency coverage.
 
-> **Current source candidate — November 10, 2026:** this checkout declares package version `1.3.6`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
+> **Current source candidate — November 24, 2026:** this checkout declares package version `1.4.0`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
 
 ## Quick start
 
@@ -16,7 +16,7 @@ npx graphward@latest
 
 That's the whole setup. GraphWard detects your coding agents (Claude Code, Codex, Cursor, …), asks whether you want **Full** setup (semantic code search plus structural analysis, recommended) or **Lightweight** (built-in only, nothing downloaded), shows each step as it runs, and tells you what to do next. Then open your agent in the project and just ask.
 
-> The interactive setup ships in **1.4.0**. Until that release is on npm, run it from a source checkout: `node /path/to/graphward/dist/cli/index.js`.
+To set up without prompts (CI, scripts), run `npx graphward@latest --yes`.
 
 Needs Node.js 20.11+. Full setup also uses `uv` and Python 3.11+ for its search tools; when they are missing it falls back to the built-in search and says so.
 

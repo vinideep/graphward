@@ -3,9 +3,9 @@
 <!-- Generated deterministically from the dependency graph. ~500-token orientation digest. -->
 <!-- freshness derives from the current graph and package manifest evidence below. -->
 (evidence: .graphward/graph/dependency-graph.json, package.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=7006dcc6a7cdcf0fcee31e33fa59042060e43fc784417850ee752e8f96cd3909 package.json=d95f0c35bc4c35a39ad0ef6a5bffc7c875024451b034059a7ca63cb79a1bb473 -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=41f9c8795d5535de960e0934bc277c2d7a5ea8324f1272252cfe0f793ed047f1 package.json=14801aa5fb3eb10cc7bc132e27f28b1c1c653347bbcbd962c7015af0fe6bfdec -->
 
-- **Scale**: 237 source modules, 1544 symbols, 13 external packages, 6692 edges.
+- **Scale**: 237 source modules, 1544 symbols, 13 external packages, 6694 edges.
 - **Languages**: TypeScript (137), JavaScript (100).
 - **Entry points**: bin `graphward`: `./dist/cli/index.js`; bin `gw-mcp`: `./dist/mcp/cli.js`; bin `gw`: `./dist/cli/index.js`.
 
@@ -23,14 +23,14 @@ These are the load-bearing files — changes here ripple widest.
 - `src/manifest/lock` (18 importers)
 
 ## Hotspots (highest churn, last 90 days)
-- `src/cli/index.ts` (36 changes/90d)
-- `src/adapters/index.ts` (31 changes/90d)
-- `src/mcp/index.ts` (26 changes/90d)
+- `src/cli/index.ts` (37 changes/90d)
+- `src/adapters/index.ts` (32 changes/90d)
+- `src/mcp/index.ts` (27 changes/90d)
 - `test/adapters.test.mjs` (20 changes/90d)
 - `src/hooks/index.ts` (19 changes/90d)
 - `src/graph/index.ts` (18 changes/90d)
+- `test/mcp.test.mjs` (17 changes/90d)
 - `src/mcp/consolidated.ts` (16 changes/90d)
-- `test/mcp.test.mjs` (16 changes/90d)
 
 ## Tests
 95 test module(s), concentrated in: `test/` (95).
