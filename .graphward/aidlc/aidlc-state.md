@@ -6,10 +6,10 @@
 | Field | Value |
 |---|---|
 | Phase | construction |
-| Stage | Suggested scope + graph-adjacent extensions (cap 3) + bounded test runs verified (full PASS, 31 files); Haiku edits 6/6, 0 timeouts, -17% tokens vs plain Haiku |
+| Stage | File walk 4-5x faster (memoized globs, realpath for symlinks only), identical results; verified full PASS |
 | Active workflow | `graphward` |
 | Active hat | graphward |
-| Active unit | IMP-ab-2026-11-scope-suggestion |
+| Active unit | IMP-ab-2026-11-walk |
 | Completion status | in-progress |
 
 ## Progress Breadcrumb

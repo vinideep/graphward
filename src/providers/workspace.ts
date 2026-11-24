@@ -3,6 +3,7 @@ import { copyFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.js";
+import { FileHashCache } from "./file-hash-cache.js";
 
 export function toCanonicalPath(p: string): string {
   {
@@ -68,16 +69,18 @@ export async function computeProviderSourceSnapshot(root: string): Promise<Provi
   });
   const files: SourceManifest["files"] = [];
   const skippedLarge: string[] = [];
+  // Re-hash only files whose stat changed since the last snapshot (see FileHashCache).
+  const cache = await FileHashCache.load(root);
+  const seen = new Set<string>();
   for (const absolute of candidates) {
     const relative = path.relative(root, absolute).replace(/\\/g, "/");
-    let content: Buffer;
-    try { content = await readFile(absolute); } catch { continue; }
-    if (content.byteLength > MAX_FILE_BYTES) {
-      skippedLarge.push(relative);
-      continue;
-    }
-    files.push({ path: relative, hash: hash(content), size: content.byteLength });
+    const result = await cache.hash(absolute, relative, { maxBytes: MAX_FILE_BYTES });
+    if (!result) continue;
+    seen.add(relative);
+    if ("skipped" in result) { skippedLarge.push(relative); continue; }
+    files.push({ path: relative, hash: result.hash, size: result.size });
   }
+  await cache.save(seen);
   files.sort((a, b) => a.path.localeCompare(b.path));
   return {
     files,

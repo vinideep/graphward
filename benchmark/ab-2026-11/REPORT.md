@@ -434,6 +434,41 @@ Reading: up to ~20k files GraphWard stays usable, with seconds per step. Beyond 
 4. **Federation for multi-repo:** a workspace manifest listing sibling repositories, with cross-repo edges resolved through package names, so impact and affected tests cross repository boundaries.
 5. Scope readiness and preparation work to the task's files instead of the whole tree.
 
+### Round 9 — incremental freshness and hashing (step 1 above, partly done)
+
+| # | Fix | Files |
+|---|---|---|
+| 33 | `ensureFreshGraph` **never took its incremental branch**. The branch required `!workspaceHashChanged`, but a changed workspace hash is the only way to reach it, so every post-edit freshness check rebuilt the whole graph. A change of up to 200 source files is now updated incrementally; graph-input changes (manifests, tsconfig, ignore files) and unknown history still rebuild fully. `FreshnessResult.mode` reports which happened | `src/graph/index.ts` |
+| 34 | Every snapshot and freshness hash re-read every file | Stat-validated hash cache (`.graphward/providers/.file-hash-cache.json`, gitignored). A file is re-hashed only when size, mtime, ctime or inode changed, with git-style racy-timestamp protection (anything touched within 2 s of the recording is re-hashed). The freshness check passes its hash into the build instead of walking twice | `src/providers/file-hash-cache.ts`, `src/providers/workspace.ts`, `src/graph/index.ts` |
+
+Regression tests: `test/incremental-graph.test.mjs` (7). Incremental results equal a full rebuild after an edited import, an added file and a deleted file. Hashes are identical with and without the cache, and a same-size rewrite with a restored mtime is still detected (via ctime).
+
+| Measured (synthetic repos) | 5,000 modules | 20,000 modules |
+|---|---|---|
+| Freshness after a one-file change | 7.0 s → **2.6 s** | 22.9 s → **5.6 s** (−76%) |
+| Freshness, nothing changed | — | 2.2 s |
+| Source snapshot, warm cache | 1.3 s → 0.8 s | 3.2 s → **1.9 s** |
+
+What remained was the **file walk** (policy load plus directory traversal), repeated by several steps per call, plus brief regeneration (~0.5 s).
+
+### Round 10 — the file walk
+
+| # | Problem | Fix | File |
+|---|---|---|---|
+| 35 | `matches()` compiled a new RegExp per pattern per call; `explain()` checks ~25 safety patterns plus config globs for **every** file and directory, i.e. hundreds of thousands of compilations per walk | Memoized glob compilation (patterns are pure strings, so the result is identical) | `src/project-files/index.ts` |
+| 36 | `realpath()` was called for every entry (one syscall per file) | Only for symbolic links; any other entry's real path is the resolved directory plus its name, so escape checks are unchanged | `src/project-files/index.ts` |
+
+Equivalence: on a fixture with nested `.gitignore`s and negations, `.gwignore`, config include/exclude, secret patterns, generated paths, and symlinks pointing inside and outside the root, and on this repository (348 files), the old and new builds produced **identical file lists and identical policy decisions**. Pinned by `test/project-files-walk.test.mjs` (3).
+
+| 20,000 modules | Before round 9 | After round 9 | After round 10 |
+|---|---|---|---|
+| File walk (collect) | 1.5 s | 1.5 s | **0.3 s** |
+| Source snapshot (warm) | 3.2 s | 1.9 s | **0.7 s** |
+| Graph build, cold | 23.8 s | 18.9 s | **13.0 s** |
+| Graph freshness after a one-file change | 22.9 s | 5.6 s | **4.1 s** |
+
+At ~0.3 s for 22k files a persistent listing cache is not worth its invalidation risk. The remaining big items for very large repositories are a SQLite-backed graph (the JSON is still 124 MB at 20k modules and parsed whole), an indexed lexical search, incremental CCE indexing, a warm CCE process, and multi-repository federation.
+
 ### Caveats
 
 - n = 2 per task per arm (5 for the original GraphWard arm), one repository, one model. These numbers are directional, not statistically powered. `benchmark/efficiency/PROTOCOL.md` describes the larger held-out design.

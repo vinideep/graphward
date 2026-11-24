@@ -68,6 +68,8 @@ export interface BuildGraphOptions {
   files?: string[];
   write?: boolean;
   providerEvidence?: boolean;
+  /** Workspace hash the caller already computed for this exact tree (skips a second full walk). */
+  workspaceHash?: string;
 }
 
 export interface BuildGraphResult {
@@ -90,11 +92,16 @@ export async function graphWorkspaceHash(root: string): Promise<string> {
   files.sort((a, b) => a.localeCompare(b));
   const hash = createHash("sha256");
   hash.update(policy.generationKey()).update("\0");
+  // Per-file digests from the stat-validated cache: a freshness check no longer reads every file.
+  const { FileHashCache } = await import("../providers/file-hash-cache.js");
+  const cache = await FileHashCache.load(root);
   for (const file of files) {
     const relative = path.relative(root, file).replace(/\\/g, "/");
+    const hashed = await cache.hash(file, relative);
     hash.update(relative).update("\0");
-    hash.update(await readFile(file)).update("\0");
+    hash.update(hashed && !("skipped" in hashed) ? hashed.hash : "unreadable").update("\0");
   }
+  await cache.save();
   return hash.digest("hex");
 }
 
@@ -129,7 +136,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
   // Stamp the graph with the current commit for freshness checks.
   const head = gitHead(root);
   if (head) result.graph.commit = head;
-  result.graph.workspaceHash = await graphWorkspaceHash(root);
+  result.graph.workspaceHash = options.workspaceHash ?? await graphWorkspaceHash(root);
 
   // GraphWard remains canonical. Fresh Graphify output can corroborate or enrich the
   // native graph, while stale/out-of-scope provider evidence is rejected.
@@ -182,6 +189,8 @@ export { loadExistingGraph } from "./builders/dependency.js";
 
 export interface FreshnessResult {
   refreshed: boolean;
+  /** How the refresh was done, when one happened. */
+  mode?: "incremental" | "full";
   staleWarning?: string;
 }
 
@@ -222,7 +231,7 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
     // No graph yet — build one from scratch.
     try {
       await buildGraph(root, { write: true });
-      return { refreshed: true };
+      return { refreshed: true, mode: "full" };
     } catch (e) {
       return { refreshed: false, staleWarning: `could not build graph: ${e instanceof Error ? e.message : String(e)}` };
     }
@@ -232,9 +241,11 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
   // prevents the same uncommitted files from forcing an incremental rebuild on
   // every query, while still detecting byte changes and new/deleted files.
   let workspaceHashChanged = false;
+  let currentHash: string | undefined;
   if (existing.workspaceHash) {
     try {
-      if (existing.workspaceHash === await graphWorkspaceHash(root)) return { refreshed: false };
+      currentHash = await graphWorkspaceHash(root);
+      if (existing.workspaceHash === currentHash) return { refreshed: false };
       workspaceHashChanged = true;
     } catch {
       // Fall through to the Git-based compatibility path.
@@ -248,7 +259,7 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
     if (existing.commit || workspaceHashChanged) {
       try {
         await buildGraph(root, { write: true });
-        return { refreshed: true };
+        return { refreshed: true, mode: "full" };
       } catch {
         return { refreshed: false, staleWarning: "graph may be stale; full rebuild failed" };
       }
@@ -259,7 +270,7 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
     if (workspaceHashChanged) {
       try {
         await buildGraph(root, { write: true });
-        return { refreshed: true };
+        return { refreshed: true, mode: "full" };
       } catch (e) {
         return { refreshed: false, staleWarning: `workspace changed but full rebuild failed: ${e instanceof Error ? e.message : String(e)}` };
       }
@@ -268,12 +279,14 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
   }
 
   try {
-    if (changed.length <= 200 && !workspaceHashChanged) {
-      await buildGraph(root, { update: true, files: changed, write: true });
-    } else {
-      await buildGraph(root, { write: true });
+    // A changed workspace hash is why we are here, so it must not force a full rebuild: before this,
+    // every post-edit freshness check rebuilt the whole graph (7 s at 5k files, 23 s at 20k).
+    if (changed.length <= 200) {
+      const built = await buildGraph(root, { update: true, files: changed, write: true, workspaceHash: currentHash });
+      return { refreshed: true, mode: built.wasIncremental ? "incremental" : "full" };
     }
-    return { refreshed: true };
+    await buildGraph(root, { write: true });
+    return { refreshed: true, mode: "full" };
   } catch (e) {
     return { refreshed: false, staleWarning: `incremental refresh failed: ${e instanceof Error ? e.message : String(e)}` };
   }
