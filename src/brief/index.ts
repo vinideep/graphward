@@ -1,6 +1,6 @@
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
-import { hashSourceFile } from "../evidence/index.js";
+import { sourceHasher } from "../evidence/index.js";
 import type { DependencyGraph } from "../graph/schema.js";
 
 // Load the graph file directly (no import from graph/index.js) to keep this
@@ -52,9 +52,10 @@ export function readDerivedHashes(content: string): Record<string, string> {
 
 async function derivedHashes(root: string): Promise<Record<string, string>> {
   const hashes: Record<string, string> = {};
+  const hash = sourceHasher(root); // one file policy for all brief sources
   for (const source of BRIEF_SOURCES) {
-    const hash = await hashSourceFile(root, source);
-    if (hash) hashes[source] = hash;
+    const digest = await hash(source);
+    if (digest) hashes[source] = digest;
   }
   return hashes;
 }

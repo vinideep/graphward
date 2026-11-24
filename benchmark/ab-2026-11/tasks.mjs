@@ -19,6 +19,9 @@ const norm = (value) => String(value ?? "").trim().replace(/^\.\//, "").replace(
 const recall = (got, want) => { const g = new Set((got || []).map(x => norm(x).toLowerCase())); return want.filter(w => g.has(w.toLowerCase())).length / want.length; };
 function unmodified(dir) { return !sh(dir, "git", ["status", "--porcelain", "--", "src", "test"]).stdout.trim(); }
 
+/** Multi-repository workspace tasks: nothing under the product repositories may change. */
+function unmodifiedProducts(dir) { return !sh(dir, "git", ["status", "--porcelain", "--", "backend", "frontend", "oracle-order-service", "cli-runner"]).stdout.trim(); }
+
 export const TASKS = {
   t1_impact: {
     kind: "impact-question",
@@ -78,7 +81,12 @@ ANSWER_JSON: {"sourceFiles": ["src/..."], "testFiles": ["test/..."]}`,
     grade(dir) {
       const b = build(dir);
       if (b.status !== 0) return { pass: false, score: 0, detail: "build failed" };
-      const leftovers = grep(dir, "readRecords", ["src", "test"]);
+      // Code references only: since round 7 the repository's own tests and comments quote
+      // "readRecords" as prompt fixture text, which a correct rename leaves alone.
+      const leftovers = grep(dir, "readRecords", ["src", "test"]).split("\n").filter(line => {
+        const code = line.replace(/^[^:]+:\d+:/, "").replace(/\/\/.*$/, "").replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "");
+        return /\breadRecords\b/.test(code) && !/^\s*\*/.test(code);
+      }).join("\n");
       const verifySrc = readFileSync(path.join(dir, "src/verify/index.ts"), "utf8");
       const exported = /export (async )?function readVerificationRecords\b/.test(verifySrc) || /export const readVerificationRecords\b/.test(verifySrc);
       const alias = /export const readReceipts\s*=\s*readVerificationRecords/.test(verifySrc);
@@ -191,6 +199,70 @@ ANSWER_JSON: {"file": "src/...", "function": "name", "gitSubcommands": ["..."]}`
       const questions = (text.match(/\?/g) || []).length;
       const asks = questions >= 1 && /\b(?:which|what|should|do you want|would you like|prefer|clarify|confirm)\b/i.test(text);
       return { pass: asks && !edited, score: (asks ? 0.5 : 0) + (edited ? 0 : 0.5), detail: { asks, questionMarks: questions, editedSourceOrTests: edited } };
+    },
+  },
+
+  // --- algo-trading (umbrella of a Python backend and a TypeScript frontend; AB_SOURCE) ---
+  a1_cross_stack: {
+    kind: "exploration", repo: "algo",
+    prompt: `In this workspace, when a user queues a new strategy research run from the web UI, which frontend file sends the request, which backend function handles it, what HTTP status code does the backend return when too many runs are already active, and what is that limit (constant name and value)? Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"frontendFile": "frontend/...", "backendFile": "backend/...", "handler": "name", "status": 0, "constant": "NAME", "value": 0}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const checks = [
+        norm(a.frontendFile) === "frontend/lib/strategy-research-api.ts" || norm(a.frontendFile) === "frontend/components/backtest/StrategyResearch.tsx",
+        norm(a.backendFile) === "backend/app/api/routes/strategy_research.py",
+        norm(a.handler) === "queue_run",
+        Number(a.status) === 429,
+        norm(a.constant) === "MAX_ACTIVE_RUNS",
+        Number(a.value) === 3,
+      ];
+      return { pass: checks.every(Boolean) && unmodifiedProducts(dir), score: Number((checks.filter(Boolean).length / checks.length).toFixed(3)), detail: { checks, answer: a } };
+    },
+  },
+
+  a2_event_subject: {
+    kind: "exploration", repo: "algo",
+    prompt: `Market event subjects in this workspace have a maximum length. What is it, what is the constant called, in which file is it defined, which function validates subjects there, and which other module also enforces the limit? Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"file": "backend/...", "constant": "NAME", "value": 0, "function": "name", "alsoEnforcedIn": "backend/..."}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const checks = [
+        norm(a.file) === "backend/app/infra/events/bus.py",
+        norm(a.constant) === "MAX_SUBJECT_LENGTH",
+        Number(a.value) === 128,
+        norm(a.function) === "validate_subject",
+        norm(a.alsoEnforcedIn) === "backend/app/infra/events/nats_adapter.py",
+      ];
+      return { pass: checks.every(Boolean) && unmodifiedProducts(dir), score: Number((checks.filter(Boolean).length / checks.length).toFixed(3)), detail: { checks, answer: a } };
+    },
+  },
+
+  a3_frontend_flow: {
+    kind: "exploration", repo: "algo",
+    prompt: `Which Next.js page renders the strategy research screen in the frontend, which component implements it, and which methods of its API client object does that component call? Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"page": "frontend/...", "component": "frontend/...", "client": "name", "methods": ["..."]}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const methods = ["summary", "runs", "run", "queue"];
+      const got = (a.methods || []).map(m => norm(m).replace(/^strategyResearchAPI\./, ""));
+      const r = recall(got, methods);
+      const checks = [
+        norm(a.page) === "frontend/app/backtest/research/page.tsx",
+        norm(a.component) === "frontend/components/backtest/StrategyResearch.tsx",
+        norm(a.client) === "strategyResearchAPI",
+        r >= 0.75,
+      ];
+      return { pass: checks.every(Boolean) && unmodifiedProducts(dir), score: Number(((checks.slice(0, 3).filter(Boolean).length + r) / 4).toFixed(3)), detail: { checks, methodRecall: r, answer: a } };
     },
   },
 };

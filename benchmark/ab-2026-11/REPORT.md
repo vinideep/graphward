@@ -469,9 +469,75 @@ Equivalence: on a fixture with nested `.gitignore`s and negations, `.gwignore`, 
 
 At ~0.3 s for 22k files a persistent listing cache is not worth its invalidation risk. The remaining big items for very large repositories are a SQLite-backed graph (the JSON is still 124 MB at 20k modules and parsed whole), an indexed lexical search, incremental CCE indexing, a warm CCE process, and multi-repository federation.
 
+## Round 11 — multi-repository workspaces, prompt-approved features, a second repository
+
+The user's direction: 5k modules is the realistic ceiling (no 20k-specific storage work), use the algo-trading workspace for the multi-repo case, make features and refactors cheap on large models, close the measurement gaps, and benchmark small models too. Decisions: fully specified features/refactors are approved by their own prompt ("auto-approve concrete ones"); the 19 stale knowledge-base documents are regenerated.
+
+| # | Problem (where found) | Fix | Files |
+|---|---|---|---|
+| 37 | **701 false "calls" edges** in the algo-trading umbrella graph: Python `Field(...)`/`discard(...)` resolved to the only TypeScript `Field`/`discard` because the name was globally unique | Fallback resolution only binds within the caller's language family (js/ts, py, jvm, c, …). Rebuilt sandbox graph: **0** cross-language call edges | `src/graph/parsers/symbols.ts`, `src/graph/builders/dependency.ts` |
+| 38 | The umbrella folder is not a git repository, so **every freshness check rebuilt the whole graph** | Graphs built outside git record per-file digests beside the graph (`source-hashes.json`); freshness diffs them and updates incrementally. Graph inputs still rebuild fully. 1-file change on the 17k-file copy: **0.9 s incremental**, no-change check 0.15 s | `src/graph/index.ts` |
+| 39 | Orphan `pkg:` nodes survived an incremental update after their last importer was deleted (surfaced by #38's equivalence test) | Dropped when no longer referenced, as a full build would | `src/graph/builders/dependency.ts` |
+| 40 | Stray `.graphward/.graphward/telemetry/` in algo-trading | Hook roots never resolve to GraphWard's own state directory | `src/hooks/index.ts` |
+| 41 | Features/refactors paid an approval round-trip (2–3× cost on Sonnet) | **Prompt-derived approval for fully specified features/refactors**: a concrete target (path, identifier, code span, flag) plus stated behaviour or a rename's identifiers, no vague goal, no security/database/API/architecture domain, ≤ 6 non-sensitive scope entries. Triage sends them to the direct lane; the classifier must agree with the contract kind; the approval is recorded with the quoted prompt. Everything else still asks | `src/aidlc/triage.ts` (`concreteChangeKind`), `src/aidlc/task-contract.ts`, `src/hooks/index.ts`, `CLAUDE.md`, `src/adapters/index.ts` |
+| 42 | Scope suggestions over-included (round 8) | High confidence needs **two independent signals** (identifier reference, retrieval, graph link), or a path named in the request, or an identifier reference in a rename/signature change | `src/aidlc/scope-suggestion.ts` |
+| 43 | `testsToRun` listed `src/` files | Root cause: graph nodes were tagged `isTest` from their **first evidence entry**, which is often the importing test. Now the node's own path decides; the pack filters to test files | `src/graph/builders/dependency.ts`, `src/context/orchestrator.ts` |
+| 44 | Heredoc edits (`python3 - <<EOF`, `node <<EOF`, `cat > f <<EOF`) had no target, so lazy scope could not apply | Literal write targets are extracted; anything dynamic, deleting, renaming or spawning stays opaque | `src/hooks/index.ts` (`scriptWriteTargets`) |
+| 45 | Sonnet's rename was blocked: `sed -i … && git diff && (npm run build \| tail) && node --test …` hid the edit target | An in-place edit followed only by recognised check commands (build/test/diff/status, piped to head/tail/grep) exposes its targets | `src/hooks/index.ts` |
+| 46 | Flaky `test/mcp.test.mjs` | Root cause: a full graph rebuild here takes ~12.6 s, the test allowed 10 s and assumed another test had warmed the graph. It now refreshes first and allows 60 s | `test/mcp.test.mjs` |
+| 47 | **The context pack pointed at the wrong files** on algo-trading: the prompt's answer template (`ANSWER_JSON: {"frontendFile": …, "status": 0}`) and "do not modify files" outweighed the question | Retrieval queries drop answer templates, JSON skeletons and process boilerplate ("make sure the project builds…"). Same prompt now leads with `queue_run` and the frontend API client | `src/context/prompt-context.ts` (`retrievalQuery`), `src/aidlc/scope-suggestion.ts` |
+| 48 | **SessionStart took 11.5 s** on the 17k-file workspace (plain agent: no hook) | Freshness reloaded the whole-tree file policy for every cited file; one shared policy per pass. **0.45 s**, identical report | `src/evidence/index.ts`, `src/freshness/index.ts`, `src/brief/index.ts` |
+
+Knowledge base: the 19 documents whose cited sources changed were re-verified against source. Claims about the version, task gate, prompt triage, Stop verification, caches and multi-repo graph were corrected, 166 citations re-recorded; freshness went from "Block implementation" to "Proceed".
+
+### Second repository: algo-trading (Python backend + TypeScript frontend, ~17k files, not a git repo)
+
+Three exploration tasks crossing the stack, graded against ground truth (strategy-research queue path: frontend client → `queue_run` → HTTP 429 → `MAX_ACTIVE_RUNS = 3`; event subject limit across two backend modules; page → component → API-client methods). Sandbox: a lean copy (no `node_modules`, `.venv`, `.next`, reports), only the GraphWard MCP server, CCE's own instruction block removed from `CLAUDE.md`, CCE index relocated from the original path.
+
+| | Correct | Mean tokens | Tool calls | Wall time |
+|---|---|---|---|---|
+| Sonnet, plain agent (n = 6) | 6/6 | 200k | 5.2 | 17 s |
+| Sonnet + GraphWard, before #47/#48 (n = 6) | 6/6 | 183k (−8%) | 4.2 | 31 s |
+| **Sonnet + GraphWard, after (n = 12)** | **12/12** | **141k (−30%)** | **3.4** | 24 s (r5, idle machine) |
+| Haiku, plain agent (n = 6) | 6/6 | 193k | 4.8 | 16 s |
+| Haiku + GraphWard, before (n = 6) | 6/6 | 181k (−6%) | 4.3 | 32 s |
+| **Haiku + GraphWard, after (n = 12)** | **12/12** | **169k (−12%)** | **3.8** | 24 s (r5, idle machine) |
+
+Reading: these questions are greppable (the plain agent needs only 5 tool calls), so accuracy is equal and the gain is in tokens. The remaining ~7 s of latency is the pack's CCE search, which loads its embedding model per query (the next fix: a warm CCE process). Reps 4 and 6 ran beside the edit benchmark's test suites, so their wall times are inflated; token counts are not affected.
+
+### Features and renames on this repository after prompt-derived approval (Sonnet, n = 2)
+
+| Task | Plain agent | GraphWard r1 | GraphWard r2 |
+|---|---|---|---|
+| Rename (t3) | 2/2 · 132–165k · $0.08 | pass · 2 prompts · 922k · $0.38 (blocked by #45) | **pass · 1 prompt · 250k · $0.10 · 0 blocks** |
+| Feature (t4) | 2/2 · 170–331k · $0.13–0.16 | pass · **1 prompt** · 968k · $0.29 | **pass · 1 prompt** · 354k · $0.15 |
+
+Before this round both tasks always took 2 prompts with GraphWard (an approval round-trip) at 2–3× the plain agent's cost. Every GraphWard run now finishes in the first prompt; with #45 live (r2) the rename is at $0.10 vs $0.08 and the feature at $0.15 vs $0.13–0.16, **including the affected tests the Stop hook ran, which the plain agent mostly skipped** (its rename runs never ran the tests). The Stop hook rebuilt `dist/` mid-phase, so r1 ran before #45 and #48, r2 after. The grader for t3 was corrected to count code references only (since round 7 this repository's own tests quote `readRecords` as fixture text); all runs were regraded.
+
+### The same on Haiku (n = 2)
+
+| | Correct | Prompts | Mean tokens | Tool calls | Mean cost | Mean wall time |
+|---|---|---|---|---|---|---|
+| Haiku, plain agent | 4/4 | 1 | 775k (100k–1,718k) | 20.8 | $0.021 | 457 s |
+| **Haiku + GraphWard** | **4/4** | **1** | **546k (−30%)** | 20.3 | **$0.016** | 411 s |
+
+Haiku never needed a second prompt: the rename and the feature were approved by their own wording. The plain agent's token use is the more erratic (one feature run read 1.7M tokens); GraphWard's runs stayed within 400–685k.
+
+### Where GraphWard stands after eleven rounds
+
+| Situation | Plain agent | GraphWard (current) |
+|---|---|---|
+| Greppable questions, second (multi-repo) repository | correct | correct, **−12% to −30% tokens**, ~7 s slower (CCE model load) |
+| Fully specified feature or rename, Sonnet | cheapest, often skips the tests | **one prompt**, cost within ~25% of the plain agent, affected tests always run |
+| Fully specified feature or rename, Haiku | correct, erratic cost | **one prompt, −30% tokens, −24% cost** |
+| Vague request | edits on a guess | asks grounded questions first (round 7) |
+| Multi-repo umbrella folder | n/a | no cross-language false edges, incremental graph without git, 0.45 s session start |
+
+Measurement gaps still open: in-turn approval (`AskUserQuestion`) cannot be answered headless, so the confirm lane is unit-tested only; n is 2–6 per cell; exploration tasks that grep cannot solve are still missing.
+
 ### Caveats
 
-- n = 2 per task per arm (5 for the original GraphWard arm), one repository, one model. These numbers are directional, not statistically powered. `benchmark/efficiency/PROTOCOL.md` describes the larger held-out design.
+- n = 2 per task per arm in most cells (up to 12 in round 11), two repositories, two models. These numbers are directional, not statistically powered. `benchmark/efficiency/PROTOCOL.md` describes the larger held-out design.
 - Edit-run wall times are inflated by up to 4 concurrent sandboxes each running the full suite. For resumed (multi-prompt) runs, `total_cost_usd` may include the first prompt twice; the effect is under $0.10 per affected run.
 - Runs killed by the harness timeout report no cost; they are counted as failures.
 - Raw per-run records (`*.json`, `*.stream.jsonl`) were kept in the session scratchpad, not committed. Re-run with `node run.mjs prepare <dir>` and `node matrix.mjs <dir>`.

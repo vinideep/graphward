@@ -31,6 +31,30 @@ export function wantsPromptContext(prompt: string): boolean {
 }
 
 /**
+ * The part of a prompt that describes the code to find. Prompts carry instructions about the
+ * reply and the process ("end your reply with ANSWER_JSON: {...}", "do not modify any files",
+ * "make sure the tests pass"), and on a large workspace those words outrank the subject: in a
+ * 17k-file Python/TypeScript workspace a JSON answer template (`frontendFile`, `status`, `value`)
+ * pulled six unrelated UI files into the pack while the plain question found the right three.
+ * Falls back to the whole prompt when stripping would leave too little.
+ */
+export function retrievalQuery(prompt: string): string {
+  const withoutBlocks = prompt.replace(/```(?:json|jsonc)?\s*\n[\s\S]*?```/gi, " ");
+  const kept: string[] = [];
+  for (const raw of withoutBlocks.split(/\n+|(?<=[.?!])\s+(?=[A-Z])/)) {
+    const sentence = raw.trim();
+    if (!sentence) continue;
+    if (/ANSWER_JSON|\bin exactly this format\b|^end your (?:reply|answer|response)\b|^(?:reply|respond|answer|format|output) (?:with|in|as)\b/i.test(sentence)) continue;
+    if (/^[{[]/.test(sentence) && /"[^"]*"\s*:/.test(sentence)) continue; // a JSON template
+    if (/^(?:please\s+)?(?:do not|don't|never) (?:modify|change|edit|touch|write)\b[^.?!]*\.?$/i.test(sentence)) continue;
+    if (/^(?:please\s+)?make sure (?:that )?(?:the )?(?:project|code|build|it)\b[^.?!]*\b(?:builds?|compiles?|tests? (?:still )?pass)\b[^.?!]*\.?$/i.test(sentence)) continue;
+    kept.push(sentence);
+  }
+  const query = kept.join(" ").trim();
+  return query.length >= 20 ? query : prompt;
+}
+
+/**
  * CCE starts a process that loads its embedding model on every search: ~1.5 s on an idle machine,
  * 10–15 s under load. A prompt must not wait for that, so CCE gets a short deadline and the
  * search falls back to native ranking (about 1 s) when it is exceeded.
@@ -45,7 +69,7 @@ export async function buildPromptContext(root: string, prompt: string, options: 
   options.signal?.addEventListener("abort", forward, { once: true });
   const deadline = setTimeout(() => cceController.abort(), Math.max(500, options.cceDeadlineMs ?? DEFAULT_CCE_DEADLINE_MS));
   let retrieval: Awaited<ReturnType<typeof searchCodeContext>>;
-  try { retrieval = await searchCodeContext(root, prompt, [], { topK: options.topK ?? 6, signal: cceController.signal }); }
+  try { retrieval = await searchCodeContext(root, retrievalQuery(prompt), [], { topK: options.topK ?? 6, signal: cceController.signal }); }
   finally { clearTimeout(deadline); options.signal?.removeEventListener("abort", forward); }
   if (options.signal?.aborted) return undefined;
   if (!retrieval.chunks.length) return undefined;

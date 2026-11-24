@@ -192,7 +192,12 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
     return !changedModuleIds.has(moduleId);
   });
   const globalSymbols = buildGlobalSymbolTable([...unchangedSymbols.filter(node => node.metadata.extraction !== "typescript-compiler"), ...symbolNodes]);
-  const callEdges = resolvePendingCalls(allPendingCalls, globalSymbols, importsByModule);
+  const symbolSources = new Map<string, string>();
+  for (const node of [...unchangedSymbols, ...symbolNodes]) {
+    const source = typeof node.metadata.sourcePath === "string" ? node.metadata.sourcePath : node.path;
+    if (source) symbolSources.set(node.id, source);
+  }
+  const callEdges = resolvePendingCalls(allPendingCalls, globalSymbols, importsByModule, symbolSources);
   allEdges.push(...callEdges);
 
   // Compiler semantics augment the ordinary build when repository configuration
@@ -238,7 +243,9 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
 
   for (const node of allNodes) {
     const relPath = node.path ? node.path.replace(/\\/g, "/") : node.id.replace(/^module:/, "");
-    const isTest = TEST_PATTERN.test(relPath) || TEST_PATTERN.test(node.evidence[0] ?? "");
+    // A node's own path decides. Its first evidence entry is often an importer's location, so a
+    // source module imported by a test was tagged as a test and listed in testsToRun.
+    const isTest = TEST_PATTERN.test(relPath) || (!node.path && TEST_PATTERN.test(node.evidence[0] ?? ""));
     if (isTest) {
       node.metadata = { ...node.metadata, isTest: true };
     }
@@ -349,5 +356,10 @@ export async function mergeIncrementalUpdate(existing: DependencyGraph, updated:
   merged.edges = deduplicateEdges(merged.edges);
   const nodeIds = new Set(merged.nodes.map((node) => node.id));
   merged.edges = merged.edges.filter((edge) => nodeIds.has(edge.from) && nodeIds.has(edge.to));
+  // A package/external node exists only because something referenced it. When the last referrer
+  // was a changed (e.g. deleted) source, drop it as a full rebuild would never create it.
+  const referencedBefore = new Set(existing.edges.flatMap((edge) => [edge.from, edge.to]));
+  const referencedNow = new Set(merged.edges.flatMap((edge) => [edge.from, edge.to]));
+  merged.nodes = merged.nodes.filter((node) => node.path || !referencedBefore.has(node.id) || referencedNow.has(node.id));
   return merged;
 }

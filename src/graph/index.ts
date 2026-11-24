@@ -70,6 +70,8 @@ export interface BuildGraphOptions {
   providerEvidence?: boolean;
   /** Workspace hash the caller already computed for this exact tree (skips a second full walk). */
   workspaceHash?: string;
+  /** Per-file digests behind `workspaceHash` (recorded beside graphs built outside git). */
+  workspaceFiles?: Record<string, string>;
 }
 
 export interface BuildGraphResult {
@@ -87,6 +89,11 @@ function gitHead(root: string): string | undefined {
 }
 
 export async function graphWorkspaceHash(root: string): Promise<string> {
+  return (await graphWorkspaceState(root)).hash;
+}
+
+/** The workspace hash plus the per-file digests it was computed from. */
+export async function graphWorkspaceState(root: string): Promise<{ hash: string; files: Record<string, string> }> {
   const policy = await ProjectFilePolicy.load(root);
   const files = await collectProjectFiles(policy, { accept: (rel) => SOURCE_EXT_RE.test(rel) || GRAPH_INPUT_RE.test(rel) });
   files.sort((a, b) => a.localeCompare(b));
@@ -95,14 +102,48 @@ export async function graphWorkspaceHash(root: string): Promise<string> {
   // Per-file digests from the stat-validated cache: a freshness check no longer reads every file.
   const { FileHashCache } = await import("../providers/file-hash-cache.js");
   const cache = await FileHashCache.load(root);
+  const digests: Record<string, string> = {};
   for (const file of files) {
     const relative = path.relative(root, file).replace(/\\/g, "/");
     const hashed = await cache.hash(file, relative);
+    const digest = hashed && !("skipped" in hashed) ? hashed.hash : "unreadable";
+    digests[relative] = digest;
     hash.update(relative).update("\0");
-    hash.update(hashed && !("skipped" in hashed) ? hashed.hash : "unreadable").update("\0");
+    hash.update(digest).update("\0");
   }
   await cache.save();
-  return hash.digest("hex");
+  return { hash: hash.digest("hex"), files: digests };
+}
+
+/**
+ * Per-file digests recorded with a graph built outside git. Git answers "what changed since the
+ * graph" everywhere else; without it (an umbrella folder of several repositories) every change
+ * used to force a full rebuild. The sidecar lets freshness diff file digests instead.
+ */
+const SOURCE_HASHES = path.join(".graphward", "graph", "source-hashes.json");
+
+async function writeSourceHashes(root: string, workspaceHash: string, files: Record<string, string>): Promise<void> {
+  try {
+    const { writeProtectedFile } = await import("../manifest/lock.js");
+    await writeProtectedFile(root, path.join(root, SOURCE_HASHES), `${JSON.stringify({ schemaVersion: 1, workspaceHash, files })}\n`);
+  } catch { /* an optimisation only: freshness falls back to a full rebuild */ }
+}
+
+async function readSourceHashes(root: string, workspaceHash: string | undefined): Promise<Record<string, string> | undefined> {
+  try {
+    const parsed = JSON.parse(await readFile(path.join(root, SOURCE_HASHES), "utf8")) as { schemaVersion?: number; workspaceHash?: string; files?: Record<string, string> };
+    // Only digests recorded for exactly the graph on disk are a valid baseline.
+    if (parsed.schemaVersion === 1 && parsed.files && workspaceHash && parsed.workspaceHash === workspaceHash) return parsed.files;
+  } catch { /* none recorded */ }
+  return undefined;
+}
+
+/** Files whose digest differs between two recordings (added, edited or deleted). */
+function changedDigests(before: Record<string, string>, after: Record<string, string>): string[] {
+  const changed = new Set<string>();
+  for (const [file, digest] of Object.entries(after)) if (before[file] !== digest) changed.add(file);
+  for (const file of Object.keys(before)) if (!(file in after)) changed.add(file);
+  return [...changed].sort();
 }
 
 export async function buildGraph(root: string, options: BuildGraphOptions = {}): Promise<BuildGraphResult> {
@@ -136,7 +177,15 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
   // Stamp the graph with the current commit for freshness checks.
   const head = gitHead(root);
   if (head) result.graph.commit = head;
-  result.graph.workspaceHash = options.workspaceHash ?? await graphWorkspaceHash(root);
+  let workspaceFiles = options.workspaceFiles;
+  if (options.workspaceHash && !workspaceFiles) {
+    result.graph.workspaceHash = options.workspaceHash;
+  } else {
+    const state = workspaceFiles && options.workspaceHash ? { hash: options.workspaceHash, files: workspaceFiles } : await graphWorkspaceState(root);
+    result.graph.workspaceHash = state.hash;
+    workspaceFiles = state.files;
+  }
+  if (!head && workspaceFiles && options.write !== false) await writeSourceHashes(root, result.graph.workspaceHash, workspaceFiles);
 
   // GraphWard remains canonical. Fresh Graphify output can corroborate or enrich the
   // native graph, while stale/out-of-scope provider evidence is rejected.
@@ -242,9 +291,12 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
   // every query, while still detecting byte changes and new/deleted files.
   let workspaceHashChanged = false;
   let currentHash: string | undefined;
+  let currentFiles: Record<string, string> | undefined;
   if (existing.workspaceHash) {
     try {
-      currentHash = await graphWorkspaceHash(root);
+      const state = await graphWorkspaceState(root);
+      currentHash = state.hash;
+      currentFiles = state.files;
       if (existing.workspaceHash === currentHash) return { refreshed: false };
       workspaceHashChanged = true;
     } catch {
@@ -252,7 +304,16 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
     }
   }
 
-  const changed = changedSinceStamp(root, existing.commit);
+  let changed = changedSinceStamp(root, existing.commit);
+  if (changed === null && !existing.commit && workspaceHashChanged && currentFiles) {
+    // Outside git: diff the digests recorded with the graph. A graph input (manifest, tsconfig,
+    // ignore file) changes resolution everywhere, so it still rebuilds fully below.
+    const recorded = await readSourceHashes(root, existing.workspaceHash);
+    if (recorded) {
+      const diff = changedDigests(recorded, currentFiles);
+      if (!diff.some((file) => GRAPH_INPUT_RE.test(file))) changed = diff.filter((file) => SOURCE_EXT_RE.test(file));
+    }
+  }
   if (changed === null) {
     // Git couldn't answer (unknown commit / not a repo). If there was a stamp,
     // history may have diverged — rebuild fully; otherwise leave as-is.
@@ -282,7 +343,7 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
     // A changed workspace hash is why we are here, so it must not force a full rebuild: before this,
     // every post-edit freshness check rebuilt the whole graph (7 s at 5k files, 23 s at 20k).
     if (changed.length <= 200) {
-      const built = await buildGraph(root, { update: true, files: changed, write: true, workspaceHash: currentHash });
+      const built = await buildGraph(root, { update: true, files: changed, write: true, workspaceHash: currentHash, workspaceFiles: currentFiles });
       return { refreshed: true, mode: built.wasIncremental ? "incremental" : "full" };
     }
     await buildGraph(root, { write: true });

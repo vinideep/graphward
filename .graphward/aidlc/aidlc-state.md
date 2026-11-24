@@ -6,7 +6,7 @@
 | Field | Value |
 |---|---|
 | Phase | construction |
-| Stage | File walk 4-5x faster (memoized globs, realpath for symlinks only), identical results; verified full PASS |
+| Stage | Validation complete: gw verify --full PASS; round-11 benchmark recorded in benchmark/ab-2026-11/REPORT.md; not committed |
 | Active workflow | `graphward` |
 | Active hat | graphward |
 | Active unit | IMP-ab-2026-11-walk |
@@ -15,7 +15,7 @@
 ## Progress Breadcrumb
 
 ```
-AI-DLC: construction -> verification -> complete
+AI-DLC: construction -> validation -> complete
 ```
 
 ## Active Delivery

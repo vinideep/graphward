@@ -110,3 +110,43 @@ test('a file rewritten within the racy window is re-hashed, not trusted', async 
   const second = await computeProviderSourceSnapshot(root);
   assert.notEqual(second.sourceHashes['src/b.ts'], first.sourceHashes['src/b.ts']);
 });
+
+/** Outside git (an umbrella folder of several repositories) freshness diffs recorded file digests. */
+async function plainFolder(t) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-incr-nogit-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const files = {
+    'api/app.py': 'from api.models import Item\n\ndef make():\n    return Item()\n',
+    'api/models.py': 'class Item:\n    pass\n',
+    'web/src/a.ts': 'export const a = 1;\n',
+    'web/src/b.ts': 'import { a } from "./a.js";\nexport const b = a + 1;\n',
+  };
+  for (const [rel, content] of Object.entries(files)) { await mkdir(path.dirname(path.join(root, rel)), { recursive: true }); await writeFile(path.join(root, rel), content); }
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' } }));
+  await buildGraph(root, { write: true, providerEvidence: false });
+  return root;
+}
+
+for (const [name, change] of [
+  ['an edited file', async root => writeFile(path.join(root, 'web/src/b.ts'), 'import { a } from "./a.js";\nexport const b = a + 2;\nexport const extra = 3;\n')],
+  ['an added file', async root => writeFile(path.join(root, 'web/src/c.ts'), 'import { b } from "./b.js";\nexport const c = b;\n')],
+  ['a deleted file', async root => { await unlink(path.join(root, 'api/app.py')); }],
+]) {
+  test(`outside git, after ${name}, freshness is incremental and matches a full rebuild`, async t => {
+    const root = await plainFolder(t);
+    await change(root);
+    const result = await ensureFreshGraph(root);
+    assert.equal(result.refreshed, true, result.staleWarning);
+    assert.equal(result.mode, 'incremental', 'a non-git workspace must not rebuild fully for one file');
+    assert.deepEqual(await shape(root), await fullRebuildShape(t, root));
+    assert.deepEqual(await ensureFreshGraph(root), { refreshed: false });
+  });
+}
+
+test('outside git, a graph-input change still rebuilds fully', async t => {
+  const root = await plainFolder(t);
+  await writeFile(path.join(root, 'web/package.json'), JSON.stringify({ name: 'web', type: 'module' }));
+  const result = await ensureFreshGraph(root);
+  assert.equal(result.mode, 'full');
+});

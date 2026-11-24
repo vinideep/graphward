@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { retrievalQuery } from "../context/prompt-context.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { searchCodeContext } from "../providers/cce.js";
@@ -44,19 +45,19 @@ const literalFiles = (scope: string[]) => scope.map(entry => entry.trim().replac
 export async function suggestScope(root: string, contract: { request: string; behavior: string[]; acceptanceCriteria: string[]; scope: string[] }, inScope: (file: string) => boolean, options: { cceDeadlineMs?: number } = {}): Promise<ScopeAdvice> {
   const started = Date.now();
   const text = [contract.request, ...contract.behavior, ...contract.acceptanceCriteria].join("\n");
-  const suggestions = new Map<string, ScopeSuggestion>();
-  const add = (file: string, reason: string, confidence: ScopeSuggestion["confidence"]) => {
-    const prior = suggestions.get(file);
-    if (!prior || (prior.confidence === "medium" && confidence === "high")) suggestions.set(file, { file, reason, confidence });
-  };
+  // Each file collects independent signals; one weak signal alone is only a hint. Before this, a
+  // single retrieval hit or identifier mention was "high" and pulled unrelated files into scope.
+  const signals = new Map<string, { named?: boolean; identifier?: string; retrieved?: number; adjacent?: string; testOf?: string }>();
+  const signal = (file: string) => { let entry = signals.get(file); if (!entry) signals.set(file, entry = {}); return entry; };
 
   for (const match of text.matchAll(PATH_IN_TEXT)) {
     const file = match[1].replace(/^\.\//, "");
-    if (existsSync(path.join(root, file))) add(file, "named in the request", "high");
+    if (existsSync(path.join(root, file))) signal(file).named = true;
   }
 
   // Identifiers the request names (`readRecords`, computeFreshness, MAX_RECEIPTS): every file that
   // references one belongs to a rename or signature change.
+  const renameLike = /\b(?:rename|signature|every (?:caller|call site|usage|reference)|all (?:callers|call sites|usages|references))\b/i.test(text);
   const identifiers = [...new Set([...text.matchAll(/`([A-Za-z_$][\w$]{2,})`|\b([a-z]+[A-Z][A-Za-z0-9]+|[A-Z][A-Z0-9]*_[A-Z0-9_]+)\b/g)].map(match => match[1] ?? match[2]))].slice(0, 6);
   if (identifiers.length) {
     try {
@@ -70,7 +71,7 @@ export async function suggestScope(root: string, contract: { request: string; be
         try { content = await readFile(absolute, "utf8"); } catch { continue; }
         const hit = patterns.find(pattern => pattern.regex.test(content));
         if (!hit) continue;
-        add(path.relative(root, absolute).replace(/\\/g, "/"), `references \`${hit.name}\``, "high");
+        signal(path.relative(root, absolute).replace(/\\/g, "/")).identifier = hit.name;
         found += 1;
       }
     } catch { /* best-effort */ }
@@ -83,19 +84,33 @@ export async function suggestScope(root: string, contract: { request: string; be
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), Math.max(500, options.cceDeadlineMs ?? 4_000));
   try {
-    const retrieval = await searchCodeContext(root, text, [], { topK: 6, signal: controller.signal });
+    const retrieval = await searchCodeContext(root, retrievalQuery(text), [], { topK: 6, signal: controller.signal });
     const retrieved = [...new Set(retrieval.chunks.map(chunk => chunk.path))].filter(file => CODE_FILE.test(file) && !TEST_PATH.test(file)).slice(0, 4);
-    retrieved.forEach((file, rank) => {
-      // Retrieval plus a graph link to the proposed scope is strong evidence; retrieval alone is a hint.
-      if (adjacent.has(file)) add(file, `matches the request and ${adjacent.get(file)}`, "high");
-      else if (rank === 0) add(file, "best retrieval match for the request", "high");
-      else add(file, "retrieval match for the request", "medium");
-    });
+    retrieved.forEach((file, rank) => { signal(file).retrieved = rank; });
   } catch { /* suggestion is best-effort */ }
   finally { clearTimeout(deadline); }
 
   // Tests that exercise in-scope files, when the contract talks about tests.
-  if (/\btests?\b/i.test(text)) for (const [file, why] of adjacent) if (TEST_PATH.test(file) && why.startsWith("tests")) add(file, why, "medium");
+  const mentionsTests = /\btests?\b/i.test(text);
+  for (const [file, why] of adjacent) {
+    if (TEST_PATH.test(file)) { if (mentionsTests && why.startsWith("tests")) signal(file).testOf = why; }
+    else if (signals.has(file)) signal(file).adjacent = why;
+  }
+
+  const suggestions = new Map<string, ScopeSuggestion>();
+  for (const [file, entry] of signals) {
+    const reasons = [
+      entry.named && "named in the request",
+      entry.identifier && `references \`${entry.identifier}\``,
+      entry.retrieved !== undefined && (entry.retrieved === 0 ? "best retrieval match for the request" : "retrieval match for the request"),
+      entry.adjacent,
+      entry.testOf,
+    ].filter((reason): reason is string => Boolean(reason));
+    if (!reasons.length) continue;
+    const independent = [entry.identifier, entry.retrieved !== undefined, entry.adjacent].filter(Boolean).length;
+    const high = Boolean(entry.named) || (Boolean(entry.identifier) && renameLike) || independent >= 2;
+    suggestions.set(file, { file, reason: reasons.join("; "), confidence: high ? "high" : "medium" });
+  }
 
   // Strongest first: high before medium, source before tests, then path order.
   const all = [...suggestions.values()].sort((a, b) => Number(b.confidence === "high") - Number(a.confidence === "high") || Number(TEST_PATH.test(a.file)) - Number(TEST_PATH.test(b.file)) || a.file.localeCompare(b.file));

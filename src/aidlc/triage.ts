@@ -27,6 +27,12 @@ export interface Triage {
   questions: TriageQuestion[];
   /** A small, fully specified chore that names its file: retrieval adds nothing. */
   trivial: boolean;
+  /**
+   * A feature/refactor the user's prompt specifies completely (a concrete target, stated behaviour
+   * or a rename's identifiers, no vague goal, no security/database/API/architecture domain). Under
+   * hooks.taskGate = "auto-low-risk" its prompt approves a narrow, non-sensitive scope.
+   */
+  concrete?: boolean;
 }
 
 const ANCHORS: Array<[RegExp, string]> = [
@@ -42,7 +48,38 @@ const TARGET_ANCHORS = new Set(["file path", "code span", "quoted text", "CLI fl
 const VAGUE_TERMS = /\b(?:improve|improvements?|better|enhance|optimi[sz]e|clean(?:\s|-)?up|tidy(?: up)?|polish|modernize|nicer|cleaner|faster|slicker|rework|revamp|overhaul|sort out|fix (?:the |all |some )?(?:issues|problems|bugs|stuff|things)|make (?:it|this|things) work|do something|refactor (?:the )?(?:code|codebase|project|module|everything))\b/gi;
 const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i;
 
-export function triageRequest(prompt: string, pointers: TriagePointer[] = []): Triage {
+export interface TriageOptions {
+  /** hooks.taskGate = "auto-low-risk": concrete features/refactors are approved by the prompt. */
+  autoApproveConcrete?: boolean;
+}
+
+/**
+ * Whether the user's own words specify a feature or refactor completely enough that the prompt
+ * itself approves a narrow scope. Shared by triage (which lane) and the task gate (whether a
+ * prompt-derived confirmation is valid), so the two can never disagree.
+ */
+export function concreteChangeKind(prompt: string): "feature" | "refactor" | undefined {
+  const text = prompt.trim();
+  if (requestIntent(text) !== "mutate") return undefined;
+  if ((text.match(VAGUE_TERMS) ?? []).length) return undefined;
+  const anchors = ANCHORS.filter(([pattern]) => pattern.test(text)).map(([, label]) => label);
+  const targets = anchors.filter(anchor => TARGET_ANCHORS.has(anchor));
+  if (!targets.length) return undefined;
+  const classification = classifyRequest(text);
+  // Security, database, API and architecture changes always get an explicit approval.
+  if (classification.kind !== "feature" && classification.kind !== "bug") return undefined;
+  const refactor = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug";
+  if (refactor) {
+    // A rename/move names what it changes: two identifiers/paths or a target plus its destination.
+    const named = (text.match(/`[^`]{2,}`|\b[a-z]+[A-Z][A-Za-z0-9]+\b|\b[a-z]+_[a-z0-9_]+\b|\b[A-Z][a-z]+[A-Z][A-Za-z]+\b|[\w.-]+\/[\w./-]+\.\w{1,5}\b/g) ?? []).length;
+    return named >= 2 || /\b(?:to|into)\b/i.test(text) ? "refactor" : undefined;
+  }
+  if (classification.kind === "bug") return undefined; // a fix, handled by the fix path
+  const statesOutput = /\b(?:prints?|shows?|outputs?|writes?|logs?|lists?|accepts?|displays?|emits?|adds?|skips?|ignores?|fails?|defaults? to)\b/i.test(text.replace(/^\s*add\b/i, "").replace(/`[^`]*`|["“'][^"”']*["”']|(?:^|\s)--[\w-]+|[\w.-]+\/[\w./-]+/g, " "));
+  return anchors.some(anchor => !TARGET_ANCHORS.has(anchor)) || statesOutput || targets.length >= 2 ? "feature" : undefined;
+}
+
+export function triageRequest(prompt: string, pointers: TriagePointer[] = [], options: TriageOptions = {}): Triage {
   const text = prompt.trim();
   const intent = requestIntent(text);
   const anchors = ANCHORS.filter(([pattern]) => pattern.test(text)).map(([, label]) => label);
@@ -71,8 +108,13 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = []): T
     reasons.push(`concrete ${kind}: ${[...targets, ...behaviour].join(", ")}`);
     return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path") };
   }
+  const concrete = concreteChangeKind(text) !== undefined;
+  if (concrete && options.autoApproveConcrete) {
+    reasons.push(`fully specified ${kind}: the prompt approves a narrow, non-sensitive scope`);
+    return { ...base, lane: "direct", kind, reasons, concrete };
+  }
   reasons.push(`concrete ${kind} (${classification.kind}, risk ${classification.risk}): scope needs the user's approval`);
-  return { ...base, lane: "confirm", kind, reasons };
+  return { ...base, lane: "confirm", kind, reasons, concrete };
 }
 
 /** Questions specific to the request and grounded in the code retrieval found; never a generic "confirm scope". */
@@ -104,6 +146,9 @@ function clarifyingQuestions(text: string, vague: string[], pointers: TriagePoin
 export function triageInstruction(triage: Triage, session: { host: string; sessionId: string }): string | undefined {
   switch (triage.lane) {
     case "direct":
+      if (triage.kind === "feature" || triage.kind === "refactor") {
+        return `GraphWard triage: fully specified ${triage.kind} (${triage.anchors.slice(0, 3).join(", ")}). Your request approves it: make the change directly, no proposal or approval question needed. GraphWard records the scope from the files you edit while it stays within 6 non-sensitive files (a wider or sensitive change stops for approval). Run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
+      }
       return `GraphWard triage: concrete ${triage.kind} (${triage.anchors.slice(0, 3).join(", ")}). Make the change directly; GraphWard scopes it from this request and verifies the affected tests when you finish. No proposal or verification command is needed: run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
     case "clarify":
       return [

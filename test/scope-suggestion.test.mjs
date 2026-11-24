@@ -106,3 +106,15 @@ test('an unapproved contract is never extended', async t => {
   assert.equal((await ready(root, 'src/cli.ts')).ready, false);
   assert.equal((await loadTask(root, 'pending')).scopeExtensions, undefined);
 });
+
+test('one weak signal alone is only a medium-confidence hint', async t => {
+  const root = await project(t);
+  // health.ts references computeFreshness but the request is not a rename, and no retrieval or
+  // graph link to the proposed scope corroborates it beyond that single mention.
+  const advice = await suggestScope(root, { ...feature(['src/other.ts']), request: 'Add a --fail-on-stale flag that makes computeFreshness callers exit with status 2' }, file => file === 'src/other.ts', { cceDeadlineMs: 500 });
+  const health = advice.suggestions.find(item => item.file === 'src/health.ts');
+  if (health && !/retrieval/.test(health.reason)) assert.equal(health.confidence, 'medium', JSON.stringify(health));
+  // A rename makes every reference a real part of the change.
+  const rename = await suggestScope(root, { ...feature(['src/freshness.ts']), kind: 'refactor', request: 'Rename computeFreshness to computeDrift and update every caller' }, file => file === 'src/freshness.ts', { cceDeadlineMs: 500 });
+  assert.equal(rename.suggestions.find(item => item.file === 'src/health.ts')?.confidence, 'high');
+});

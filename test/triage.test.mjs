@@ -69,3 +69,18 @@ test('the prompt hook adds the lane instruction; triage off adds none', async t 
 test('new installs seed promptTriage = auto', () => {
   assert.equal(JSON.parse(defaultConfigFile()).hooks.promptTriage, 'auto');
 });
+
+test('under auto-low-risk, fully specified features and renames go straight to the direct lane', () => {
+  const auto = prompt => triageRequest(prompt, [], { autoApproveConcrete: true });
+  for (const prompt of ['Add a --fail-on-stale flag to the `gw freshness` command that exits with status 2', 'Rename readRecords to readVerificationRecords in src/verify/index.ts', 'Add a --verbose flag to gw map that prints the node count']) {
+    const triage = auto(prompt);
+    assert.equal(triage.lane, 'direct', prompt);
+    assert.equal(triage.concrete, true);
+    assert.match(triageInstruction(triage, { host: 'claude-code', sessionId: 's' }), /Your request approves it/);
+  }
+  // Security changes, vague goals and targetless requests keep their approval/clarify lanes.
+  assert.equal(auto('Fix JWT expiration in src/auth.ts').lane, 'confirm');
+  assert.equal(auto('Make the freshness command better.').lane, 'clarify');
+  assert.equal(auto('Add a --fail-on-stale flag to the CLI').lane, 'confirm');
+  assert.equal(auto('Add an endpoint `/v1/report` that returns the report').lane, 'confirm');
+});

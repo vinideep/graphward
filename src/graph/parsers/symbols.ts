@@ -453,10 +453,26 @@ export async function extractSymbols(filePath: string, root: string, policy?: Pr
 // unrelated files) and higher-recall (resolves names that aren't globally
 // unique). Falls back to the global-unique rule when the import-constrained
 // set is empty or no import map is provided.
+/**
+ * Language family of a source path. A call can only bind to a definition in the same family: in a
+ * multi-repo workspace a Python `Field(...)` must never resolve to a TypeScript `Field` merely
+ * because the name is globally unique.
+ */
+export function languageFamily(file: string | undefined): string | undefined {
+  const ext = file ? path.extname(file.split(":")[0]).toLowerCase() : "";
+  if (!ext) return undefined;
+  if ([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte"].includes(ext)) return "js";
+  if ([".py", ".pyi"].includes(ext)) return "py";
+  if ([".java", ".kt", ".kts", ".scala", ".groovy"].includes(ext)) return "jvm";
+  if ([".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".m", ".mm"].includes(ext)) return "c";
+  return ext.slice(1);
+}
+
 export function resolvePendingCalls(
   pendingCalls: PendingCall[],
   globalSymbolsByName: Map<string, string[]>,
   importsByModule?: Map<string, Set<string>>,
+  symbolSources?: Map<string, string>,
 ): GraphEdge[] {
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
@@ -475,8 +491,15 @@ export function resolvePendingCalls(
         if (constrained.length === 1) to = constrained[0];
       }
     }
-    // Fall back to global-unique resolution.
-    if (!to && candidates.length === 1) to = candidates[0];
+    // Fall back to resolution that is unique within the caller's language family. Candidates of
+    // an unknown family are kept only when the caller's family is unknown too.
+    if (!to) {
+      const callerFamily = languageFamily(pc.evidence) ?? languageFamily(symbolSources?.get(pc.from));
+      const sameFamily = symbolSources
+        ? candidates.filter((id) => languageFamily(symbolSources.get(id)) === callerFamily)
+        : candidates;
+      if (sameFamily.length === 1) to = sameFamily[0];
+    }
     if (!to) continue;
     if (to === pc.from) continue;
 

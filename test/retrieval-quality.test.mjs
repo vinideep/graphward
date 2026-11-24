@@ -114,3 +114,14 @@ test('an aborted (slow) CCE search falls back to native results instead of faili
   assert.equal(result.provider, 'native');
   assert.ok(result.chunks.some(chunk => chunk.path === 'src/auth.ts'));
 });
+
+test('retrieval queries drop answer templates and process boilerplate, keeping the subject', async () => {
+  const { retrievalQuery } = await import('../dist/context/prompt-context.js');
+  const prompt = `When a user queues a new strategy research run, which backend function handles it? Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"frontendFile": "frontend/...", "status": 0}`;
+  assert.equal(retrievalQuery(prompt), 'When a user queues a new strategy research run, which backend function handles it?');
+  assert.equal(retrievalQuery('Fix the crash in parseConfig. Make sure the project builds and the tests pass.'), 'Fix the crash in parseConfig.');
+  assert.equal(retrievalQuery('Do not modify any files.'), 'Do not modify any files.', 'too little left: the whole prompt is used');
+});

@@ -7,6 +7,7 @@ import { withLock } from "../manifest/lock.js";
 import { classifyRequest, getEngineeringContext } from "../context/orchestrator.js";
 import { prepareTaskContext, readContextPreparation } from "../context/preparation.js";
 import { loadGwConfig } from "../config/index.js";
+import { concreteChangeKind } from "./triage.js";
 
 export interface TaskQuestion { id: string; question: string; options: string[]; answer?: string }
 export interface TaskContract {
@@ -56,13 +57,13 @@ export async function taskGateMode(root: string): Promise<TaskGateMode> {
 const SENSITIVE_SCOPE = /(^|\/)(auth|security|secrets?|credentials?|migrations?|deploy|infra|terraform|payments?|billing|\.github|\.claude|\.codex|\.agents|\.env)(\/|$|\.)|(^|\/)(settings|gw\.config|package-lock|pnpm-lock|yarn\.lock)(\.json|\.ya?ml)?$/i;
 const MAX_PROMPT_DERIVED_SCOPE = 6;
 /**
- * Deterministic eligibility for hooks.taskGate = "auto-low-risk": fixes and chores with fully
- * answered questions and a narrow, non-sensitive scope. Features, refactors and broad or
- * sensitive scopes always need explicit approval. Returns the reasons a contract is ineligible.
+ * Deterministic eligibility for hooks.taskGate = "auto-low-risk": fully answered questions and a
+ * narrow, non-sensitive scope. Which kinds qualify is decided against the user's own prompt
+ * (kindAgreement): fixes and chores, and features/refactors the prompt specifies completely.
+ * Broad or sensitive scopes always need explicit approval. Returns the reasons a contract is ineligible.
  */
 export function promptDerivedIneligibility(contract: TaskContract): string[] {
   const reasons: string[] = [];
-  if (contract.kind !== "fix" && contract.kind !== "chore") reasons.push(`kind "${contract.kind}" requires explicit approval`);
   if (contract.questions.some(q => !q.answer)) reasons.push("requirements questions remain unanswered");
   if (contract.scope.length > MAX_PROMPT_DERIVED_SCOPE) reasons.push(`scope has ${contract.scope.length} entries (limit ${MAX_PROMPT_DERIVED_SCOPE})`);
   for (const entry of contract.scope) {
@@ -79,18 +80,20 @@ export function promptDerivedIneligibility(contract: TaskContract): string[] {
  * and was auto-approved. Prompt-derived confirmation now needs the deterministic request
  * classifier to read the *user's* prompt as a change request of a matching low-risk kind.
  */
-export function promptSupportedKind(prompt: string): "fix" | "chore" | undefined {
+export function promptSupportedKind(prompt: string): TaskContract["kind"] | undefined {
   const classification = classifyRequest(prompt);
   if (classification.intent !== "mutate") return undefined;
   if (classification.kind === "bug") return "fix";
   if (classification.kind === "simple") return "chore";
-  return undefined;
+  // A feature/refactor only when the prompt specifies it completely (see concreteChangeKind).
+  return concreteChangeKind(prompt);
 }
 function kindAgreement(prompt: string, kind: TaskContract["kind"]): string | undefined {
   const supported = promptSupportedKind(prompt);
-  if (!supported) return "the user's request does not read as a bug fix or trivial chore";
+  if (!supported) return "the user's request is not a bug fix, trivial chore or fully specified feature/refactor";
   if (kind === "fix" && supported !== "fix") return "the user's request does not read as a bug fix";
   if (kind === "chore" && supported !== "chore" && supported !== "fix") return "the user's request does not read as a chore";
+  if ((kind === "feature" || kind === "refactor") && supported !== "feature" && supported !== "refactor") return `the user's request does not specify a ${kind} completely`;
   return undefined;
 }
 
@@ -230,7 +233,7 @@ export async function proposeTask(root: string, input: unknown, options: { taskI
     const challenge = confirmationChallenge(task);
     // Raised here, before any approval is spent: a feature approved without a recorded
     // discussion used to be rejected only afterwards, costing a second proposal and approval.
-    const advisories = task.contract.kind === "feature" && !task.contract.questions.length
+    const advisories = task.contract.kind === "feature" && !task.contract.questions.length && !task.confirmation
       ? ["Features usually need a requirements discussion: record the clarifying questions you asked (with the user's answers) before requesting approval, unless the request already specifies the behavior completely."]
       : [];
     return {
@@ -462,7 +465,7 @@ export async function autoScopeForEdit(root: string, host: string, sessionId: st
   const observed = await readObservedPrompt(root, host, sessionId);
   if (!observed) return { ok: false, reason: "no user prompt was observed for this session" };
   const kind = promptSupportedKind(observed.prompt);
-  if (!kind) return { ok: false, reason: "the user's request does not read as a bug fix or trivial chore, so its scope needs explicit approval" };
+  if (!kind) return { ok: false, reason: "the user's request is not a bug fix, trivial chore or fully specified feature/refactor, so its scope needs explicit approval" };
   const canonicalRoot = toCanonicalPath(root);
   const relative = [...new Set(files.map(file => path.relative(canonicalRoot, canonicalTarget(path.resolve(canonicalRoot, file))).replace(/\\/g, "/")))].sort();
   if (relative.some(file => !file || file === ".." || file.startsWith("../") || path.isAbsolute(file))) return { ok: false, reason: "edit target is outside the project" };

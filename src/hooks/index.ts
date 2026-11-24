@@ -567,7 +567,43 @@ function isReadOnlySegment(words: string[]): boolean {
  * Returns undefined for anything else (heredocs, redirects, unknown writers), which keeps the
  * normal gate. Used only to scope a prompt-derived contract; it never authorizes by itself.
  */
+/**
+ * Check commands an agent chains after an in-place edit (`sed -i … && npm run build && node --test …`).
+ * They write only build output or temp files, never project sources, so they do not hide an edit
+ * target. Before this, the chain made the whole command opaque: no target, no lazy scope, a denial.
+ */
+const CHECK_SEGMENT = /^\(?\s*(?:npm (?:run )?(?:build|test|lint|typecheck|check)|npx tsc\b|tsc\b|node --test\b|git (?:diff|status|log|show)\b|pytest\b|python3? -m pytest\b|go (?:test|build|vet)\b|cargo (?:test|build|check)\b)[^;&<>`$()]*?(?:\s*2>&1)?(?:\s*\|\s*(?:head|tail|grep)\b[^;&<>`$()|]*)*\s*\)?$/;
+
+/** Top-level `&&` / `;` parts of a command (quotes respected), or undefined for anything else. */
+function topLevelParts(command: string): string[] | undefined {
+  const parts: string[] = [];
+  let current = "", quote: string | null = null, depth = 0;
+  for (let index = 0; index < command.length; index++) {
+    const char = command[index];
+    if (quote) { if (char === quote) quote = null; current += char; continue; }
+    if (char === "'" || char === '"') { quote = char; current += char; continue; }
+    if (char === "(") depth++;
+    if (char === ")") depth--;
+    if (depth < 0) return undefined;
+    if (depth === 0 && (command.startsWith("&&", index) || char === ";")) { parts.push(current.trim()); current = ""; if (char === "&") index++; continue; }
+    current += char;
+  }
+  if (quote || depth) return undefined;
+  parts.push(current.trim());
+  return parts.filter(Boolean);
+}
+
 export function inPlaceEditTargets(command: string): string[] | undefined {
+  const direct = inPlaceEditTargetsStrict(command);
+  if (direct) return direct;
+  const parts = topLevelParts(command.trim());
+  if (!parts || parts.length < 2) return undefined;
+  const firstCheck = parts.findIndex(part => CHECK_SEGMENT.test(part));
+  if (firstCheck <= 0 || parts.slice(firstCheck).some(part => !CHECK_SEGMENT.test(part))) return undefined;
+  return inPlaceEditTargetsStrict(parts.slice(0, firstCheck).join(" && "));
+}
+
+function inPlaceEditTargetsStrict(command: string): string[] | undefined {
   const segments = splitShellSegments(command.trim());
   if (!segments) return undefined;
   const targets: string[] = [];
@@ -605,6 +641,56 @@ export function inPlaceEditTargets(command: string): string[] | undefined {
   return targets.length ? [...new Set(targets)] : undefined;
 }
 
+/**
+ * Literal files a heredoc script writes: `python3 - <<'EOF' ... EOF`, `node <<'EOF' ... EOF` or
+ * `cat > file <<'EOF'`. Agents (small models above all) make multi-line edits this way; without a
+ * target the gate could neither scope nor extend the task, and the edit was denied. Returns
+ * undefined unless every write in the script is to a string literal (or a variable holding one)
+ * and the script runs nothing else (subprocesses, deletes, renames, dynamic paths).
+ */
+export function scriptWriteTargets(command: string): string[] | undefined {
+  const match = /^\s*(?:cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*&&\s*)?(python3?|node|cat\s*>\s*("[^"]+"|'[^']+'|[^\s;&|<]+))\s*(?:-\s*)?<<-?\s*(['"]?)([A-Za-z_][\w]*)\4[ \t]*\n([\s\S]*?)\n\5[ \t]*\n?\s*$/.exec(command);
+  if (!match) return undefined;
+  const unquote = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2");
+  const base = match[1] ? unquote(match[1]) : "";
+  const at = (file: string) => (base && !path.isAbsolute(file) ? path.join(base, file) : file);
+  const runner = match[2];
+  const body = match[6];
+  if (runner.startsWith("cat")) return [at(unquote(match[3]))];
+  const literals = new Map<string, string>();
+  const string = String.raw`(?:'([^'\n]+)'|"([^"\n]+)")`;
+  for (const assignment of body.matchAll(new RegExp(String.raw`(?:^|[\s;])(?:const\s+|let\s+|var\s+)?([A-Za-z_$][\w$]*)\s*=\s*${string}\s*;?\s*$`, "gm"))) literals.set(assignment[1], assignment[2] ?? assignment[3]);
+  const resolve = (literal?: string, name?: string) => literal ?? (name ? literals.get(name) : undefined);
+  const targets: string[] = [];
+  if (runner.startsWith("python")) {
+    if (/\b(?:subprocess|os\.(?:system|remove|unlink|rename|replace|popen|makedirs|rmdir)|shutil|exec|eval|__import__|\.unlink\(|\.rename\(|\.rmdir\()/.test(body)) return undefined;
+    const writes = [...body.matchAll(new RegExp(String.raw`\bopen\(\s*(?:${string}|([A-Za-z_]\w*))\s*,\s*['"]([rwab+xt]+)['"]`, "g"))];
+    for (const write of writes) {
+      if (!/[wax+]/.test(write[4])) continue;
+      const file = resolve(write[1] ?? write[2], write[3]);
+      if (!file) return undefined;
+      targets.push(file);
+    }
+    for (const write of body.matchAll(new RegExp(String.raw`Path\(\s*(?:${string}|([A-Za-z_]\w*))\s*\)\.write_(?:text|bytes)\(`, "g"))) {
+      const file = resolve(write[1] ?? write[2], write[3]);
+      if (!file) return undefined;
+      targets.push(file);
+    }
+    if (/\.write_(?:text|bytes)\(/.test(body) && targets.length < (body.match(/\.write_(?:text|bytes)\(/g) ?? []).length + writes.filter(write => /[wax+]/.test(write[4])).length) return undefined;
+  } else {
+    if (/\b(?:child_process|exec(?:Sync|File)?|spawn|unlink|rename|rmSync|rm\(|rmdir|eval|Function\()/.test(body)) return undefined;
+    const calls = [...body.matchAll(/\b(?:writeFileSync|appendFileSync|writeFile|appendFile|createWriteStream)\s*\(\s*([^,)]*)/g)];
+    for (const call of calls) {
+      const argument = call[1].trim();
+      const literal = /^(['"`])([^'"`$]+)\1$/.exec(argument);
+      const file = literal ? literal[2] : literals.get(argument);
+      if (!file) return undefined;
+      targets.push(file);
+    }
+  }
+  return targets.length ? [...new Set(targets.map(at))] : undefined;
+}
+
 /** True when every segment of a shell command (pipelines and && / ; lists included) is read-only. */
 export function isReadOnlyShellCommand(command: string): boolean {
   const segments = splitShellSegments(command.trim());
@@ -620,7 +706,13 @@ export function isReadOnlyShellCommand(command: string): boolean {
  */
 export function resolveHookProjectRoot(cwd: string, hostProjectDir?: string): string {
   const isProject = (dir: string) => existsSync(path.join(dir, ".graphward", "install-manifest.json")) || existsSync(path.join(dir, ".graphward", "gw.config.json"));
-  const start = path.resolve(cwd);
+  // A cwd inside GraphWard's own state directory (an agent that ran `cd .graphward`) belongs to the
+  // project that owns it: never treat `.graphward/` itself as a root, or telemetry and hook state
+  // land in a nested `.graphward/.graphward/`.
+  const resolved = path.resolve(cwd);
+  const segments = resolved.split(path.sep);
+  const stateIndex = segments.indexOf(".graphward");
+  const start = stateIndex > 0 ? segments.slice(0, stateIndex).join(path.sep) || path.sep : resolved;
   for (let dir = start; ; dir = path.dirname(dir)) {
     if (isProject(dir)) return dir;
     if (path.dirname(dir) === dir) break;
@@ -1004,7 +1096,7 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
     let autoNote = "";
     // hooks.taskGate = "auto-low-risk": scope a bug-fix/chore request from the user's own prompt
     // to the files being edited, instead of sending the agent through propose -> prepare first.
-    const shellTargets = effect.kind === "shell" && effect.command !== undefined ? inPlaceEditTargets(effect.command)?.filter(file => isInsideProject(root, path.resolve(root, file))) : undefined;
+    const shellTargets = effect.kind === "shell" && effect.command !== undefined ? (inPlaceEditTargets(effect.command) ?? scriptWriteTargets(effect.command))?.filter(file => isInsideProject(root, path.resolve(root, file))) : undefined;
     const autoTargets = effect.kind === "edit" ? paths : shellTargets ?? [];
     if (!readiness.ready && autoTargets.length && !reportingOnly && config.taskGate === "auto-low-risk") {
       const auto = await autoScopeForEdit(root, host, input.session_id ?? "", autoTargets);
@@ -1310,7 +1402,8 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           const { triageRequest, triageInstruction } = await import("../aidlc/triage.js");
           const { wantsPromptContext } = await import("../context/prompt-context.js");
           if (wantsPromptContext(promptText)) {
-            const triage = triageRequest(promptText, pack?.pointers ?? []);
+            const { taskGateMode } = await import("../aidlc/task-contract.js");
+            const triage = triageRequest(promptText, pack?.pointers ?? [], { autoApproveConcrete: await taskGateMode(root) === "auto-low-risk" });
             guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
             if (triage.trivial) packText = undefined; // the request already names its target
           }

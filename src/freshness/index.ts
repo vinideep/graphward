@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { runProcessSync } from "../process/index.js";
 import { BRIEF_DOCUMENT, readDerivedHashes } from "../brief/index.js";
-import { ANNOTATED_DOC_DIRS, extractAnnotatedPaths, hashSourceFile, listIntelligenceDocuments, readEvidenceSnapshot, type EvidenceSnapshot } from "../evidence/index.js";
+import { ANNOTATED_DOC_DIRS, extractAnnotatedPaths, sourceHasher, listIntelligenceDocuments, readEvidenceSnapshot, type EvidenceSnapshot } from "../evidence/index.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -60,6 +60,8 @@ interface ScoringContext {
   snapshot?: EvidenceSnapshot;
   gitDates: Map<string, Date | null>;
   sourceHashes: Map<string, Promise<string | undefined>>;
+  /** One file policy for the whole pass (see sourceHasher). */
+  hash?: (file: string) => Promise<string | undefined>;
 }
 
 function fileExists(filePath: string): boolean {
@@ -132,7 +134,7 @@ async function scoreDocument(docPath: string, root: string, content: string, con
   };
   const currentHash = (file: string) => {
     let pending = context.sourceHashes.get(file);
-    if (!pending) { pending = hashSourceFile(root, file); context.sourceHashes.set(file, pending); }
+    if (!pending) { context.hash ??= sourceHasher(root); pending = context.hash(file); context.sourceHashes.set(file, pending); }
     return pending;
   };
 

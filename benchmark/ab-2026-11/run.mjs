@@ -21,6 +21,15 @@ const GW_FILES = ["CLAUDE.md", "AGENTS.md", ".claude", ".graphward", ".agents", 
 function prepare(scratch) {
   const base = path.join(scratch, "base");
   rmSync(base, { recursive: true, force: true });
+  // AB_SOURCE: benchmark another (already GraphWard-installed) project, e.g. a lean copy of a
+  // multi-repository workspace. Its graph is rebuilt once with the current GraphWard build.
+  if (process.env.AB_SOURCE) {
+    cpSync(process.env.AB_SOURCE, base, { recursive: true, verbatimSymlinks: true });
+    run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "map", "."]);
+    writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ source: process.env.AB_SOURCE, graphward: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
+    console.log("prepared", base);
+    return;
+  }
   mkdirSync(base, { recursive: true });
   const tar = path.join(scratch, "head.tar");
   run(REPO, "git", ["archive", "--format=tar", "-o", tar, "HEAD"]);
@@ -39,6 +48,11 @@ function applyArm(dir, arm) {
   if (arm === "baseline") { for (const f of GW_FILES) rmSync(path.join(dir, f), { recursive: true, force: true }); return null; }
   const mcpPath = path.join(dir, ".mcp.json");
   const mcp = JSON.parse(readFileSync(mcpPath, "utf8"));
+  // Only GraphWard's server: other entries (an npx package, a CCE server bound to the original
+  // project path) would point the arm at the real project or at tools outside the comparison.
+  mcp.mcpServers = { graphward: mcp.mcpServers.graphward };
+  const claudeMd = path.join(dir, "CLAUDE.md");
+  if (existsSync(claudeMd)) writeFileSync(claudeMd, readFileSync(claudeMd, "utf8").replace(/<!-- cce-block-version[\s\S]*?<!-- \/cce-block -->\n*/, ""));
   // Tooling runs from the original (unmodified) build; project root is the sandbox.
   mcp.mcpServers.graphward.args = [path.join(REPO, "dist/mcp/cli.js"), dir];
   writeFileSync(mcpPath, JSON.stringify(mcp, null, 2));

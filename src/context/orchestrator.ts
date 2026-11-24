@@ -18,6 +18,8 @@ import { evaluateEvidencePolicy, type EvidencePolicyDecision } from "./evidence-
 import { readRuntimeObservations } from "../storage/sqlite-store.js";
 import { loadGwConfig } from "../config/index.js";
 import { computeProviderSourceSnapshot, toCanonicalPath } from "../providers/workspace.js";
+
+const isTestFile = (file: string) => /(?:^|\/)(?:test|tests|__tests__|spec|e2e)\//.test(file) || /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)test_[^/]+\.py$|_test\.(?:py|go)$/.test(file);
 import { requestIntent, type RequestIntent } from "../routing/catalog.js";
 import { factualEdge, nodeSourcePath } from "../graph/trust.js";
 
@@ -650,7 +652,8 @@ export async function getEngineeringContext(
     ["mutate", "ambiguous"].includes(classification.intent) && "type-check",
     ["mutate", "ambiguous"].includes(classification.intent) && "targeted tests",
   ].filter((value): value is string => Boolean(value));
-  const testsToRun = [...new Set([...(impact?.testsToRun ?? []), ...tests.map((chunk) => chunk.path)])];
+  // Only real test files: a source file here sends the agent to "run" a module that is not a test.
+  const testsToRun = [...new Set([...(impact?.testsToRun ?? []), ...tests.map((chunk) => chunk.path)])].filter(isTestFile);
   const confidence = Math.min(graphCurrent && !retrieval.fallbackUsed ? 0.9 : 0.65,
     (architecture.nodes.length > 0 ? 0.25 : 0) +
     (trimmed.length > 0 ? 0.30 : 0) +
