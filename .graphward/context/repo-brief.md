@@ -3,24 +3,24 @@
 <!-- Generated deterministically from the dependency graph. ~500-token orientation digest. -->
 <!-- freshness derives from the current graph and package manifest evidence below. -->
 (evidence: .graphward/graph/dependency-graph.json, package.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=41f9c8795d5535de960e0934bc277c2d7a5ea8324f1272252cfe0f793ed047f1 package.json=14801aa5fb3eb10cc7bc132e27f28b1c1c653347bbcbd962c7015af0fe6bfdec -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=45289cbf069896089a1aa58a24fe49f65a7269c35be8fc45fe550b258dccbcfa package.json=14801aa5fb3eb10cc7bc132e27f28b1c1c653347bbcbd962c7015af0fe6bfdec -->
 
-- **Scale**: 237 source modules, 1544 symbols, 13 external packages, 6694 edges.
-- **Languages**: TypeScript (137), JavaScript (100).
+- **Scale**: 240 source modules, 1599 symbols, 13 external packages, 6889 edges.
+- **Languages**: TypeScript (139), JavaScript (101).
 - **Entry points**: bin `graphward`: `./dist/cli/index.js`; bin `gw-mcp`: `./dist/mcp/cli.js`; bin `gw`: `./dist/cli/index.js`.
 
 ## Most depended-on modules
 These are the load-bearing files — changes here ripple widest.
-- `src/graph/index` (48 importers)
-- `src/config/index` (36 importers)
-- `src/process/index` (31 importers)
-- `src/project-files/index` (31 importers)
-- `src/providers/workspace` (29 importers)
-- `src/runtime/invocation` (22 importers)
+- `src/graph/index` (45 importers)
+- `src/project-files/index` (36 importers)
+- `src/providers/workspace` (35 importers)
+- `src/config/index` (31 importers)
+- `src/process/index` (30 importers)
+- `src/runtime/invocation` (23 importers)
+- `src/graph/symbol-identity` (23 importers)
 - `src/gates/index` (20 importers)
 - `src/evidence/index` (20 importers)
-- `src/templates` (19 importers)
-- `src/manifest/lock` (18 importers)
+- `src/graph/parsers/typescript-compiler` (19 importers)
 
 ## Hotspots (highest churn, last 90 days)
 - `src/cli/index.ts` (37 changes/90d)
@@ -33,7 +33,7 @@ These are the load-bearing files — changes here ripple widest.
 - `src/mcp/consolidated.ts` (16 changes/90d)
 
 ## Tests
-95 test module(s), concentrated in: `test/` (95).
+97 test module(s), concentrated in: `test/` (96), `src/verify/` (1).
 
 ---
 _Query deeper: `analyze_impact <file>` (what breaks), `who_calls <fn>` (callers), `find_symbol <name>` (locate). Graph auto-refreshes before each query._

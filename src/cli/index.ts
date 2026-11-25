@@ -850,25 +850,55 @@ async function main(): Promise<void> {
   }
 
   if (options.command === "verify") {
-    const { runVerification, changedFiles } = await import("../verify/index.js");
+    const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV } = await import("../verify/index.js");
     const { loadHookConfig } = await import("../hooks/index.js");
     const config = await loadHookConfig(options.root);
     const cf = await changedFiles(options.root);
-    const { record, noCommands } = await runVerification(options.root, {
+    // Progress goes to stderr: a background run must show what it is doing before it finishes.
+    const progress = (message: string) => { if (!options.json) process.stderr.write(`${message}\n`); };
+    // Two runs of one suite only slow each other down: wait for the live one, and take its result
+    // when it checked the same commands on the bytes that are here now.
+    let joined: Awaited<ReturnType<typeof runVerification>> | undefined;
+    const live = process.env[VERIFYING_ENV] ? undefined : await runningVerification(options.root);
+    if (live) {
+      progress(`A verification of this project is already running (process ${live.pid}, started ${live.startedAt}); waiting for it.`);
+      while ((await runningVerification(options.root))?.token === live.token) await new Promise(resolve => setTimeout(resolve, 1000));
+      const finished = (await readRecords(options.root))[0];
+      if (!options.full && !options.impactOnly && finished && Date.parse(finished.createdAt) >= Date.parse(live.startedAt)
+        && JSON.stringify(finished.plannedCommands) === JSON.stringify(await requiredCheckCommands(options.root)) && !(await differingFiles(options.root, Object.keys(live.files), live.files)).length) {
+        progress("Using its result.");
+        joined = { record: finished, receipt: finished, noCommands: finished.commands.length === 0 };
+      }
+    }
+    const interrupt = new AbortController();
+    const stop = () => interrupt.abort();
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, stop);
+    let outcome: Awaited<ReturnType<typeof runVerification>>;
+    try { outcome = joined ?? await runVerification(options.root, {
       commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
       timeoutMs: typeof config.verifyTimeoutMs === "number" ? config.verifyTimeoutMs : undefined,
       mode: options.impactOnly && !options.full ? "impact" : "baseline",
       affected: !options.full && !options.impactOnly && config.verifyScope === "affected",
       changedFiles: cf,
       provenance: options.provenance ?? "unknown",
-    });
+      resume: !options.full,
+      signal: interrupt.signal,
+      onProgress: progress,
+    }); } catch (error) {
+      if (!interrupt.signal.aborted) throw error;
+      progress("Verification interrupted; checks that already passed are kept for the next run.");
+      process.exitCode = 130;
+      if (readline) readline.close();
+      return;
+    } finally { for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.off(signal, stop); }
+    const { record, noCommands } = outcome;
     if (options.json) {
       output.write(`${JSON.stringify(record, null, 2)}\n`);
     } else if (noCommands) {
       output.write("No check commands detected. Set hooks.verifyCommands in .graphward/gw.config.json.\n");
     } else {
       for (const run of record.commands) {
-        output.write(`${run.exitCode === 0 ? "PASS" : "FAIL"}  ${run.command}  (${run.durationMs}ms)\n`);
+        output.write(`${run.exitCode === 0 ? "PASS" : "FAIL"}  ${run.command}  (${run.durationMs}ms${run.passedAt ? `, reused from ${run.passedAt}` : ""})\n`);
       }
       const covered = Object.keys(record.files).length;
       const scope = record.affectedSelection ? `affected tests (${record.affectedSelection.tests.length} file(s))` : "required baseline";

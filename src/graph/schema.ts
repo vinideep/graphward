@@ -400,6 +400,8 @@ export interface DependencyGraph {
   commit?: string;
   /** Hash of the approved graph source universe, including uncommitted bytes. */
   workspaceHash?: string;
+  /** Extraction generation (GRAPH_BUILDER); an older one is rebuilt instead of extended. */
+  builder?: number;
   nodes: GraphNode[];
   edges: GraphEdge[];
   unknowns: string[];

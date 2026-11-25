@@ -153,5 +153,10 @@ test('hooks resolve the GraphWard project from a subdirectory cwd, not the subdi
   const nested = path.join(root, 'packages/app');
   await mkdir(path.join(nested, '.graphward'), { recursive: true });
   await writeFile(path.join(nested, '.graphward/gw.config.json'), '{}');
-  assert.equal(resolveHookProjectRoot(path.join(nested, 'src'), root), nested, 'the nearest nested project wins');
+  assert.equal(resolveHookProjectRoot(path.join(nested, 'src'), root), nested, 'the nearest nested configuration wins when nothing is installed');
+  await writeFile(path.join(root, '.graphward/install-manifest.json'), '{}');
+  assert.equal(resolveHookProjectRoot(path.join(nested, 'src'), root), root, 'an installed project wins over a leftover nested config');
+  assert.equal(resolveHookProjectRoot(path.join(nested, 'src')), root, 'also without the host project directory');
+  await writeFile(path.join(nested, '.graphward/install-manifest.json'), '{}');
+  assert.equal(resolveHookProjectRoot(path.join(nested, 'src'), root), nested, 'the nearest installed project wins');
 });

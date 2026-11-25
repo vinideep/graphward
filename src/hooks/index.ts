@@ -71,7 +71,8 @@ export function isHookHost(value: string): value is HookHost {
 // Handlers produce a host-NEUTRAL decision; it is formatted to each host's hook
 // contract at the edge (formatDecision). This keeps one enforcement engine that
 // serves any host with a hook API.
-type DecisionKind = "allow" | "context" | "deny" | "block";
+// "notice" allows the action and tells the user why, where the host can show it.
+type DecisionKind = "allow" | "context" | "deny" | "block" | "notice";
 interface HookDecision { kind: DecisionKind; message?: string; }
 
 const ALLOW: HookDecision = { kind: "allow" };
@@ -190,6 +191,8 @@ export function claudeCodeHookSettings(): string {
 /** Rendered Claude Code Stop hook timeout; the in-hook verification budget stays below it. */
 export const STOP_HOOK_TIMEOUT_SECONDS = 300;
 const DEFAULT_STOP_VERIFY_MS = 240_000;
+/** Hosts cap a foreground command near 10 minutes; leave room for hashing and start-up. */
+const FOREGROUND_LIMIT_MS = 9 * 60_000;
 
 /**
  * `.cursor/hooks.json` wiring the same enforcement to Cursor's agent-hooks system.
@@ -701,11 +704,15 @@ export function isReadOnlyShellCommand(command: string): boolean {
  * The GraphWard project a hook event belongs to. Hosts report the shell's current directory,
  * which moves when the agent `cd`s into a subfolder; treating that subfolder as the project
  * made every check (verification records, task contracts, readiness) miss and Stop block
- * after a passing `gw verify`. Use the nearest ancestor of cwd with a GraphWard install, else
- * the host's project directory when it is one, else cwd unchanged.
+ * after a passing `gw verify`. An installed project (install manifest) always wins over a folder
+ * that only holds a leftover `.graphward/gw.config.json`, otherwise a child repository with an
+ * abandoned config captures the session of the project that contains it. Order: the nearest
+ * installed ancestor of cwd, the host's project directory, the nearest configured-only ancestor,
+ * then cwd unchanged.
  */
 export function resolveHookProjectRoot(cwd: string, hostProjectDir?: string): string {
-  const isProject = (dir: string) => existsSync(path.join(dir, ".graphward", "install-manifest.json")) || existsSync(path.join(dir, ".graphward", "gw.config.json"));
+  const isInstalled = (dir: string) => existsSync(path.join(dir, ".graphward", "install-manifest.json"));
+  const isConfigured = (dir: string) => existsSync(path.join(dir, ".graphward", "gw.config.json"));
   // A cwd inside GraphWard's own state directory (an agent that ran `cd .graphward`) belongs to the
   // project that owns it: never treat `.graphward/` itself as a root, or telemetry and hook state
   // land in a nested `.graphward/.graphward/`.
@@ -713,11 +720,16 @@ export function resolveHookProjectRoot(cwd: string, hostProjectDir?: string): st
   const segments = resolved.split(path.sep);
   const stateIndex = segments.indexOf(".graphward");
   const start = stateIndex > 0 ? segments.slice(0, stateIndex).join(path.sep) || path.sep : resolved;
+  let configured: string | undefined;
   for (let dir = start; ; dir = path.dirname(dir)) {
-    if (isProject(dir)) return dir;
+    if (isInstalled(dir)) return dir;
+    if (!configured && isConfigured(dir)) configured = dir;
     if (path.dirname(dir) === dir) break;
   }
-  if (hostProjectDir && isProject(path.resolve(hostProjectDir))) return path.resolve(hostProjectDir);
+  const host = hostProjectDir ? path.resolve(hostProjectDir) : undefined;
+  if (host && isInstalled(host)) return host;
+  if (configured) return configured;
+  if (host && isConfigured(host)) return host;
   return start;
 }
 
@@ -792,6 +804,8 @@ interface SessionState {
   changedFiles: string[];
   validationCommands: string[];
   unavailableValidation?: { identity: string; quote: string; host: HookHost; recordedAt: string };
+  /** The exact unverified state Stop last blocked on; blocking it again in the same turn cannot help. */
+  stopBlock?: string;
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
@@ -929,6 +943,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       changedFiles: Array.isArray(parsed.changedFiles) ? parsed.changedFiles : [],
       validationCommands: Array.isArray(parsed.validationCommands) ? parsed.validationCommands : [],
       unavailableValidation: parsed.unavailableValidation,
+      stopBlock: typeof parsed.stopBlock === "string" ? parsed.stopBlock : undefined,
     };
   } catch {
     return { changedFiles: [], validationCommands: [] };
@@ -969,6 +984,7 @@ async function ensureStateGitignored(root: string): Promise<void> {
 const context = (message: string): HookDecision => ({ kind: "context", message });
 const deny = (message: string): HookDecision => ({ kind: "deny", message });
 const block = (message: string): HookDecision => ({ kind: "block", message });
+const notice = (message: string): HookDecision => ({ kind: "notice", message });
 
 /** Translate a neutral decision into the concrete hook output contract of the host. */
 function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision): HookResult {
@@ -983,6 +999,7 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
   }
   if (decision.kind === "allow") return host === 'cursor' && event === 'pre-tool-use' ? { exitCode: 0, stdout: JSON.stringify({ permission: 'allow' }) } : { exitCode: 0 };
   const message = decision.message ?? "";
+  if (decision.kind === "notice") return host === "cursor" ? { exitCode: 0 } : { exitCode: 0, stdout: JSON.stringify({ systemMessage: message }) };
 
   if (host === "cursor") {
     // Cursor: permission hooks use { permission, agent_message }; stop uses followup_message.
@@ -1229,7 +1246,7 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
     ({ record } = await verify.runVerification(root, {
       commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
       affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
-      timeoutMs: Math.max(10_000, Math.floor(budget / Math.max(1, plan.commands.length))),
+      timeoutMs: budget, budgetMs: budget,
     }));
   } catch (error) {
     return { kind: "unavailable", message: `GraphWard could not run the affected tests itself (${error instanceof Error ? error.message : String(error)}).` };
@@ -1275,11 +1292,33 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   if (coverage.covered) {
     return ALLOW; // a passing record vouches for these exact bytes
   }
+
+  const verify = await import("../verify/index.js");
+  // A verify on exactly these bytes is already running. Blocking cannot make it finish sooner; a
+  // later Stop is judged by the record it writes. This ends the turn, it does not verify it.
+  const running = await verify.runningVerification(root);
+  const editedSince = running ? await verify.differingFiles(root, candidates, running.files) : [];
+  if (running && !editedSince.length) {
+    const minutes = Math.max(0, Math.round((Date.now() - Date.parse(running.startedAt)) / 60_000));
+    return notice(`GraphWard: not verified yet. A verification of this change is still running (${minutes} min, process ${running.pid}); its result decides whether the change is verified.`);
+  }
+
+  // Blocking twice on an unchanged state only loops: the agent was told, and nothing it did
+  // changed the files or produced a new record. End the turn with the truth instead. This is
+  // never evidence: no record is written and the next turn's Stop blocks again.
+  const stateKey = async () => digest(JSON.stringify([await verify.hashFiles(root, candidates), (await verify.readRecords(root))[0]?.createdAt ?? null]));
+  if (input.stop_hook_active && state.stopBlock && state.stopBlock === await stateKey()) {
+    return notice(`GraphWard: NOT VERIFIED. This turn ended with ${candidates.length} changed source file(s) that have no passing verification (${coverage.uncovered.slice(0, 3).join(", ") || candidates.slice(0, 3).join(", ")}${Math.max(coverage.uncovered.length, 0) > 3 ? ", …" : ""}). Run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\` before relying on this change.`);
+  }
+  const blockOnce = async (message: string) => {
+    await writeState(root, input, { ...state, stopBlock: await stateKey() }).catch(() => {});
+    return block(message);
+  };
   let autoNote: string | undefined;
   if (config.stopVerify === "auto" && config.verifyScope === "affected" && host === "claude-code") {
     const auto = await verifyAtStop(root, candidates, config);
     if (auto.kind === "pass") return ALLOW;
-    if (auto.kind === "fail") return block(auto.message);
+    if (auto.kind === "fail") return blockOnce(auto.message);
     autoNote = auto.message;
   }
   const records = await (await import("../verify/index.js")).readRecords(root);
@@ -1306,12 +1345,17 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
       if (failing.outputTail) reason.push(failing.outputTail.trim().split("\n").slice(-6).join("\n"));
     }
   }
+  if (running) reason.push(`A verification is running (process ${running.pid}), but it started before ${editedSince.slice(0, 3).join(", ")} changed, so its result cannot cover this change. Stop it or let it finish, then verify again.`);
+  const expected = await verify.expectedDurationMs(root);
+  const long = expected !== undefined && expected > FOREGROUND_LIMIT_MS;
   reason.push(
     checks.length > 0
-      ? `Run \`${runtimeCommand()} verify .\` once (${config.verifyScope === "affected" ? "affected tests when the graph covers every changed file, otherwise " : ""}${checks.join(", ")}). It can take minutes: run it once in the foreground with a long timeout (up to 10 minutes) and read its result. Do not background it, poll it, or start it again.`
+      ? `Run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\` once (${config.verifyScope === "affected" ? "affected tests when the graph covers every changed file, otherwise " : ""}${checks.join(", ")}). ${long
+        ? `The last full run took about ${Math.ceil(expected! / 60_000)} minutes, longer than a foreground command may run: start it once in the background (Claude Code: run_in_background) and end your turn. Stop lets the turn end while it runs, and you continue when it finishes.`
+        : "It can take minutes: run it once in the foreground with a long timeout (up to 10 minutes) and read its result. If the host moves it to the background, leave it running and end your turn; Stop lets the turn end while it runs."} Do not poll it or start it again; an interrupted run reuses the checks it already passed.`
       : `No check command could be detected. Configure \`hooks.verifyCommands\` in .graphward/gw.config.json.${config.unavailableValidationPolicy === "allow-explicit" ? " If checks are genuinely unavailable, state 'Validation is unavailable; no check commands are configured.' This records an unavailable outcome for this session and exact source; it never establishes a pass." : " Validation remains unavailable under the current blocking policy; an explicit hooks.unavailableValidationPolicy=allow-explicit policy permits a scoped honest unavailable outcome."}`,
   );
-  return block(reason.join("\n"));
+  return blockOnce(reason.join("\n"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1358,7 +1402,8 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
     cwd,
     hook_event_name: eventName,
     transcript_path: typeof obj.transcript_path === "string" ? obj.transcript_path : undefined,
-    stop_hook_active: obj.stop_hook_active === true,
+    // Cursor counts the follow-ups its Stop hook already caused instead of sending a flag.
+    stop_hook_active: obj.stop_hook_active === true || (typeof obj.loop_count === "number" && obj.loop_count > 0),
   };
   const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
   if (eventName === "afterFileEdit" || eventName === "afterTabFileEdit") {
@@ -1430,7 +1475,8 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
     return formatDecision(host, event, decision);
   } catch (error) {
     if (event === 'pre-tool-use' && existsSync(path.join(root, '.graphward/install-manifest.json'))) return formatDecision(host, event, deny(`GraphWard readiness failed: ${String(error)}`));
-    if (event === "stop" && (await loadHookConfig(root)).requireValidationOnStop) return formatDecision(host, event, block(`GraphWard verification is unavailable: ${String(error)}. Resolve the unsupported source target or verification error, then run \`${runtimeCommand()} verify .\`.`));
+    if (event === "stop" && input.stop_hook_active && (await loadHookConfig(root)).requireValidationOnStop) return formatDecision(host, event, notice(`GraphWard: NOT VERIFIED. Verification is unavailable: ${String(error)}`));
+    if (event === "stop" && (await loadHookConfig(root)).requireValidationOnStop) return formatDecision(host, event, block(`GraphWard verification is unavailable: ${String(error)}. Resolve the unsupported source target or verification error, then run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\`.`));
     return { exitCode: 0 };
   }
 }

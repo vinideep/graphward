@@ -80,7 +80,9 @@ export interface AffectedSelection {
 
 const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|java|rb|php|c|h|cc|cpp|hpp|cs|swift|kt|scala|sql|vue|svelte)$/;
 /** Changes to these can alter any test's behaviour, so they always require the full baseline. */
-const GLOBAL_INPUT = /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig[^/]*\.json|jsconfig\.json|babel\.config\.[cm]?js|\.babelrc|(?:vite|vitest|jest|webpack|rollup|esbuild)\.config\.[cm]?[jt]s|\.mocharc\.[^/]+)$/;
+const GLOBAL_INPUT = /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig[^/]*\.json|jsconfig\.json|babel\.config\.[cm]?js|\.babelrc|(?:vite|vitest|jest|webpack|rollup|esbuild)\.config\.[cm]?[jt]s|\.mocharc\.[^/]+|conftest\.py|__init__\.py|setup\.py|setup\.cfg|pytest\.ini|tox\.ini|pyproject\.toml|requirements[^/]*\.txt|Pipfile(?:\.lock)?|poetry\.lock|uv\.lock)$/;
+/** What pytest collects. A helper module under `tests/` is not a test: its importers are. */
+const PYTHON_TEST = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/;
 const RUNTIME_RELATIONS = new Set(["imports", "re_exports"]);
 
 /**
@@ -92,7 +94,9 @@ const RUNTIME_RELATIONS = new Set(["imports", "re_exports"]);
  */
 export function selectAffectedTests(changedFiles: string[], graph: DependencyGraph, options: { maxDepth?: number; testPattern?: RegExp; isExcluded?: (file: string) => boolean } = {}): AffectedSelection {
   const maxDepth = Math.max(1, Math.floor(options.maxDepth ?? 2));
-  const pattern = options.testPattern ?? /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/;
+  const custom = options.testPattern;
+  const generic = /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/;
+  const isTest = (file: string) => custom ? custom.test(file) : file.endsWith(".py") ? PYTHON_TEST.test(file) : generic.test(file);
   const reverse = new Map<string, string[]>();
   for (const edge of graph.edges) {
     if (!RUNTIME_RELATIONS.has(edge.relation)) continue;
@@ -108,7 +112,7 @@ export function selectAffectedTests(changedFiles: string[], graph: DependencyGra
     if (GLOBAL_INPUT.test(file)) { global.push(file); continue; }
     if (!SOURCE_FILE.test(file)) continue; // docs, data and assets need no tests
     const found = new Set<string>();
-    if (pattern.test(file)) found.add(file); // a changed test runs itself
+    if (isTest(file)) found.add(file); // a changed test runs itself
     const start = graph.nodes.filter(node => node.path === file).map(node => node.id);
     const depth = new Map(start.map(id => [id, 0]));
     const queue = [...start];
@@ -116,7 +120,7 @@ export function selectAffectedTests(changedFiles: string[], graph: DependencyGra
       const current = queue.shift()!;
       const level = depth.get(current)!;
       const from = pathOf.get(current);
-      if (level > 0 && from && pattern.test(from)) found.add(from);
+      if (level > 0 && from && isTest(from)) found.add(from);
       if (level >= maxDepth) continue;
       for (const dependent of reverse.get(current) ?? []) if (!depth.has(dependent)) { depth.set(dependent, level + 1); queue.push(dependent); }
     }

@@ -63,6 +63,14 @@ export type { PartitionLevel, GlobalGraphSlice, PackageGraphSlice, CommunityGrap
 const SOURCE_EXT_RE = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|py|go|rs|rb|java|kt)$/;
 const GRAPH_INPUT_RE = /(?:^|\/)(?:tsconfig(?:\.[^/]+)?\.json|package\.json|requirements\.txt|pyproject\.toml|go\.mod|Cargo\.toml|\.gitignore|\.gwignore|\.eiignore)$/;
 
+/** Bump when extraction changes edges for files whose bytes did not change. 2: Python project imports resolve to files. */
+export const GRAPH_BUILDER = 2;
+
+/** True for a graph whose Python edges predate project-import resolution: extending it would keep the gaps. */
+export function graphNeedsRebuild(graph: { builder?: number; nodes: Array<{ path?: string }> }): boolean {
+  return (graph.builder ?? 1) < GRAPH_BUILDER && graph.nodes.some(node => node.path?.endsWith(".py"));
+}
+
 export interface BuildGraphOptions {
   update?: boolean;
   files?: string[];
@@ -159,7 +167,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
     // A newly supplied target can resolve an unchanged importer's diagnostic.
     // Without a complete diagnostic ownership index, rebuild this native slice
     // rather than carrying forward unresolved-import claims indefinitely.
-    if (options.files.some(file => GRAPH_INPUT_RE.test(file)) || existing?.unknowns.some(item => item.startsWith("unresolved import"))) {
+    if (options.files.some(file => GRAPH_INPUT_RE.test(file)) || existing?.unknowns.some(item => item.startsWith("unresolved import")) || (existing && graphNeedsRebuild(existing))) {
       result = await buildDependencyGraph(root);
     } else {
     result = await buildDependencyGraph(root, { files: options.files, baseGraph: existing ?? undefined });
@@ -174,6 +182,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
     result = await buildDependencyGraph(root);
   }
 
+  result.graph.builder = GRAPH_BUILDER;
   // Stamp the graph with the current commit for freshness checks.
   const head = gitHead(root);
   if (head) result.graph.commit = head;
@@ -283,6 +292,15 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
       return { refreshed: true, mode: "full" };
     } catch (e) {
       return { refreshed: false, staleWarning: `could not build graph: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+
+  if (graphNeedsRebuild(existing)) {
+    try {
+      await buildGraph(root, { write: true });
+      return { refreshed: true, mode: "full" };
+    } catch (e) {
+      return { refreshed: false, staleWarning: `graph predates Python import resolution and could not be rebuilt: ${e instanceof Error ? e.message : String(e)}` };
     }
   }
 

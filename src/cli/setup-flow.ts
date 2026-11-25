@@ -121,22 +121,31 @@ export function nextSteps(ui: Ui, ides: IdeId[]): string[] {
 export async function runUpdate(ui: Ui, options: FlowOptions & { force?: boolean }, display: { framed?: boolean } = {}): Promise<number> {
   if (!display.framed) ui.intro(`GraphWard ${options.version}`, displayPath(options.root));
   if (!isInstalled(options.root)) { ui.outro([`GraphWard is not set up here yet. Run ${ui.cyan("graphward")}.`]); return 1; }
-  const { migrateGwConfig } = await import("../config/index.js");
+  const { migrateGwConfig, unsetRecommendedHookSettings, chooseRecommendedHookSettings } = await import("../config/index.js");
   const { update } = await import("../installer/index.js");
   const installed = await ui.step("Updating the agent integration", async () => {
     await migrateGwConfig(options.root);
     return update(options.root, { packageVersion: options.version, force: options.force });
   }, op => `Agent integration up to date${op.changed ? ` (${op.changed} file(s) refreshed)` : ""}`);
+  // Settings added since this project was set up change how checks and approvals work, so they
+  // are offered, never switched on silently.
+  let unset = await unsetRecommendedHookSettings(options.root);
+  if (unset.length && ui.interactive && !options.yes) {
+    ui.note(["New recommended settings:", ...unset.map(setting => `  ${ui.cyan(setting.key)}  ${ui.dim(setting.summary)}`)]);
+    await chooseRecommendedHookSettings(options.root, await ui.confirm("Turn them on?", true));
+    unset = [];
+  }
   const { syncEngineeringKnowledge } = await import("../orchestrators/change.js");
   const sync = await ui.step("Refreshing the code graph and knowledge checks", () => syncEngineeringKnowledge(options.root), () => "Code graph and knowledge checks refreshed");
   ui.note([ui.dim(`${(await graphModules(options.root)).toLocaleString()} source files mapped · ${sync.claims.verified}/${sync.claims.total} facts verified`)]);
+  const suggestions = unset.length ? [`${ui.yellow("▲")} Recommended settings not chosen yet: ${unset.map(setting => setting.key).join(", ")}. Run ${ui.cyan("graphward update")} in a terminal to turn them on or off.`] : [];
   const issues = [
     ...(installed.conflicts ? [`${installed.conflicts} file(s) you edited were left as they are; ${ui.cyan("graphward update --force")} replaces them.`] : []),
     ...(sync.knowledge.drift + sync.evidence.stale ? [`${sync.knowledge.drift + sync.evidence.stale} knowledge note(s) no longer match the code; ask your agent to "sync GraphWard".`] : []),
   ];
   // The summary line keeps the wording scripts already match ("Update complete", "N conflict(s)").
   const summary = `Update complete: ${installed.changed} file(s) refreshed, ${installed.conflicts} conflict(s).`;
-  ui.outro([...issues.map(issue => `${ui.yellow("▲")} ${issue}`), issues.length ? summary : `${summary} Everything is up to date.`]);
+  ui.outro([...suggestions, ...issues.map(issue => `${ui.yellow("▲")} ${issue}`), issues.length ? summary : `${summary} Everything is up to date.`]);
   return installed.conflicts ? 1 : 0;
 }
 

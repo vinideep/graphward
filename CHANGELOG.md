@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.1 - Unreleased — Stop hook no longer loops
+
+### Fixed
+- **Stop checks the right project.** A leftover `.graphward/gw.config.json` in a child folder no longer captures the hook after the agent changes into that folder. An installed project always wins, and the verify command Stop names contains the full project path.
+- **Stop no longer blocks forever.** It blocks once per unchanged state in a turn, then ends the turn with a `NOT VERIFIED` notice. It never records a pass that way, and the next turn's Stop blocks again. Cursor's `loop_count` is honoured too.
+- **Long test suites work.** A running verification lets the turn end. When the last full run took more than 9 minutes, Stop asks for a background run instead of a foreground one that cannot finish.
+- **Interrupted runs resume.** Checks that already passed are reused on identical content, configuration and runtime; `--full` reruns everything. Interrupting `gw verify` also stops the check it started.
+- **One verification at a time.** A second `gw verify` waits for the running one and uses its result.
+- **Python imports resolve in the code graph.** `from app.core import auth` and relative imports now link to files, so impact analysis no longer depends on Graphify for them. Graphs built earlier are rebuilt once.
+
+### Added
+- **Affected tests for pytest, `cd folder && …` commands and folders of several repositories.** Changes to `conftest.py`, `__init__.py` or Python project configuration run everything.
+- **`graphward update` offers settings added since the project was set up.** Nothing is switched on without an answer, and runs without a terminal only list them.
+- `gw verify` prints each check to stderr as it starts and finishes.
+
 ## 1.4.0 - 2026-11-24 — One-command setup
 
 ### Simple install and CLI

@@ -176,7 +176,7 @@ test('a change that needs the full suite falls back to instructing the agent, ne
   await writeFile(path.join(root, 'src/c.js'), 'export const c = 2;\n');
   const message = await stop(root);
   assert.match(message, /could not verify this change with affected tests \(no mapped tests for src\/c\.js\)/);
-  assert.match(message, /Do not background it, poll it, or start it again/);
+  assert.match(message, /Do not poll it or start it again/);
   assert.equal((await readRecords(root)).length, 0, 'the full suite was not run inside the hook');
 });
 
