@@ -1390,7 +1390,10 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
     const nested = args.Arguments ?? args.arguments ?? args.args;
     const input = wrapped && nested && typeof nested === 'object' && !Array.isArray(nested) ? nested as Record<string, unknown> : args;
     const toolName = wrapped && typeof server === 'string' && typeof name === 'string' ? `mcp__${server}__${name}` : tool?.name;
-    return { session_id: obj.conversationId as string | undefined, cwd: Array.isArray(roots) ? roots[0] : undefined, tool_name: toolName, tool_input: { ...input, file_path: (input.TargetFile ?? input.file_path) as string | undefined, command: (input.CommandLine ?? input.command) as string | undefined }, transcript_path: obj.transcriptPath as string | undefined };
+    // Antigravity has no stop_hook_active: executionNum counts the Stop runs a block caused within
+    // one prompt (0 on the first, reset by the next prompt), like Cursor's loop_count.
+    const repeated = obj.stop_hook_active === true || obj.continuationActive === true || (typeof obj.executionNum === 'number' && obj.executionNum > 0);
+    return { session_id: obj.conversationId as string | undefined, cwd: Array.isArray(roots) ? roots[0] : undefined, tool_name: toolName, tool_input: { ...input, file_path: (input.TargetFile ?? input.file_path) as string | undefined, command: (input.CommandLine ?? input.command) as string | undefined }, transcript_path: obj.transcriptPath as string | undefined, ...(repeated ? { stop_hook_active: true } : {}) };
   }
   if (host !== "cursor") return obj as HookInput;
 

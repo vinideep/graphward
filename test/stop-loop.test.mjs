@@ -160,6 +160,26 @@ test('Cursor reports repeated stops through loop_count', () => {
   assert.equal(normalizeInput('cursor', JSON.stringify({ hook_event_name: 'stop', loop_count: 0 })).stop_hook_active, false);
 });
 
+test('Antigravity reports repeated stops through executionNum, and a repeat on unchanged files ends the turn', async t => {
+  assert.equal(normalizeInput('antigravity', JSON.stringify({ hookEventName: 'Stop', executionNum: 1 })).stop_hook_active, true);
+  assert.equal(normalizeInput('antigravity-cli', JSON.stringify({ hookEventName: 'Stop', continuationActive: true })).stop_hook_active, true);
+  assert.equal(normalizeInput('antigravity', JSON.stringify({ hookEventName: 'Stop', executionNum: 0 })).stop_hook_active, undefined);
+
+  const root = await temp(t);
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src/a.ts'), 'export const a = 1;\n');
+  gitInit(root);
+  await config(root, { verifyCommands: ['exit 0'] });
+  await writeFile(path.join(root, 'src/a.ts'), 'export const a = 2;\n');
+  // The payload Antigravity CLI sends (captured 2026-11-27): no stop_hook_active, executionNum counts repeats.
+  const stop = executionNum => JSON.parse(spawnSync(process.execPath, [cli, 'hook', 'stop', '--host', 'antigravity'], { cwd: root, encoding: 'utf8', env, input: JSON.stringify({ conversationId: 'c1', hookEventName: 'Stop', executionNum, continuationActive: false, fullyIdle: true, cwd: root, workspacePaths: [root] }) }).stdout || '{}');
+  assert.equal(stop(0).decision, 'continue', 'the first Stop of a prompt asks for verification');
+  assert.deepEqual(stop(1), {}, 'a repeat on the same bytes ends the turn instead of blocking again');
+  assert.deepEqual(stop(2), {});
+  assert.equal(stop(0).decision, 'continue', 'the next prompt starts over');
+  assert.equal((await readRecords(root)).length, 0, 'ending the turn is not verification');
+});
+
 test('pytest and folder-scoped commands can be narrowed; anything ambiguous cannot', async t => {
   const root = await temp(t);
   await mkdir(path.join(root, 'frontend'));

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Antigravity's Stop hook no longer blocks repeatedly.** Antigravity doesn't send `stop_hook_active`; it counts repeated Stops in `executionNum`, which resets on the next prompt. GraphWard now reads it, so a repeated Stop on unchanged files ends the turn as not verified instead of blocking again. In benchmark runs on 1.4.1, a single rename was blocked 3 times before it could finish.
+
 ## 1.4.1 - Unreleased — Stop hook no longer loops
 
 ### Fixed
