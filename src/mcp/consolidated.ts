@@ -51,17 +51,22 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
   registry.register({ name: "host_support_status", description: "Separate generated configuration from actual host discovery, enabled state, connection, invocation and enforcement qualification. Report potential global skill conflicts.", inputSchema: { type: "object", additionalProperties: false, properties: { root: rootProperty, host: { type: "string", enum: [...IDE_IDS] } } }, handler: async args => hostSupportStatus(rootOf(args, projectRoot), args.host as IdeId | undefined) });
   registry.register({ name: "propose_task_contract", description: "Record complete scope/questions/answers under an independent task revision. This cannot approve itself. Show the contract and exact confirmation challenge to the user, reuse previous decisions, and bind the native host/session.", inputSchema: { type: "object", additionalProperties: false, required: ["contract"], properties: { root: rootProperty, taskId: string, host: string, sessionId: string, contract } }, handler: async args => {
     const root = rootOf(args, projectRoot);
-    // GraphWard-suggested scope: report what the proposal misses, and for features/refactors
-    // (approved explicitly anyway) add high-confidence files so the user approves the full scope.
+    // GraphWard-suggested scope: report what the proposal misses, and for features/refactors add
+    // high-confidence files so the approved scope covers them.
     let contractInput = args.contract as any;
     let scopeAdvice: Record<string, unknown> | undefined;
     try {
       const { suggestScope } = await import("../aidlc/scope-suggestion.js");
-      const { scopeMatches, promptDerivedIneligibility } = await import("../aidlc/task-contract.js");
+      const { scopeMatches, promptDerivedIneligibility, taskGateMode, MAX_PROMPT_DERIVED_SCOPE } = await import("../aidlc/task-contract.js");
       if (contractInput && Array.isArray(contractInput.scope) && typeof contractInput.request === "string") {
         const advice = await suggestScope(root, { request: contractInput.request, behavior: contractInput.behavior ?? [], acceptanceCriteria: contractInput.acceptanceCriteria ?? [], scope: contractInput.scope }, file => contractInput.scope.some((entry: string) => scopeMatches(entry, file)));
         const augmentable = contractInput.kind === "feature" || contractInput.kind === "refactor";
-        const added = augmentable ? advice.missing.filter(item => item.confidence === "high" && promptDerivedIneligibility({ ...contractInput, kind: "fix", questions: [], scope: [item.file] }).every(reason => !/sensitive|outside the project/.test(reason))).slice(0, 6) : [];
+        // Under auto-low-risk a fully specified feature or refactor is confirmed by the user's prompt
+        // when its scope fits the prompt-derived limit. Adding six suggestions pushed even a one-file
+        // rename past it, so the agent re-proposed ten times; add only what still fits.
+        const autoConfirmable = typeof args.host === "string" && typeof args.sessionId === "string" && await taskGateMode(root) === "auto-low-risk";
+        const room = autoConfirmable ? Math.max(0, MAX_PROMPT_DERIVED_SCOPE - contractInput.scope.length) : 6;
+        const added = augmentable ? advice.missing.filter(item => item.confidence === "high" && promptDerivedIneligibility({ ...contractInput, kind: "fix", questions: [], scope: [item.file] }).every(reason => !/sensitive|outside the project/.test(reason))).slice(0, room) : [];
         if (added.length) contractInput = { ...contractInput, scope: [...contractInput.scope, ...added.map(item => item.file)] };
         scopeAdvice = { added: added.map(item => ({ file: item.file, reason: item.reason })), stillMissing: advice.missing.filter(item => !added.includes(item)).map(item => ({ file: item.file, reason: item.reason, confidence: item.confidence })) };
       }

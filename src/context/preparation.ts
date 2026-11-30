@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadGwConfig } from "../config/index.js";
 import { acquireLock } from "../manifest/lock.js";
@@ -17,6 +17,35 @@ const BACKGROUND_CCE_WAIT_MS = 45_000;
 /** Unknowns that only describe provider coverage; native fallback covers them unless providers are required. */
 const isProviderUnknown = (message: string) => /^(?:graphify|cce): /.test(message) || message.startsWith(DEADLINE_NOTE);
 const DEADLINE_NOTE = "Preparation deadline reached during provider refresh";
+/** Non-blocking: the hook fast path keeps the current graph while a background job rebuilds it. */
+export const GRAPH_DEFERRED_NOTE = "graph: full rebuild deferred to a background job";
+const GRAPH_REBUILD_MARKER = ".graphward/.graph-rebuild.json";
+/** A rebuild marker older than this is treated as abandoned. */
+const GRAPH_REBUILD_STALE_MS = 15 * 60_000;
+
+/**
+ * Start one detached `gw map` so a full graph rebuild survives the hook that needed it. A hook
+ * killed at its time limit never saved its rebuild, so every later edit started it again.
+ */
+async function startBackgroundGraphBuild(root: string): Promise<string> {
+  if (process.env.GRAPHWARD_NO_BACKGROUND_INDEX === "1") return `${GRAPH_DEFERRED_NOTE} (background jobs disabled); the current graph is used.`;
+  const marker = path.join(root, GRAPH_REBUILD_MARKER);
+  try {
+    const job = JSON.parse(await readFile(marker, "utf8")) as { pid?: number };
+    const age = Date.now() - (await stat(marker)).mtimeMs;
+    if (typeof job.pid === "number" && age < GRAPH_REBUILD_STALE_MS) { process.kill(job.pid, 0); return `${GRAPH_DEFERRED_NOTE} (pid ${job.pid}, already running); the current graph is used.`; }
+  } catch { /* no marker, or its process is gone */ }
+  try {
+    const { spawn } = await import("node:child_process");
+    const invocation = resolveRuntimeInvocation();
+    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    if (!child.pid) return `${GRAPH_DEFERRED_NOTE} could not start; the current graph is used.`;
+    child.unref();
+    await mkdir(path.dirname(marker), { recursive: true });
+    await writeFile(marker, JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString() }) + "\n");
+    return `${GRAPH_DEFERRED_NOTE} (pid ${child.pid}); the current graph is used until it finishes.`;
+  } catch (error) { return `${GRAPH_DEFERRED_NOTE} could not start (${error instanceof Error ? error.message : String(error)}); the current graph is used.`; }
+}
 
 export interface ContextPreparationReceipt {
   schemaVersion: 1;
@@ -112,7 +141,12 @@ export async function prepareTaskContext(root: string, options: {
     }
     if (!options.signal?.aborted) {
       progress("Refresh canonical native graph and reconcile available provider evidence.");
-      try { if (native || providerRefreshed) await buildGraph(root, { providerEvidence: !native }); else { const graph = await ensureFreshGraph(root); if (graph.staleWarning) receipt.unknowns.push(graph.staleWarning); } }
+      try {
+        // Hook fast path: a full rebuild would outlast the hook's time limit, so it runs detached.
+        if (options.deferProviders) { const graph = await ensureFreshGraph(root, { deferFull: true }); if (graph.deferredFull) receipt.unknowns.push(await startBackgroundGraphBuild(root)); else if (graph.staleWarning) receipt.unknowns.push(graph.staleWarning); }
+        else if (native || providerRefreshed) await buildGraph(root, { providerEvidence: !native });
+        else { const graph = await ensureFreshGraph(root); if (graph.staleWarning) receipt.unknowns.push(graph.staleWarning); }
+      }
       catch (error) { receipt.unknowns.push(`Graph preparation failed: ${String(error)}`); }
     }
     receipt.providers = await inspectProjectProviderRuns(root, { disabled: native });
@@ -125,7 +159,7 @@ export async function prepareTaskContext(root: string, options: {
     // retrieval are active, and asking the user to accept them cost an extra prompt per task.
     // requireProviders keeps them blocking; anything else (graph failure, stale graph) still degrades.
     const providerGaps = receipt.unknowns.filter(isProviderUnknown);
-    const otherGaps = receipt.unknowns.filter(message => !isProviderUnknown(message));
+    const otherGaps = receipt.unknowns.filter(message => !isProviderUnknown(message) && !message.startsWith(GRAPH_DEFERRED_NOTE));
     receipt.status = options.signal?.aborted ? "cancelled"
       : generationChanged ? "blocked"
       : config.providers.requireProviders && providerGaps.length ? "blocked"

@@ -103,7 +103,7 @@ export interface HookConfig {
   /** Runtime-import hops from a changed file to a test (default 2). */
   affectedTestDepth?: number;
   /**
-   * "auto" (seeded for new installs): with verifyScope "affected", the Claude Code Stop hook runs
+   * "auto" (seeded for new installs): with verifyScope "affected", the Claude Code and Antigravity Stop hooks run
    * the affected tests itself when no passing record covers the change, so agents never run or
    * poll the suite for GraphWard. "instruct" (the default when unset) only tells the agent to run it.
    */
@@ -188,7 +188,9 @@ export function claudeCodeHookSettings(): string {
     2,
   ) + "\n";
 }
-/** Rendered Claude Code Stop hook timeout; the in-hook verification budget stays below it. */
+/** Hosts whose rendered Stop hook timeout leaves room for in-hook affected verification. */
+const IN_HOOK_VERIFY_HOSTS: ReadonlySet<HookHost> = new Set(["claude-code", "antigravity", "antigravity-cli"]);
+/** Rendered Claude Code and Antigravity Stop hook timeout; the in-hook verification budget stays below it. */
 export const STOP_HOOK_TIMEOUT_SECONDS = 300;
 const DEFAULT_STOP_VERIFY_MS = 240_000;
 /** Hosts cap a foreground command near 10 minutes; leave room for hashing and start-up. */
@@ -225,9 +227,10 @@ export function codexHookSettings(): string {
 }
 export function antigravityHookSettings(host: "antigravity" | "antigravity-cli"): string {
   // Shared IDE/CLI directory must emit identical configuration when co-installed.
-  const handler = (event: HookEvent) => ({ type: "command", command: hookCommand(event, "antigravity"), timeout: 30 });
+  const handler = (event: HookEvent, timeout = 30) => ({ type: "command", command: hookCommand(event, "antigravity"), timeout });
   // SessionStart, not PreInvocation: PreInvocation fires on every turn and would reset session state.
-  return JSON.stringify({ graphward: { enabled: true, SessionStart: [handler("session-start")], PreToolUse: [{ matcher: ".*", hooks: [handler("pre-tool-use")] }], PostToolUse: [{ matcher: ".*", hooks: [handler("post-tool-use")] }], Stop: [handler("stop")] } }, null, 2) + "\n";
+  // Stop gets the Claude Code limit: it runs the affected tests itself (hooks.stopVerify = "auto").
+  return JSON.stringify({ graphward: { enabled: true, SessionStart: [handler("session-start")], PreToolUse: [{ matcher: ".*", hooks: [handler("pre-tool-use")] }], PostToolUse: [{ matcher: ".*", hooks: [handler("post-tool-use")] }], Stop: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] } }, null, 2) + "\n";
 }
 
 function editPaths(input: HookInput): string[] {
@@ -806,6 +809,8 @@ interface SessionState {
   unavailableValidation?: { identity: string; quote: string; host: HookHost; recordedAt: string };
   /** The exact unverified state Stop last blocked on; blocking it again in the same turn cannot help. */
   stopBlock?: string;
+  /** Hosts without a prompt-submit event: digest of the last prompt already observed from a tool event. */
+  observedPrompt?: string;
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
@@ -944,6 +949,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       validationCommands: Array.isArray(parsed.validationCommands) ? parsed.validationCommands : [],
       unavailableValidation: parsed.unavailableValidation,
       stopBlock: typeof parsed.stopBlock === "string" ? parsed.stopBlock : undefined,
+      observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
     };
   } catch {
     return { changedFiles: [], validationCommands: [] };
@@ -1315,7 +1321,9 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
     return block(message);
   };
   let autoNote: string | undefined;
-  if (config.stopVerify === "auto" && config.verifyScope === "affected" && host === "claude-code") {
+  // Only hosts whose rendered Stop timeout exceeds the in-hook budget. On Antigravity this matters
+  // most: it moves a long `gw verify` to the background and the agent polls it on every turn.
+  if (config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host)) {
     const auto = await verifyAtStop(root, candidates, config);
     if (auto.kind === "pass") return ALLOW;
     if (auto.kind === "fail") return blockOnce(auto.message);
@@ -1393,7 +1401,7 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
     // Antigravity has no stop_hook_active: executionNum counts the Stop runs a block caused within
     // one prompt (0 on the first, reset by the next prompt), like Cursor's loop_count.
     const repeated = obj.stop_hook_active === true || obj.continuationActive === true || (typeof obj.executionNum === 'number' && obj.executionNum > 0);
-    return { session_id: obj.conversationId as string | undefined, cwd: Array.isArray(roots) ? roots[0] : undefined, tool_name: toolName, tool_input: { ...input, file_path: (input.TargetFile ?? input.file_path) as string | undefined, command: (input.CommandLine ?? input.command) as string | undefined }, transcript_path: obj.transcriptPath as string | undefined, ...(repeated ? { stop_hook_active: true } : {}) };
+    return { session_id: obj.conversationId as string | undefined, cwd: Array.isArray(roots) ? roots[0] : undefined, tool_name: toolName, tool_input: { ...input, file_path: (input.TargetFile ?? input.file_path) as string | undefined, command: (input.CommandLine ?? input.command) as string | undefined }, transcript_path: obj.transcriptPath as string | undefined, ...(repeated ? { stop_hook_active: true } : {}), ...(typeof obj.lastUserInput === 'string' && obj.lastUserInput.trim() ? { prompt: obj.lastUserInput } : {}) };
   }
   if (host !== "cursor") return obj as HookInput;
 
@@ -1459,7 +1467,20 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         const note = [confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
         decision = note ? context(note) : ALLOW; break;
       }
-      case "pre-tool-use":  decision = await onPreToolUse(root, input, config, host); break;
+      case "pre-tool-use": {
+        // Antigravity has no prompt-submit event but sends the prompt (lastUserInput) with every tool
+        // call. Observe each new prompt once, as UserPromptSubmit would, so prompt-derived scoping and
+        // a pasted approval challenge work there too.
+        if ((host === "antigravity" || host === "antigravity-cli") && typeof input.prompt === "string" && input.session_id) {
+          const state = await readState(root, input);
+          const promptDigest = digest(input.prompt);
+          if (state.observedPrompt !== promptDigest) {
+            await observeUserPrompt(root, host, input.session_id, input.prompt);
+            await writeState(root, input, { ...state, observedPrompt: promptDigest });
+          }
+        }
+        decision = await onPreToolUse(root, input, config, host); break;
+      }
       case "post-tool-use": {
         const confirmation = input.tool_name === 'AskUserQuestion' ? await observeNativeQuestionResponse(root, host, input.session_id ?? '', input.tool_input?.questions, input.tool_response) : { confirmed: false };
         decision = confirmation.confirmed ? context('GraphWard requirements confirmed by native user response. Prepare current implementation context.') : await onPostToolUse(root, input, host); break;

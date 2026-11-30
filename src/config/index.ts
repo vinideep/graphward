@@ -155,7 +155,7 @@ export const migrateEiConfig = migrateGwConfig;
  */
 export const RECOMMENDED_HOOK_SETTINGS: ReadonlyArray<{ key: string; on: string; off: string; summary: string }> = [
   { key: "verifyScope", on: "affected", off: "full", summary: "verify only the tests your change affects (CI or --full runs everything)" },
-  { key: "stopVerify", on: "auto", off: "instruct", summary: "GraphWard runs those tests itself when the agent finishes (Claude Code)" },
+  { key: "stopVerify", on: "auto", off: "instruct", summary: "GraphWard runs those tests itself when the agent finishes (Claude Code, Antigravity)" },
   { key: "promptContext", on: "auto", off: "off", summary: "point the agent at the relevant code for each request" },
   { key: "promptTriage", on: "auto", off: "off", summary: "ask, act or confirm depending on how clear the request is" },
   { key: "taskGate", on: "auto-low-risk", off: "confirm", summary: "narrow, low-risk fixes need no second approval prompt" },

@@ -553,6 +553,21 @@ test("antigravity-cli adapter writes modern Markdown agents to .agents/ (plural)
   assert.ok(!paths.has(".agent/agents/engineering-orchestrator/agent.md"), "CLI must not write agents to .agent/ (singular)");
 });
 
+test("both Antigravity hosts tell agents the Stop hook runs the tests, without touching shared AGENTS.md", async () => {
+  const rule = (files) => files.find((item) => item.path === ".agents/rules/graphward.md")?.content ?? "";
+  const ide = rule(await renderAdapters(["antigravity"]));
+  const cli = rule(await renderAdapters(["antigravity-cli"]));
+  assert.match(ide, /^---\ntrigger: always_on\n---/);
+  assert.match(ide, /Stop hook runs the tests affected by your change/);
+  assert.match(ide, /never poll a background test run/);
+  assert.equal(cli, ide, "the CLI renders the same always-on rule");
+  // Installed together with Codex and Cursor, nothing conflicts and only Antigravity gets the note.
+  const all = await renderAdapters(["antigravity", "antigravity-cli", "codex", "cursor"]);
+  assert.deepEqual(all.find((item) => item.path === ".agents/rules/graphward.md").owners.sort(), ["antigravity", "antigravity-cli"]);
+  assert.doesNotMatch(all.find((item) => item.path === "AGENTS.md").content, /Verification \(Antigravity\)/);
+  assert.doesNotMatch(all.find((item) => item.path === ".cursor/rules/graphward.mdc").content, /Verification \(Antigravity\)/);
+});
+
 
 test("Cursor adapter renders .cursor/hooks.json wired to the cursor host", async () => {
   const files = await renderAdapters(["cursor"]);

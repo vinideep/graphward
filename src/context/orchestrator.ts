@@ -37,6 +37,8 @@ export type TaskKind = "simple" | "bug" | "feature" | "api-change" | "database-c
 export type RiskLevel = "low" | "medium" | "high" | "critical";
 export type KnowledgeTrust = "healthy" | "degraded" | "unverifiable" | "empty";
 
+export const CLAIMS_SKIPPED_NOTE = "claims: not verified for this pack; call get_engineering_context to check them.";
+
 export interface ContextPackV2Request {
   task: string;
   files?: string[];
@@ -510,7 +512,12 @@ function budgetCompletePack(base: Omit<ContextPackV2, "markdown">): ContextPackV
 export async function getEngineeringContext(
   root: string,
   request: ContextPackV2Request,
-  options: { runner?: ProcessRunner; providerHome?: string } = {},
+  /**
+   * `skipClaims` leaves claim verification out. It re-derives every fact from source, which
+   * rebuilds the whole dependency graph in memory (about 5 s of CPU on this repository); callers
+   * that do not show the pack, such as the PreToolUse hook binding an auto-scoped task, skip it.
+   */
+  options: { runner?: ProcessRunner; providerHome?: string; skipClaims?: boolean } = {},
 ): Promise<ContextPackV2> {
   if (!request.task.trim()) throw new Error("task is required");
   root = toCanonicalPath(root);
@@ -525,7 +532,7 @@ export async function getEngineeringContext(
     loadKnowledge(root, request.task, requestedFiles),
     architectureNeighborhood(root, request.task, requestedFiles, config.providers.policy === "native"),
     loadClaims(root),
-    verifyClaims(root),
+    options.skipClaims ? Promise.resolve({ results: [] as Awaited<ReturnType<typeof verifyClaims>>["results"] }) : verifyClaims(root),
     readProviderManifest(root),
     inspectProjectProviderRuns(root, { disabled: config.providers.policy === "native" }),
   ]);
@@ -638,6 +645,7 @@ export async function getEngineeringContext(
     ...(knowledge.trust === "degraded" ? [`GraphWard knowledge has ${knowledge.citationDrift} missing reference(s), ${knowledge.staleEvidence} stale citation(s) and ${knowledge.documentDrift ?? 0} document(s) whose cited source changed; affected prose was not loaded. Re-verify and run \`gw evidence-record .\`.`] : []),
     ...(knowledge.trust === "unverifiable" ? ["GraphWard knowledge has no recorded citation snapshot; prose was not promoted as verified context."] : []),
     ...[...graphUnknowns].sort((a, b) => Number(approvedScope.some(file => b.includes(file))) - Number(approvedScope.some(file => a.includes(file))) || relevance(b, words(request.task)) - relevance(a, words(request.task))),
+    ...(options.skipClaims ? [CLAIMS_SKIPPED_NOTE] : []),
     ...(!graphCurrent ? ["Canonical graph freshness is unverified or stale; call prepare_task_context before implementation."] : []),
     ...(retrieval.fallbackUsed ? [retrieval.message] : []),
     ...providerRuns.filter(run => run.fallback).map(run => `${run.name}: ${run.message}`),

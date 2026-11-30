@@ -5,7 +5,7 @@ import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { toCanonicalPath, computeProviderSourceSnapshot, type ProviderSourceSnapshot } from "../providers/workspace.js";
 import { withLock } from "../manifest/lock.js";
 import { classifyRequest, getEngineeringContext } from "../context/orchestrator.js";
-import { prepareTaskContext, readContextPreparation } from "../context/preparation.js";
+import { GRAPH_DEFERRED_NOTE, prepareTaskContext, readContextPreparation } from "../context/preparation.js";
 import { loadGwConfig } from "../config/index.js";
 import { concreteChangeKind } from "./triage.js";
 
@@ -55,7 +55,7 @@ export async function taskGateMode(root: string): Promise<TaskGateMode> {
 
 /** Paths whose changes are security-, release- or data-sensitive: never prompt-derived. */
 const SENSITIVE_SCOPE = /(^|\/)(auth|security|secrets?|credentials?|migrations?|deploy|infra|terraform|payments?|billing|\.github|\.claude|\.codex|\.agents|\.env)(\/|$|\.)|(^|\/)(settings|gw\.config|package-lock|pnpm-lock|yarn\.lock)(\.json|\.ya?ml)?$/i;
-const MAX_PROMPT_DERIVED_SCOPE = 6;
+export const MAX_PROMPT_DERIVED_SCOPE = 6;
 /**
  * Deterministic eligibility for hooks.taskGate = "auto-low-risk": fully answered questions and a
  * narrow, non-sensitive scope. Which kinds qualify is decided against the user's own prompt
@@ -157,7 +157,7 @@ export function confirmationInstructions(challenge: string): string[] {
   return [
     "Show the full contract to the user. Approval must come from the user; assistant statements never count.",
     `Claude Code: call AskUserQuestion with the exact challenge inside the question text and an option labelled "Approve scope" (an option whose label is the exact challenge also works). Challenge: ${challenge}`,
-    "Hosts with a user-prompt hook (Claude Code, Codex): the user may instead send the challenge text exactly as their message.",
+    "Hosts that report the user's prompt to hooks (Claude Code, Codex, Antigravity): the user may instead send the challenge text exactly as their message.",
     "Hosts without prompt/question hooks: the operator runs `gw aidlc confirm-task --id <taskId> --host <host> --unit <sessionId>` in an interactive terminal.",
     "Then call prepare_task_context with taskId, and get_task_readiness before editing. Edits inside the confirmed scope keep the prepared context valid.",
   ];
@@ -289,15 +289,19 @@ export async function observeUserPrompt(root: string, host: string, sessionId: s
     return { confirmed: false };
   }, { name: ".task-contract.lock" });
 }
-export async function bindTaskContext(root: string, taskId: string) {
+export async function bindTaskContext(root: string, taskId: string, options: { skipClaims?: boolean } = {}) {
   const task = await loadTask(root, taskId); if (!task?.confirmation || task.confirmation.revisionHash !== task.revisionHash) throw new Error("Confirmed current requirements are required before implementation context.");
   const preparation = await readContextPreparation(root); const source = await computeProviderSourceSnapshot(root);
   if (!preparation || preparation.projectRoot !== toCanonicalPath(root) || preparation.sourceGeneration !== source.workspaceHash || ["blocked", "cancelled"].includes(preparation.status)) throw new Error("Current successful context preparation is required.");
-  const context = await getEngineeringContext(root, { task: task.contract.request, files: task.contract.scope });
+  const context = await getEngineeringContext(root, { task: task.contract.request, files: task.contract.scope }, { skipClaims: options.skipClaims });
   return withLock(root, async () => {
     const latest = await loadTask(root, taskId);
     if (!latest || latest.revisionHash !== task.revisionHash || (await computeProviderSourceSnapshot(root)).workspaceHash !== source.workspaceHash) throw new Error("Task revision or source changed during retrieval.");
-    latest.context = { preparationId: preparation.id, sourceGeneration: source.workspaceHash, retrievedAt: context.generatedAt, contribution: context.providerContribution, unknowns: context.unknowns, requiresDecision: context.requiresDecision === true };
+    // A graph that is behind only because the fast path moved its full rebuild to a background job
+    // needs no user decision: that job is already refreshing it, and Stop verification rebuilds
+    // the graph itself when a changed file is unmapped.
+    const graphRebuilding = preparation.unknowns.some(message => message.startsWith(GRAPH_DEFERRED_NOTE));
+    latest.context = { preparationId: preparation.id, sourceGeneration: source.workspaceHash, retrievedAt: context.generatedAt, contribution: context.providerContribution, unknowns: context.unknowns, requiresDecision: context.requiresDecision === true && !graphRebuilding };
     const baseline: ContextBaseline = { taskId, preparationId: preparation.id, sourceGeneration: source.workspaceHash, sourceHashes: source.sourceHashes };
     await atomic(baselinePath(root, taskId), baseline);
     await atomic(taskPath(root, taskId), latest); return { task: latest, context };
@@ -326,7 +330,9 @@ export async function checkTaskReadiness(root: string, options: { taskId?: strin
     const auto = await taskGateMode(root) === "auto-low-risk"
       ? " Under hooks.taskGate=auto-low-risk, a narrow fix/chore contract (≤6 non-sensitive scope entries, questions answered) proposed with host and sessionId is confirmed by the user's own prompt, with no approval round-trip."
       : "";
-    return { ready: false, blockers: [`No task contract is bound to this task/session. Call propose_task_contract (with host and sessionId) and follow its howToConfirm steps.${auto}`], confirmationAssurance: "unavailable" };
+    // Some hosts (Antigravity's call_mcp_tool) never show the agent a tool's schema, so name the shape here.
+    const example = `{"host":"${options.host ?? "<host>"}","sessionId":"${options.sessionId ?? "<sessionId>"}","contract":{"kind":"fix","request":"<the user's request>","intendedUsers":["requester"],"behavior":["<what changes>"],"nonGoals":[],"acceptanceCriteria":["<how it is checked>"],"scope":["<files or folders to edit>"],"constraints":[],"questions":[]}}`;
+    return { ready: false, blockers: [`No task contract is bound to this task/session. Call propose_task_contract with arguments like ${example} (kind: feature, fix, refactor or chore) and follow its howToConfirm steps.${auto}`], confirmationAssurance: "unavailable" };
   }
   if (options.host !== undefined || options.sessionId !== undefined) {
     const bound = options.host && options.sessionId ? await resolveSessionTask(root, options.host, options.sessionId) : undefined;
@@ -484,9 +490,10 @@ export async function autoScopeForEdit(root: string, host: string, sessionId: st
   const proposal = await proposeTask(canonicalRoot, contract, { taskId: existing?.taskId, host, sessionId });
   if (proposal.status !== "confirmed") return { ok: false, reason: proposal.autoConfirmation?.reasons.join("; ") || "prompt-derived confirmation was not granted" };
   try {
-    const preparation = await prepareTaskContext(canonicalRoot, { deferProviders: true, timeoutMs: 40_000 });
+    // Runs inside a PreToolUse hook that hosts kill at 30 s: stay well inside that budget.
+    const preparation = await prepareTaskContext(canonicalRoot, { deferProviders: true, timeoutMs: 20_000 });
     if (["blocked", "cancelled"].includes(preparation.status)) return { ok: false, reason: `context preparation is ${preparation.status}` };
-    await bindTaskContext(canonicalRoot, proposal.task.taskId);
+    await bindTaskContext(canonicalRoot, proposal.task.taskId, { skipClaims: true });
   } catch (error) { return { ok: false, reason: `context could not be prepared: ${error instanceof Error ? error.message : String(error)}` }; }
   return { ok: true, taskId: proposal.task.taskId, created: !existing, widened: existing ? missing : [] };
 }

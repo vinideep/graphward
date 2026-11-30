@@ -142,7 +142,7 @@ test('changed files the project policy excludes are reported, not forced into a 
 });
 
 // --- Stop hook runs affected verification itself (hooks.stopVerify = "auto") -------------
-const { runHook, claudeCodeHookSettings, STOP_HOOK_TIMEOUT_SECONDS } = await import('../dist/hooks/index.js');
+const { runHook, claudeCodeHookSettings, antigravityHookSettings, STOP_HOOK_TIMEOUT_SECONDS } = await import('../dist/hooks/index.js');
 const { readRecords } = await import('../dist/verify/index.js');
 const autoHooks = { verifyScope: 'affected', affectedTestCommand: 'node --test {files}', stopVerify: 'auto', requireValidationOnStop: true };
 const stop = async (root, host = 'claude-code') => (await runHook('stop', root, { session_id: 'stop-auto' }, host)).stdout;
@@ -155,6 +155,20 @@ test('Stop runs the affected tests itself and allows completion when they pass',
   assert.equal(record.verdict, 'pass');
   assert.deepEqual(record.affectedSelection.tests, ['test/a.test.mjs', 'test/hub.test.mjs']);
   assert.equal(record.provenance, 'agent');
+});
+
+test('Antigravity Stop also runs the affected tests itself, so the agent never runs or polls gw verify', async t => {
+  for (const host of ['antigravity', 'antigravity-cli']) {
+    const root = await project(t, autoHooks);
+    await writeFile(path.join(root, 'src/a.js'), 'export const a = 2;\n');
+    assert.equal(await stop(root, host), '{}', `${host}: a passing in-hook run allows Stop (Antigravity's allow is {})`);
+    assert.equal((await readRecords(root))[0].verdict, 'pass');
+  }
+  const failing = await project(t, autoHooks);
+  await writeFile(path.join(failing, 'src/a.js'), 'export const a = 3;\n');
+  const message = await stop(failing, 'antigravity');
+  assert.match(message, /GraphWard ran the affected tests for your change/);
+  assert.doesNotMatch(message, /Run `.*verify/, 'no instruction to run verify itself');
 });
 
 test('a failing in-hook run blocks with the failure and is not re-run for unchanged bytes', async t => {
@@ -191,11 +205,14 @@ test('without stopVerify=auto, or on hosts with short hook limits, Stop only ins
   assert.equal((await readRecords(codex)).length, 0);
 });
 
-test('the Claude Code Stop hook is rendered with a timeout above the in-hook budget', () => {
+test('the Claude Code and Antigravity Stop hooks are rendered with a timeout above the in-hook budget', () => {
   const settings = JSON.parse(claudeCodeHookSettings());
   assert.equal(settings.hooks.Stop[0].hooks[0].timeout, STOP_HOOK_TIMEOUT_SECONDS);
   assert.ok(STOP_HOOK_TIMEOUT_SECONDS * 1000 > 240_000);
   assert.equal(JSON.parse(defaultConfigFile()).hooks.stopVerify, 'auto');
+  const antigravity = JSON.parse(antigravityHookSettings('antigravity')).graphward;
+  assert.equal(antigravity.Stop[0].timeout, STOP_HOOK_TIMEOUT_SECONDS, 'Antigravity Stop has room for the in-hook run');
+  assert.equal(antigravity.PreToolUse[0].hooks[0].timeout, 30, 'tool hooks keep the short limit');
 });
 
 test('a stale graph without test links is rebuilt once before a change is declared unmapped', async t => {

@@ -71,6 +71,15 @@ export function graphNeedsRebuild(graph: { builder?: number; nodes: Array<{ path
   return (graph.builder ?? 1) < GRAPH_BUILDER && graph.nodes.some(node => node.path?.endsWith(".py"));
 }
 
+/**
+ * Whether an incremental update of `files` must rebuild the native graph in full anyway: a graph
+ * input changed, an unresolved import may now resolve (no diagnostic ownership index), or the
+ * graph predates the current builder.
+ */
+function incrementalNeedsFullBuild(existing: DependencyGraph | null | undefined, files: string[]): boolean {
+  return files.some(file => GRAPH_INPUT_RE.test(file)) || !!existing?.unknowns.some(item => item.startsWith("unresolved import")) || !!(existing && graphNeedsRebuild(existing));
+}
+
 export interface BuildGraphOptions {
   update?: boolean;
   files?: string[];
@@ -167,7 +176,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
     // A newly supplied target can resolve an unchanged importer's diagnostic.
     // Without a complete diagnostic ownership index, rebuild this native slice
     // rather than carrying forward unresolved-import claims indefinitely.
-    if (options.files.some(file => GRAPH_INPUT_RE.test(file)) || existing?.unknowns.some(item => item.startsWith("unresolved import")) || (existing && graphNeedsRebuild(existing))) {
+    if (incrementalNeedsFullBuild(existing, options.files)) {
       result = await buildDependencyGraph(root);
     } else {
     result = await buildDependencyGraph(root, { files: options.files, baseGraph: existing ?? undefined });
@@ -250,6 +259,8 @@ export interface FreshnessResult {
   /** How the refresh was done, when one happened. */
   mode?: "incremental" | "full";
   staleWarning?: string;
+  /** A full rebuild was needed but skipped because the caller passed `deferFull`. */
+  deferredFull?: boolean;
 }
 
 function graphFilePath(root: string): string {
@@ -283,10 +294,15 @@ function changedSinceStamp(root: string, stampCommit: string | undefined): strin
 // Ensure the on-disk graph reflects the current working tree. Best-effort: any
 // failure degrades to the existing (possibly stale) graph with a warning rather
 // than blocking the query.
-export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
+export async function ensureFreshGraph(root: string, options: { deferFull?: boolean } = {}): Promise<FreshnessResult> {
+  // A full rebuild parses every source file (~30 s of CPU on a mid-size TypeScript repo), which a
+  // tool hook's time limit cannot absorb. deferFull keeps the current graph and leaves the
+  // rebuild to the caller (a background job); incremental refreshes still run.
+  const DEFERRED: FreshnessResult = { refreshed: false, deferredFull: true };
   const existing = await loadExistingGraph(graphFilePath(root));
   if (!existing) {
     // No graph yet — build one from scratch.
+    if (options.deferFull) return DEFERRED;
     try {
       await buildGraph(root, { write: true });
       return { refreshed: true, mode: "full" };
@@ -296,6 +312,7 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
   }
 
   if (graphNeedsRebuild(existing)) {
+    if (options.deferFull) return DEFERRED;
     try {
       await buildGraph(root, { write: true });
       return { refreshed: true, mode: "full" };
@@ -336,6 +353,7 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
     // Git couldn't answer (unknown commit / not a repo). If there was a stamp,
     // history may have diverged — rebuild fully; otherwise leave as-is.
     if (existing.commit || workspaceHashChanged) {
+      if (options.deferFull) return DEFERRED;
       try {
         await buildGraph(root, { write: true });
         return { refreshed: true, mode: "full" };
@@ -347,6 +365,7 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
   }
   if (changed.length === 0) {
     if (workspaceHashChanged) {
+      if (options.deferFull) return DEFERRED;
       try {
         await buildGraph(root, { write: true });
         return { refreshed: true, mode: "full" };
@@ -361,9 +380,11 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
     // A changed workspace hash is why we are here, so it must not force a full rebuild: before this,
     // every post-edit freshness check rebuilt the whole graph (7 s at 5k files, 23 s at 20k).
     if (changed.length <= 200) {
+      if (options.deferFull && incrementalNeedsFullBuild(existing, changed)) return DEFERRED;
       const built = await buildGraph(root, { update: true, files: changed, write: true, workspaceHash: currentHash, workspaceFiles: currentFiles });
       return { refreshed: true, mode: built.wasIncremental ? "incremental" : "full" };
     }
+    if (options.deferFull) return DEFERRED;
     await buildGraph(root, { write: true });
     return { refreshed: true, mode: "full" };
   } catch (e) {

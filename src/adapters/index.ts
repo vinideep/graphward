@@ -550,7 +550,6 @@ implementation request:
 async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: WorkflowMode): Promise<RenderedFile[]> {
   switch (ide) {
     case "antigravity": {
-      const ruleContent = prepareRendered(await readModeTemplate("rules", "graphward", workflowMode));
       const [bundle, agents, workflows] = await Promise.all([
         skillBundle(ide, {
           workflowMode,
@@ -569,7 +568,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         ...bundle,
         ...agents,
         ...workflows,
-        file(".agents/rules/graphward.md", `---\ntrigger: always_on\n---\n\n${ruleContent}`, ide),
+        await antigravityRule(ide, workflowMode),
       ];
     }
     case "antigravity-cli": {
@@ -588,6 +587,8 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         ...bundle,
         ...agents,
         ...workflows,
+        // The CLI reads the same always-on workspace rules as the IDE (checked with agy 2026-11-29).
+        await antigravityRule(ide, workflowMode),
         block("AGENTS.md", modeInstructions(workflowMode), ide),
       ];
     }
@@ -842,6 +843,19 @@ async function hostIntegration(ide: IdeId, projectRoot: string, workflowMode: Wo
 // generalises to every IDE's directory layout without a hardcoded set.
 function isKvCachePinned(path: string): boolean {
   return path.endsWith(SKILLS_INDEX_FILENAME) || path.endsWith(WORKFLOW_ROUTING_FILENAME);
+}
+
+/**
+ * Antigravity's Stop hook runs the affected tests itself (hooks.stopVerify = "auto"), but its agents
+ * were never told so: they ran `npm test` themselves, Antigravity moved it to the background, and
+ * they checked its status 100+ times. AGENTS.md is shared with hosts that lack that hook, so the note
+ * lives in the always-on rule both Antigravity hosts read, rendered identically for each.
+ */
+export const ANTIGRAVITY_VERIFY_NOTE = "## Verification (Antigravity)\n\nUnder `hooks.stopVerify: \"auto\"` (the default for new installs) GraphWard's Stop hook runs the tests affected by your change when you finish. Do not run the test suite, `npm test` or `gw verify` yourself, and never poll a background test run: just finish, and fix any failure the Stop hook reports. Run a single focused test file only when you need it to debug a failure.";
+
+async function antigravityRule(owner: IdeId, workflowMode: WorkflowMode): Promise<RenderedFile> {
+  const ruleContent = prepareRendered(await readModeTemplate("rules", "graphward", workflowMode));
+  return file(".agents/rules/graphward.md", `---\ntrigger: always_on\n---\n\n${ruleContent}\n\n${ANTIGRAVITY_VERIFY_NOTE}\n`, owner);
 }
 
 function mergeRenderedFiles(files: RenderedFile[]): RenderedFile[] {
