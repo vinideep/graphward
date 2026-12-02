@@ -11,15 +11,19 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { mcpServerRegistration } from '../dist/mcp/index.js';
-import { CORE_MCP_TOOLS, advertisedTools, mcpToolProfile } from '../dist/mcp/tool-profile.js';
+import { CORE_MCP_TOOLS, LEAN_MCP_TOOLS, advertisedTools, mcpToolProfile } from '../dist/mcp/tool-profile.js';
 import { searchCodeContext } from '../dist/providers/cce.js';
 import { computeProviderSourceSnapshot, toCanonicalPath } from '../dist/providers/workspace.js';
 import { BACKGROUND_INDEX_ABOVE_FILES } from '../dist/cli/setup-flow.js';
 
 const temp = async (t, prefix = 'gw-lean-') => { const root = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix))); t.after(() => rm(root, { recursive: true, force: true })); return root; };
 
-test('the tool profile defaults to core and honours config and environment', () => {
-  assert.equal(mcpToolProfile(undefined, {}), 'core');
+test('the tool profile defaults to lean, core under a task gate, and honours config and environment', () => {
+  assert.equal(mcpToolProfile(undefined, {}), 'lean');
+  assert.equal(mcpToolProfile({ hooks: { taskGate: 'off' } }, {}), 'lean');
+  assert.equal(mcpToolProfile({ hooks: { taskGate: 'confirm' } }, {}), 'core');
+  assert.equal(mcpToolProfile({ mcp: { tools: 'core' } }, {}), 'core');
+  assert.ok(!LEAN_MCP_TOOLS.includes('propose_task_contract') && LEAN_MCP_TOOLS.includes('find_symbol'));
   assert.equal(mcpToolProfile({ mcp: { tools: 'all' } }, {}), 'all');
   assert.equal(mcpToolProfile({ mcp: { tools: 'all' } }, { GRAPHWARD_MCP_TOOLS: 'core' }), 'core');
   assert.equal(mcpToolProfile({}, { GRAPHWARD_MCP_TOOLS: 'ALL' }), 'all');
@@ -41,7 +45,7 @@ test('the MCP server lists the core tools by default, all with mcp.tools=all, an
   let client = await connect(root);
   try {
     const names = (await client.listTools()).tools.map(tool => tool.name).sort();
-    assert.deepEqual(names, [...CORE_MCP_TOOLS].sort());
+    assert.deepEqual(names, [...LEAN_MCP_TOOLS].sort());
     const hidden = await client.callTool({ name: 'get_aidlc_state', arguments: { root } });
     assert.ok(!hidden.isError);
     const unlisted = await client.callTool({ name: 'host_support_status', arguments: { root } });

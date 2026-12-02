@@ -17,7 +17,7 @@ import { validateChange } from '../dist/orchestrators/change.js';
 import { compactReport } from '../dist/mcp/compact-report.js';
 import { verifyKnowledge } from '../dist/verify/index.js';
 const contract = () => ({ kind: 'feature', request: 'Create a searchable project index', intendedUsers: ['developers'], behavior: ['Search indexes current source'], nonGoals: ['Cloud sync'], acceptanceCriteria: ['Current files appear in search'], scope: ['src', 'test'], constraints: ['Local only'], questions: [{id:'scope', question:'Confirm developer search with local source and no cloud sync?', options:[], answer:'Yes'}] });
-async function fixture(t) { const root=await realpath(await mkdtemp(path.join(tmpdir(),'gw-task-test-')));t.after(()=>rm(root,{recursive:true,force:true}));await mkdir(path.join(root,'.graphward'),{recursive:true});await mkdir(path.join(root,'src'));await writeFile(path.join(root,'src/index.ts'),'export const searchable = true;\n');await writeFile(path.join(root,'.graphward/gw.config.json'),JSON.stringify({providers:{policy:'native'}}));return root; }
+async function fixture(t) { const root=await realpath(await mkdtemp(path.join(tmpdir(),'gw-task-test-')));t.after(()=>rm(root,{recursive:true,force:true}));await mkdir(path.join(root,'.graphward'),{recursive:true});await mkdir(path.join(root,'src'));await writeFile(path.join(root,'src/index.ts'),'export const searchable = true;\n');await writeFile(path.join(root,'.graphward/gw.config.json'),JSON.stringify({providers:{policy:'native'},hooks:{taskGate:'confirm'}}));return root; }
 const propose = (root, taskId='search', sessionId='conversation') => proposeTask(root,contract(),{taskId,host:'codex',sessionId});
 test('long vague features clarify; exact typo and JWT fixes avoid irrelevant questions',()=>{
  assert.ok(assessPromptClarity('Create a new feature that makes our product much more useful and efficient for everyone using the system every day').questions.length);
@@ -210,7 +210,7 @@ test('scoped knowledge refresh cannot certify unreviewed documents sharing sourc
 
 test('switching provider policy invalidates context without revoking approved intent',async t=>{
  const root=await fixture(t);const first=await propose(root);await observeUserPrompt(root,'codex','conversation',first.challenge);await prepareTaskContext(root);await bindTaskContext(root,'search');
- await writeFile(path.join(root,'.graphward/gw.config.json'),JSON.stringify({providers:{policy:'auto',requireProviders:true}}));
+ await writeFile(path.join(root,'.graphward/gw.config.json'),JSON.stringify({providers:{policy:'auto',requireProviders:true},hooks:{taskGate:'confirm'}}));
  const readiness=await checkTaskReadiness(root,{taskId:'search'});assert.equal(readiness.ready,false);assert.ok(readiness.blockers.some(blocker=>/policy changed/.test(blocker)));assert.ok((await loadTask(root,'search')).confirmation);
 });
 

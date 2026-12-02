@@ -466,8 +466,23 @@ export type AffectedRunPlan =
  * The narrowed command for each required test command. Every selected test must belong to one of
  * them; a test command none of the selected tests belongs to maps to null (nothing to run).
  */
-async function narrowCommands(root: string, commands: string[], tests: string[]): Promise<Record<string, string | null>> {
-  const configured = await affectedTestCommand(root);
+/** A leading build step in an affected-test template (`npm run build && node --test {files}`). */
+const LEADING_BUILD = /^\s*(?:npm run build|pnpm(?: run)? build|yarn(?: run)? build|npx tsc|tsc)(?:\s+[^&|;]*)?\s*&&\s*/;
+/** Files a TypeScript build compiles; tests in .mjs/.js/.py read the existing output. */
+const COMPILED_SOURCE = /\.(?:ts|tsx|mts|cts)$/;
+/**
+ * Drops a template's leading build step when no changed file is compiled source: rebuilding for a
+ * test-only or docs-only change cost minutes per Stop. Assumes the build output matches HEAD's
+ * sources, as it does after any earlier build in the same checkout.
+ */
+export function skipBuildWhenUnneeded(template: string, changed: string[] | undefined): string {
+  if (!changed?.length || changed.some(file => COMPILED_SOURCE.test(file) && !file.endsWith(".d.ts"))) return template;
+  return template.replace(LEADING_BUILD, "");
+}
+
+async function narrowCommands(root: string, commands: string[], tests: string[], changed?: string[]): Promise<Record<string, string | null>> {
+  const found = await affectedTestCommand(root);
+  const configured = found === undefined ? undefined : skipBuildWhenUnneeded(found, changed);
   const rootTest = commands.find(command => /^(?:npm test|npm run test|pnpm test|pnpm run test|yarn test|yarn run test)$/.test(command));
   if (configured && rootTest) return { [rootTest]: configured.replace("{files}", () => tests.map(file => `'${file}'`).join(" ")) };
   const narrowable: Array<{ command: string; runner: NarrowableCommand }> = [];
@@ -560,7 +575,7 @@ export async function planAffectedRun(root: string, commands: string[], changed:
     for (const file of selection.tests) {
       if (!/^[A-Za-z0-9_.@+/-]+$/.test(file) || file.startsWith("-") || file.split("/").includes("..") || !(await hashFile(root, file))) throw new Error(`unsafe or missing selected test path: ${file}`);
     }
-    const replacements = await narrowCommands(root, commands, selection.tests);
+    const replacements = await narrowCommands(root, commands, selection.tests, changed);
     const narrowed = Object.entries(replacements);
     return {
       ok: true,

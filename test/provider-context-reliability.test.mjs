@@ -19,7 +19,7 @@ test('repeated Graphify refresh activates only fresh nested output and keeps sta
   return response(request,'',1);
  };
  assert.equal((await runGraphifyExtraction(root,{runner,providerHome:path.join(root,'home')})).ok,true);
- assert.equal((await runGraphifyExtraction(root,{runner,providerHome:path.join(root,'home')})).ok,true);
+ assert.equal((await runGraphifyExtraction(root,{runner,providerHome:path.join(root,'home'),force:true})).ok,true);
  const graph=JSON.parse(await readFile(path.join(root,'.graphward/providers/graphify/graph.json'),'utf8'));assert.equal(graph.nodes[0].id,'current-2');assert.equal(graph.nodes[0].source_file,'src/code.ts');
  const native=await buildDependencyGraph(root);const reconciled=await reconcileGraphifyEvidence(root,native.graph);assert.ok(reconciled.graph.nodes.some(node=>node.metadata?.providers?.includes('graphify')||node.metadata?.provider==='graphify'));
  const manifest=JSON.parse(await readFile(path.join(root,'.graphward/providers/graphify/run.json'),'utf8'));assert.equal(manifest.projectRoot,root);
@@ -29,7 +29,7 @@ test('source edits during extraction never activate output with a mismatched gen
  const root=await fixture(t);const runner=async request=>{
  if(request.args?.[0]==='--version')return response(request,'graphify 0.9.29');
  if(request.args?.[0]==='extract'){const output=request.args[request.args.indexOf('--out')+1];await writeFile(path.join(output,'graph.json'),JSON.stringify({nodes:[],edges:[]}));await writeFile(path.join(root,'src/code.ts'),'export const changed = true;');return response(request);}return response(request,'',1);};
- assert.equal((await runGraphifyExtraction(root,{runner,providerHome:path.join(root,'home')})).ok,false);await assert.rejects(readFile(path.join(root,'.graphward/providers/graphify/run.json')));
+ assert.equal((await runGraphifyExtraction(root,{runner,providerHome:path.join(root,'home'),force:true})).ok,false);await assert.rejects(readFile(path.join(root,'.graphward/providers/graphify/run.json')));
 });
 test('required missing providers block recovery and retrieval; cancelled preparation cannot become ready',async t=>{
  const root=await fixture(t,true);let invocations=0;const runner=async request=>{invocations++;return response(request,'',1);};

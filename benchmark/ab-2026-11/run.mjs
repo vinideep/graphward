@@ -32,7 +32,18 @@ function prepare(scratch) {
   }
   mkdirSync(base, { recursive: true });
   const tar = path.join(scratch, "head.tar");
-  run(REPO, "git", ["archive", "--format=tar", "-o", tar, "HEAD"]);
+  // AB_WORKTREE=1: benchmark the uncommitted working tree (tracked and new, non-ignored files), via
+  // a throwaway index so the repository's own index is untouched.
+  let treeish = "HEAD";
+  if (process.env.AB_WORKTREE) {
+    const index = path.join(scratch, "worktree.index");
+    cpSync(path.join(REPO, ".git/index"), index);
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    const git = (args) => { const r = spawnSync("git", args, { cwd: REPO, env, encoding: "utf8" }); if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`); return r.stdout.trim(); };
+    git(["add", "-A"]);
+    treeish = git(["write-tree"]);
+  }
+  run(REPO, "git", ["archive", "--format=tar", "-o", tar, treeish]);
   run(base, "tar", ["-xf", tar]);
   symlinkSync(path.join(REPO, "node_modules"), path.join(base, "node_modules"));
   // .claude/ (skills, agents, hooks settings) is gitignored here, so git archive omits it.
@@ -40,7 +51,7 @@ function prepare(scratch) {
   // HEAD's README version banner can lag package.json, which fails a repo test in every arm.
   if (existsSync(path.join(base, "scripts/sync-readme-version.mjs"))) run(base, process.execPath, ["scripts/sync-readme-version.mjs"]);
   run(base, process.execPath, ["scripts/build.mjs"]);
-  writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
+  writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), tree: treeish, preparedAt: new Date().toISOString() }, null, 2));
   console.log("prepared", base);
 }
 

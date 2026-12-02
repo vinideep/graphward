@@ -29,7 +29,7 @@ function inside(parent: string, candidate: string): boolean {
   return t === b || t.startsWith(`${b}/`);
 }
 
-async function graphifyState(root: string, workspaceHash: string): Promise<ProjectProviderRunStatus> {
+export async function graphifyState(root: string, workspaceHash: string): Promise<ProjectProviderRunStatus> {
   const manifest = await readJson<GraphifyRunManifest>(path.join(root, GRAPHIFY_RUN_PATH));
   if (!manifest) return { name: "graphify", health: "missing", fallback: true, message: "No Graphify extraction manifest exists for this project." };
   if (manifest.schemaVersion !== 1 || manifest.provider !== "graphify" || manifest.providerVersion !== PROVIDER_COMPATIBILITY.graphify.version) {
@@ -51,7 +51,7 @@ async function graphifyState(root: string, workspaceHash: string): Promise<Proje
   return { name: "graphify", health: "current", fallback: false, message: "Graphify structural evidence matches the current approved source universe.", generatedAt: manifest.generatedAt, workspaceHash };
 }
 
-async function cceState(root: string, workspaceHash: string): Promise<ProjectProviderRunStatus> {
+export async function cceState(root: string, workspaceHash: string): Promise<ProjectProviderRunStatus> {
   const manifest = await readJson<CceRunManifest>(path.join(root, CCE_RUN_PATH));
   if (!manifest) return { name: "cce", health: "missing", fallback: true, message: "No CCE index manifest exists for this project." };
   if (manifest.schemaVersion !== 1 || manifest.provider !== "cce" || manifest.providerVersion !== PROVIDER_COMPATIBILITY.cce.version) {

@@ -33,6 +33,10 @@ export interface Triage {
    * hooks.taskGate = "auto-low-risk" its prompt approves a narrow, non-sensitive scope.
    */
   concrete?: boolean;
+  /** hooks.taskGate = "auto": the prompt approves a scope of any size (sensitive files excepted). */
+  approvesAnyScope?: boolean;
+  /** hooks.taskGate = "off": no gate exists. */
+  ungated?: boolean;
 }
 
 const ANCHORS: Array<[RegExp, string]> = [
@@ -51,6 +55,10 @@ const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|
 export interface TriageOptions {
   /** hooks.taskGate = "auto-low-risk": concrete features/refactors are approved by the prompt. */
   autoApproveConcrete?: boolean;
+  /** hooks.taskGate = "auto": every concrete change request is approved by the prompt (no "confirm" lane). */
+  autoApproveAll?: boolean;
+  /** hooks.taskGate = "off": there is no gate, so instructions mention no scope or approval at all. */
+  gateOff?: boolean;
 }
 
 /**
@@ -93,7 +101,13 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   const targets = anchors.filter(anchor => TARGET_ANCHORS.has(anchor));
   const behaviour = anchors.filter(anchor => !TARGET_ANCHORS.has(anchor));
   // Underspecified: no concrete target and either a vague goal or no stated behaviour at all.
-  if (!targets.length && (vague.length || !behaviour.length)) {
+  // Without a task gate the bar is higher: a described change ("fix the bug where X repeats") is
+  // enough for the agent to find the code itself, and every clarify round costs the user a turn.
+  // Only a vague goal or a bare few-word request with no target is worth asking about.
+  const underspecified = options.gateOff
+    ? !targets.length && (vague.length > 0 || (!behaviour.length && text.split(/\s+/).length < 5))
+    : !targets.length && (vague.length > 0 || !behaviour.length);
+  if (underspecified) {
     reasons.push(vague.length ? `vague goal (${vague.join(", ")}) with no concrete target` : "no concrete target or expected behaviour");
     return { ...base, lane: "clarify", reasons, questions: clarifyingQuestions(text, vague, pointers) };
   }
@@ -104,11 +118,16 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
     : classification.kind === "bug" ? "fix"
     : classification.kind === "simple" ? "chore"
     : "feature";
+  const ungated = options.gateOff ? { ungated: true } : {};
   if (kind === "fix" || kind === "chore") {
     reasons.push(`concrete ${kind}: ${[...targets, ...behaviour].join(", ")}`);
-    return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path") };
+    return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path"), ...ungated };
   }
   const concrete = concreteChangeKind(text) !== undefined;
+  if (options.autoApproveAll) {
+    reasons.push(options.gateOff ? `concrete ${kind}` : `concrete ${kind}: the request approves it (hooks.taskGate=auto); only sensitive files still ask`);
+    return { ...base, lane: "direct", kind, reasons, concrete, approvesAnyScope: true, ...ungated };
+  }
   if (concrete && options.autoApproveConcrete) {
     reasons.push(`fully specified ${kind}: the prompt approves a narrow, non-sensitive scope`);
     return { ...base, lane: "direct", kind, reasons, concrete };
@@ -146,15 +165,23 @@ function clarifyingQuestions(text: string, vague: string[], pointers: TriagePoin
 export function triageInstruction(triage: Triage, session: { host: string; sessionId: string }): string | undefined {
   switch (triage.lane) {
     case "direct":
+      if (triage.ungated) {
+        return `GraphWard triage: concrete ${triage.kind}${triage.anchors.length ? ` (${triage.anchors.slice(0, 3).join(", ")})` : ""}. Make the change directly. Run only the specific tests you need (not the whole suite).`;
+      }
+      if ((triage.kind === "feature" || triage.kind === "refactor") && triage.approvesAnyScope) {
+        return `GraphWard triage: concrete ${triage.kind}${triage.anchors.length ? ` (${triage.anchors.slice(0, 3).join(", ")})` : ""}. Your request approves it: make the change directly, no proposal or approval question needed. GraphWard records the scope from the files you edit; only sensitive files (.claude, .github, auth, secrets, migrations, gw.config, lockfiles) stop for approval. Run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
+      }
       if (triage.kind === "feature" || triage.kind === "refactor") {
         return `GraphWard triage: fully specified ${triage.kind} (${triage.anchors.slice(0, 3).join(", ")}). Your request approves it: make the change directly, no proposal or approval question needed. GraphWard records the scope from the files you edit while it stays within 6 non-sensitive files (a wider or sensitive change stops for approval). Run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
       }
-      return `GraphWard triage: concrete ${triage.kind} (${triage.anchors.slice(0, 3).join(", ")}). Make the change directly; GraphWard scopes it from this request and verifies the affected tests when you finish. No proposal or verification command is needed: run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
+      return `GraphWard triage: concrete ${triage.kind}${triage.anchors.length ? ` (${triage.anchors.slice(0, 3).join(", ")})` : ""}. Make the change directly; GraphWard scopes it from this request and verifies the affected tests when you finish. No proposal or verification command is needed: run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
     case "clarify":
       return [
         `GraphWard triage: this change request is underspecified (${triage.reasons.join("; ")}). Before editing, ask the user in ONE AskUserQuestion call (adjust the options to what you find; skip any question the repository already answers):`,
         ...triage.questions.map((question, index) => `${index + 1}. ${question.question} Options: ${question.options.join(" | ")}`),
-        "Then proceed with their answers in this same turn.",
+        triage.ungated
+          ? "Then proceed with their answers in this same turn."
+          : "Then proceed with their answers in this same turn: their answers settle the scope, so no separate approval question is needed unless GraphWard blocks a sensitive file.",
       ].join("\n");
     case "confirm":
       return `GraphWard triage: concrete ${triage.kind}; its scope needs the user's approval. Inspect only what you need to define the scope, call propose_task_contract (host ${session.host}, sessionId ${session.sessionId}), then in this same turn call AskUserQuestion with the returned challenge in the question text and an "Approve scope" option, and continue implementing once approved. Do not end your turn to ask for approval. Include every file the change needs (GraphWard suggests missing ones); directly linked files can be added later automatically. Run only the specific tests you need; Stop runs the affected tests.`;

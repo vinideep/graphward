@@ -18,8 +18,10 @@
  * index.ts) and can never earn that label.
  */
 
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { computeProviderSourceSnapshot } from "../providers/workspace.js";
 import { buildDependencyGraph } from "../graph/builders/dependency.js";
 import { extractApiSurface } from "../gates/api-diff.js";
 import { walkFiles } from "../gates/index.js";
@@ -64,7 +66,40 @@ const CODE_FILE = /\.(tsx?|jsx?|mjs|cjs)$/;
  * cannot resolve) and the route extractor. Nothing here consults an LLM, so the
  * output is reproducible and a disagreement between two runs is a real change.
  */
+export const DERIVED_FACTS_CACHE = ".graphward/providers/.derived-facts-cache.json";
+
+/** Identifies the deriving code itself, so a GraphWard upgrade or rebuild never reuses stale facts. */
+async function deriverKey(): Promise<string> {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const files = [fileURLToPath(import.meta.url), path.join(here, "../graph/builders/dependency.js"), path.join(here, "../graph/parsers/typescript-compiler.js"), path.join(here, "../graph/parsers/imports.js"), path.join(here, "../graph/parsers/symbols.js")];
+  const stamps = await Promise.all(files.map(file => stat(file).then(info => `${info.size}:${info.mtimeMs}`, () => "-")));
+  return stamps.join("|");
+}
+
+/**
+ * Facts derived from source are a pure function of the source tree (and the deriving code), so
+ * they are cached under the provider workspace hash. A sync with nothing changed skips the full
+ * in-memory graph build, which dominated its runtime.
+ */
 export async function deriveFacts(root: string): Promise<DerivedFact[]> {
+  let key: string | undefined;
+  try {
+    const [snapshot, deriver] = await Promise.all([computeProviderSourceSnapshot(root), deriverKey()]);
+    key = `${snapshot.workspaceHash}#${deriver}`;
+    const cached = JSON.parse(await readFile(path.join(root, DERIVED_FACTS_CACHE), "utf8")) as { key?: string; facts?: DerivedFact[] };
+    if (cached.key === key && Array.isArray(cached.facts)) return cached.facts;
+  } catch { /* no usable cache */ }
+  const facts = await deriveFactsUncached(root);
+  if (key) {
+    try {
+      await mkdir(path.dirname(path.join(root, DERIVED_FACTS_CACHE)), { recursive: true });
+      await writeFile(path.join(root, DERIVED_FACTS_CACHE), JSON.stringify({ key, facts }));
+    } catch { /* cache is an optimisation only */ }
+  }
+  return facts;
+}
+
+async function deriveFactsUncached(root: string): Promise<DerivedFact[]> {
   const facts: DerivedFact[] = [];
 
   // Claims must be checked against source, not against a previously persisted

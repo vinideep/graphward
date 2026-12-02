@@ -64,7 +64,7 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
         // Under auto-low-risk a fully specified feature or refactor is confirmed by the user's prompt
         // when its scope fits the prompt-derived limit. Adding six suggestions pushed even a one-file
         // rename past it, so the agent re-proposed ten times; add only what still fits.
-        const autoConfirmable = typeof args.host === "string" && typeof args.sessionId === "string" && await taskGateMode(root) === "auto-low-risk";
+        const autoConfirmable = typeof args.host === "string" && typeof args.sessionId === "string" && (await taskGateMode(root)) === "auto-low-risk";
         const room = autoConfirmable ? Math.max(0, MAX_PROMPT_DERIVED_SCOPE - contractInput.scope.length) : 6;
         const added = augmentable ? advice.missing.filter(item => item.confidence === "high" && promptDerivedIneligibility({ ...contractInput, kind: "fix", questions: [], scope: [item.file] }).every(reason => !/sensitive|outside the project/.test(reason))).slice(0, room) : [];
         if (added.length) contractInput = { ...contractInput, scope: [...contractInput.scope, ...added.map(item => item.file)] };

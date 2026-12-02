@@ -61,12 +61,20 @@ async function writeAtomic(location: string, value: unknown): Promise<void> {
 /** Run Graphify only against GraphWard's policy-filtered mirror in deterministic code-only mode. */
 export async function runGraphifyExtraction(
   root: string,
-  options: { runner?: ProcessRunner; providerHome?: string; onProgress?: (message: string) => void } = {},
+  options: { runner?: ProcessRunner; providerHome?: string; onProgress?: (message: string) => void; force?: boolean } = {},
 ): Promise<GraphifyExtractionResult> {
   const runner = options.runner ?? runProcess;
   const status = await providerStatus("graphify", { runner, providerHome: options.providerHome });
   if (status.health !== "healthy" || !status.executable) {
     return { ok: false, degraded: true, status, message: `${status.message} Native GraphWard graph extraction remains active.` };
+  }
+  if (!options.force) {
+    // Re-extracting an unchanged source universe cost ~7 s per sync for identical output.
+    const { graphifyState } = await import("./project-status.js");
+    const { workspaceHash } = await computeProviderSourceSnapshot(root);
+    if ((await graphifyState(root, workspaceHash)).health === "current") {
+      return { ok: true, degraded: false, status, graphPath: GRAPHIFY_GRAPH_PATH, runManifestPath: GRAPHIFY_RUN_PATH, workspaceHash, message: "Graphify evidence already matches the current source; extraction skipped." };
+    }
   }
 
   options.onProgress?.("Syncing provider workspace for Graphify...");

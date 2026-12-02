@@ -48,9 +48,24 @@ const observedPromptPath = (root: string, host: string, session: string) => path
 interface ObservedPrompt { host: string; sessionId: string; prompt: string; eventHash: string; observedAt: string }
 const OBSERVED_PROMPT_TTL_MS = 12 * 60 * 60 * 1000;
 
-export type TaskGateMode = "confirm" | "auto-low-risk";
+/**
+ * hooks.taskGate:
+ *  off           - (default when unset) no task gate: edits never wait for a contract or approval.
+ *                  The host's own permission system decides what the agent may touch. A contract
+ *                  proposed anyway is recorded as confirmed.
+ *  confirm       - every contract needs an explicit "Approve scope" answer from the user.
+ *  auto-low-risk - the user's prompt approves fixes, chores and fully specified features/refactors
+ *                  with a narrow (≤6 entries), non-sensitive scope.
+ *  auto          - the user's prompt approves any change request of any size once its clarifying
+ *                  questions are answered; only sensitive or project-wide scopes still ask.
+ */
+export type TaskGateMode = "off" | "confirm" | "auto-low-risk" | "auto";
+/** The recorded "quote" of a contract confirmed because hooks.taskGate is off. */
+const GATE_OFF_QUOTE = "hooks.taskGate=off";
 export async function taskGateMode(root: string): Promise<TaskGateMode> {
-  try { return (await loadGwConfig(root)).hooks?.taskGate === "auto-low-risk" ? "auto-low-risk" : "confirm"; } catch { return "confirm"; }
+  let mode: unknown;
+  try { mode = (await loadGwConfig(root)).hooks?.taskGate; } catch { return "off"; }
+  return mode === "confirm" || mode === "auto" || mode === "auto-low-risk" ? mode : "off";
 }
 
 /** Paths whose changes are security-, release- or data-sensitive: never prompt-derived. */
@@ -62,10 +77,11 @@ export const MAX_PROMPT_DERIVED_SCOPE = 6;
  * (kindAgreement): fixes and chores, and features/refactors the prompt specifies completely.
  * Broad or sensitive scopes always need explicit approval. Returns the reasons a contract is ineligible.
  */
-export function promptDerivedIneligibility(contract: TaskContract): string[] {
+export function promptDerivedIneligibility(contract: TaskContract, mode: TaskGateMode = "auto-low-risk"): string[] {
   const reasons: string[] = [];
   if (contract.questions.some(q => !q.answer)) reasons.push("requirements questions remain unanswered");
-  if (contract.scope.length > MAX_PROMPT_DERIVED_SCOPE) reasons.push(`scope has ${contract.scope.length} entries (limit ${MAX_PROMPT_DERIVED_SCOPE})`);
+  // Under "auto" the scope may be any size; sensitive and project-wide entries still need approval.
+  if (mode !== "auto" && contract.scope.length > MAX_PROMPT_DERIVED_SCOPE) reasons.push(`scope has ${contract.scope.length} entries (limit ${MAX_PROMPT_DERIVED_SCOPE})`);
   for (const entry of contract.scope) {
     const normalized = entry.trim().replace(/\\/g, "/").replace(/^\.\//, "");
     if (!normalized || /^(\*\*|\*|\.|\/)?\/?$/.test(normalized) || normalized === "**/*" || normalized.startsWith("../") || path.isAbsolute(normalized)) reasons.push(`scope entry "${entry}" is project-wide or outside the project`);
@@ -88,7 +104,21 @@ export function promptSupportedKind(prompt: string): TaskContract["kind"] | unde
   // A feature/refactor only when the prompt specifies it completely (see concreteChangeKind).
   return concreteChangeKind(prompt);
 }
-function kindAgreement(prompt: string, kind: TaskContract["kind"]): string | undefined {
+/**
+ * hooks.taskGate = "auto": any change request (or an ambiguous reply such as "yes, do all 19")
+ * approves its contract. Questions, explanations and planning requests never do.
+ */
+export function promptChangeKind(prompt: string): TaskContract["kind"] | undefined {
+  const classification = classifyRequest(prompt);
+  if (classification.intent !== "mutate" && classification.intent !== "ambiguous") return undefined;
+  return promptSupportedKind(prompt)
+    ?? (classification.kind === "bug" ? "fix"
+      : classification.kind === "simple" ? "chore"
+      : /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i.test(prompt) ? "refactor"
+      : "feature");
+}
+function kindAgreement(prompt: string, kind: TaskContract["kind"], mode: TaskGateMode = "auto-low-risk"): string | undefined {
+  if (mode === "auto") return promptChangeKind(prompt) ? undefined : "the user's latest message is not a change request";
   const supported = promptSupportedKind(prompt);
   if (!supported) return "the user's request is not a bug fix, trivial chore or fully specified feature/refactor";
   if (kind === "fix" && supported !== "fix") return "the user's request does not read as a bug fix";
@@ -215,18 +245,23 @@ export async function proposeTask(root: string, input: unknown, options: { taskI
     }
     const revisionHash = digest(JSON.stringify(contract));
     const task: TaskDecisionReceipt = previous?.revisionHash === revisionHash ? previous : { schemaVersion: 1, taskId, projectRoot: root, revision: (previous?.revision ?? 0) + 1, revisionHash, contract, updatedAt: new Date().toISOString() };
-    // hooks.taskGate = "auto-low-risk": a narrow fix/chore requested in the user's own observed
-    // prompt is confirmed by that prompt, so the user is not asked a second time.
+    // hooks.taskGate = "auto-low-risk" / "auto": a request in the user's own observed prompt
+    // confirms its contract, so the user is not asked a second time.
     let autoConfirmation: { mode: TaskGateMode; confirmed: boolean; reasons: string[] } | undefined;
-    if (!task.confirmation && options.host && options.sessionId && await taskGateMode(root) === "auto-low-risk") {
-      const reasons = promptDerivedIneligibility(task.contract);
+    const mode = await taskGateMode(root);
+    if (!task.confirmation && mode === "off") {
+      const quote = GATE_OFF_QUOTE;
+      task.confirmation = { source: "host-prompt-derived", assurance: "prompt-derived", host: options.host ?? "unknown", sessionId: options.sessionId ?? "unknown", eventHash: digest(quote), quote, confirmedAt: new Date().toISOString(), revisionHash: task.revisionHash };
+    }
+    if (!task.confirmation && options.host && options.sessionId && (mode === "auto" || mode === "auto-low-risk")) {
+      const reasons = promptDerivedIneligibility(task.contract, mode);
       const observed = await readObservedPrompt(root, options.host, options.sessionId);
       if (!observed) reasons.push("no user prompt was observed by a native hook for this session");
-      else { const disagreement = kindAgreement(observed.prompt, task.contract.kind); if (disagreement) reasons.push(disagreement); }
+      else { const disagreement = kindAgreement(observed.prompt, task.contract.kind, mode); if (disagreement) reasons.push(disagreement); }
       if (!reasons.length && observed) {
         task.confirmation = { source: "host-prompt-derived", assurance: "prompt-derived", host: options.host, sessionId: options.sessionId, eventHash: observed.eventHash, quote: observed.prompt, confirmedAt: new Date().toISOString(), revisionHash: task.revisionHash };
       }
-      autoConfirmation = { mode: "auto-low-risk", confirmed: !!task.confirmation, reasons };
+      autoConfirmation = { mode, confirmed: !!task.confirmation, reasons };
     }
     await atomic(taskPath(root, taskId), task);
     if (options.host && options.sessionId) await atomic(bindingPath(root, options.host, options.sessionId), { taskId, projectRoot: root });
@@ -239,7 +274,7 @@ export async function proposeTask(root: string, input: unknown, options: { taskI
     return {
       task, challenge, status: task.confirmation ? "confirmed" : "confirmation-required",
       ...(task.confirmation ? {} : { howToConfirm: confirmationInstructions(challenge) }),
-      ...(autoConfirmation ? { autoConfirmation: autoConfirmation.confirmed ? { ...autoConfirmation, note: "Confirmed by the user's own prompt under hooks.taskGate=auto-low-risk. Set hooks.taskGate to \"confirm\" to require explicit approval." } : autoConfirmation } : {}),
+      ...(autoConfirmation ? { autoConfirmation: autoConfirmation.confirmed ? { ...autoConfirmation, note: `Confirmed by the user's own prompt under hooks.taskGate=${autoConfirmation.mode}. Set hooks.taskGate to "confirm" to require explicit approval.` } : autoConfirmation } : {}),
       ...(advisories.length ? { advisories } : {}),
     };
   }, { name: ".task-contract.lock" });
@@ -272,7 +307,8 @@ export async function observeUserPrompt(root: string, host: string, sessionId: s
     const task = await resolveSessionTask(root, host, sessionId);
     // Remember the latest genuine user request (not approval/decision replies) for prompt-derived confirmation.
     const isReply = !!task && (isNativeApproval(prompt, host, confirmationChallenge(task)) || prompt.trim().startsWith("Accept reduced context for GraphWard task"));
-    if (!isReply && await taskGateMode(root) === "auto-low-risk") {
+    const gate = await taskGateMode(root);
+    if (!isReply && (gate === "auto" || gate === "auto-low-risk")) {
       await atomic(observedPromptPath(root, host, sessionId), { host, sessionId, prompt, eventHash: digest(prompt), observedAt: new Date().toISOString() } satisfies ObservedPrompt);
     }
     if (!task) return { confirmed: false };
@@ -326,8 +362,13 @@ async function outOfScopeDrift(root: string, task: TaskDecisionReceipt, current:
 export async function checkTaskReadiness(root: string, options: { taskId?: string; host?: string; sessionId?: string; stage?: "requirements" | "implementation"; files?: string[] } = {}) {
   const blockers: string[] = [];
   const task = options.taskId ? await loadTask(root, options.taskId) : options.host && options.sessionId ? await resolveSessionTask(root, options.host, options.sessionId) : undefined;
+  const mode = await taskGateMode(root);
+  // hooks.taskGate = "off" is enforced in the hooks (no edit gate at all). Explicit AI-DLC
+  // workflows still ask for a task here; under "off" its proposal confirms itself.
   if (!task) {
-    const auto = await taskGateMode(root) === "auto-low-risk"
+    const auto = mode === "auto"
+      ? " Under hooks.taskGate=auto, a contract with its questions answered and no sensitive scope, proposed with host and sessionId, is confirmed by the user's own request, with no approval round-trip."
+      : mode === "auto-low-risk"
       ? " Under hooks.taskGate=auto-low-risk, a narrow fix/chore contract (≤6 non-sensitive scope entries, questions answered) proposed with host and sessionId is confirmed by the user's own prompt, with no approval round-trip."
       : "";
     // Some hosts (Antigravity's call_mcp_tool) never show the agent a tool's schema, so name the shape here.
@@ -338,7 +379,9 @@ export async function checkTaskReadiness(root: string, options: { taskId?: strin
     const bound = options.host && options.sessionId ? await resolveSessionTask(root, options.host, options.sessionId) : undefined;
     if (!bound || bound.taskId !== task.taskId || task.confirmation?.host !== options.host || task.confirmation?.sessionId !== options.sessionId) blockers.push("Current task confirmation is not bound to this native host/session.");
   }
-  const promptDerivedValid = task.confirmation?.source === "host-prompt-derived" && task.confirmation.assurance === "prompt-derived" && await taskGateMode(root) === "auto-low-risk" && promptDerivedIneligibility(task.contract).length === 0 && !kindAgreement(task.confirmation.quote, task.contract.kind);
+  const promptDerivedValid = task.confirmation?.source === "host-prompt-derived" && task.confirmation.assurance === "prompt-derived" && (
+    mode === "off" ? task.confirmation.quote === GATE_OFF_QUOTE
+    : mode !== "confirm" && promptDerivedIneligibility(task.contract, mode).length === 0 && !kindAgreement(task.confirmation.quote, task.contract.kind, mode));
   if (!task.confirmation || task.confirmation.revisionHash !== task.revisionHash || !task.confirmation.quote || task.confirmation.eventHash !== digest(task.confirmation.quote) || !["host-user-prompt", "host-question-response", "operator-conversation", "host-prompt-derived"].includes(task.confirmation.source) ||
       task.confirmation.source === "host-prompt-derived" && !promptDerivedValid ||
       task.confirmation.source === "host-user-prompt" && (task.confirmation.assurance !== "host-observed" || !isNativeApproval(task.confirmation.quote, task.confirmation.host, confirmationChallenge(task))) ||
@@ -467,11 +510,12 @@ const MAX_REQUEST_CHARS = 400;
  */
 export async function autoScopeForEdit(root: string, host: string, sessionId: string, files: string[]): Promise<{ ok: true; taskId: string; created: boolean; widened: string[] } | { ok: false; reason: string }> {
   if (!host || !sessionId || !files.length) return { ok: false, reason: "no session or edit target" };
-  if (await taskGateMode(root) !== "auto-low-risk") return { ok: false, reason: "hooks.taskGate is not auto-low-risk" };
+  const mode = await taskGateMode(root);
+  if (mode === "confirm" || mode === "off") return { ok: false, reason: `hooks.taskGate is ${mode}` };
   const observed = await readObservedPrompt(root, host, sessionId);
   if (!observed) return { ok: false, reason: "no user prompt was observed for this session" };
-  const kind = promptSupportedKind(observed.prompt);
-  if (!kind) return { ok: false, reason: "the user's request is not a bug fix, trivial chore or fully specified feature/refactor, so its scope needs explicit approval" };
+  const kind = mode === "auto" ? promptChangeKind(observed.prompt) : promptSupportedKind(observed.prompt);
+  if (!kind) return { ok: false, reason: mode === "auto" ? "the user's latest message is not a change request, so its scope needs explicit approval" : "the user's request is not a bug fix, trivial chore or fully specified feature/refactor, so its scope needs explicit approval" };
   const canonicalRoot = toCanonicalPath(root);
   const relative = [...new Set(files.map(file => path.relative(canonicalRoot, canonicalTarget(path.resolve(canonicalRoot, file))).replace(/\\/g, "/")))].sort();
   if (relative.some(file => !file || file === ".." || file.startsWith("../") || path.isAbsolute(file))) return { ok: false, reason: "edit target is outside the project" };
@@ -483,9 +527,9 @@ export async function autoScopeForEdit(root: string, host: string, sessionId: st
     kind, request: observed.prompt.length > MAX_REQUEST_CHARS ? `${observed.prompt.slice(0, MAX_REQUEST_CHARS - 1)}…` : observed.prompt,
     intendedUsers: ["requester"], behavior: ["The change the user's prompt requests"], nonGoals: ["Changes outside the edited files"],
     acceptanceCriteria: ["The affected project checks pass"], scope,
-    constraints: ["Prompt-derived scope: grows only with edited files while it stays within auto-low-risk limits"], questions: [],
+    constraints: [`Prompt-derived scope: grows only with edited files while it stays within ${mode} limits`], questions: [],
   };
-  const reasons = promptDerivedIneligibility(contract);
+  const reasons = promptDerivedIneligibility(contract, mode);
   if (reasons.length) return { ok: false, reason: `automatic scope would be ${reasons.join("; ")}` };
   const proposal = await proposeTask(canonicalRoot, contract, { taskId: existing?.taskId, host, sessionId });
   if (proposal.status !== "confirmed") return { ok: false, reason: proposal.autoConfirmation?.reasons.join("; ") || "prompt-derived confirmation was not granted" };

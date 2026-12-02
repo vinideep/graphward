@@ -189,9 +189,13 @@ test('a change that needs the full suite falls back to instructing the agent, ne
   const root = await project(t, autoHooks);
   await writeFile(path.join(root, 'src/c.js'), 'export const c = 2;\n');
   const message = await stop(root);
+  assert.match(message, /not verified in this turn/, 'reported, not blocked, by default');
   assert.match(message, /could not verify this change with affected tests \(no mapped tests for src\/c\.js\)/);
-  assert.match(message, /Do not poll it or start it again/);
   assert.equal((await readRecords(root)).length, 0, 'the full suite was not run inside the hook');
+  const strict = await project(t, { ...autoHooks, stopBlockUnverified: true });
+  await writeFile(path.join(strict, 'src/c.js'), 'export const c = 2;\n');
+  assert.match(await stop(strict), /Do not poll it or start it again/);
+  assert.equal((await readRecords(strict)).length, 0);
 });
 
 test('without stopVerify=auto, or on hosts with short hook limits, Stop only instructs', async t => {

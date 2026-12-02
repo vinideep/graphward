@@ -541,3 +541,28 @@ Measurement gaps still open: in-turn approval (`AskUserQuestion`) cannot be answ
 - Edit-run wall times are inflated by up to 4 concurrent sandboxes each running the full suite. For resumed (multi-prompt) runs, `total_cost_usd` may include the first prompt twice; the effect is under $0.10 per affected run.
 - Runs killed by the harness timeout report no cost; they are counted as failures.
 - Raw per-run records (`*.json`, `*.stream.jsonl`) were kept in the session scratchpad, not committed. Re-run with `node run.mjs prepare <dir>` and `node matrix.mjs <dir>`.
+
+## Round 13 (2026-12-02): no task gate, lean instructions, pre-edit context, fast hooks
+
+What changed since round 12: `hooks.taskGate` is off by default (no contract or approval before edits), the CLAUDE.md block is lean (~750 characters), PreToolUse names a file's importers and covering tests before its first edit, triage asks only about vague requests, hooks start in ~80 ms, and Stop never blocks on "not verified". Sandbox built from the uncommitted working tree (`AB_WORKTREE=1`), CCE index reused (`AB_REUSE_INDEX=1`), Sonnet, n = 2 per cell, concurrency 2.
+
+Two graders were updated before scoring, for both arms alike: t1's truth names `src/cli/app.ts` when it exists (the CLI body moved there), and t4 accepts the flag in `--help --all` (plain `--help` has listed only common commands since 1.4.0; every run in both arms put the flag in the full listing).
+
+| Task | Plain agent: pass · tokens · cost · wall | GraphWard: pass · tokens · cost · wall |
+|---|---|---|
+| t1 impact question | 2/2 · 96k · $0.06 · 13 s | 2/2 · 101k · $0.07 · 16 s |
+| t2 bug fix | 2/2 · 266k · $0.09 · 28 s | 2/2 · 240k · $0.11 · 91 s |
+| t3 rename | 2/2 · 225k · $0.09 · 59 s | 2/2 · 162k · $0.09 · 117 s |
+| t4 feature | 2/2 · 338k · $0.25 · 570 s | 2/2 · 332k · $0.13 · 59 s |
+| t5 explore (coverage) | 2/2 · 197k · $0.09 · 15 s | 2/2 · **68k** · $0.06 · 12 s |
+| t6 explore (limit) | 2/2 · 126k · $0.06 · 12 s | 2/2 · 98k · $0.06 · 13 s |
+| t7 explore (read-only) | 2/2 · 198k · $0.09 · 15 s | 2/2 · 138k · $0.09 · 17 s |
+| t8 trivial typo | 2/2 · 93k · $0.05 · 9 s | 2/2 · 148k · $0.07 · 115 s |
+| t9 vague request | **0/2** (edited on a guess) · 599k · $0.24 · 69 s | **2/2** (asked first) · 33k · $0.05 · 11 s |
+| **All (n = 18)** | **16/18 · 237k · $0.113 · 88 s** | **18/18 · 147k (−38%) · $0.080 (−29%) · 50 s (−43%)** |
+
+Reading:
+- No hook blocked a single GraphWard run, and every run finished in one prompt.
+- Without t9 (whose plain-agent runs inflate the baseline), GraphWard still uses 16% fewer tokens on t1–t8 (161k vs 192k). The exploration tasks gain most (t5 −65%).
+- The cost GraphWard still adds is wall time on small edits: t2, t3 and t8 take 60–105 s longer because Stop builds and runs the affected tests, which the plain agent skipped. A typo in a comment does not need that; skipping Stop verification for comment-only and test-free changes is the next fix. t8 also used 59% more tokens.
+- The t4 plain-agent wall time (570 s) is one run that ran the full suite repeatedly; treat it as an outlier. Means are over 2 runs.

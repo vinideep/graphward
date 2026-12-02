@@ -50,7 +50,7 @@ test('a deadline reached during provider refresh does not block when native fall
 });
 
 test('feature discussion is advised at proposal time and no longer blocks after approval', async t => {
-  const root = await project(t, { providers: { policy: 'native' } });
+  const root = await project(t, { providers: { policy: 'native' }, hooks: { taskGate: 'confirm' } });
   const proposal = await proposeTask(root, fix(['src'], 'feature'), { taskId: 'feat', host: 'codex', sessionId: 's' });
   assert.ok(proposal.advisories?.some(text => /requirements discussion/.test(text)));
   assert.equal((await observeUserPrompt(root, 'codex', 's', confirmationChallenge(proposal.task))).confirmed, true);
@@ -84,8 +84,8 @@ test('auto-low-risk still requires approval for features, sensitive or broad sco
   assert.deepEqual(promptDerivedIneligibility(fix()), []);
 });
 
-test('confirm mode (the default when unset) never auto-confirms and does not record prompts', async t => {
-  const root = await project(t, { providers: { policy: 'native' } });
+test('confirm mode never auto-confirms and does not record prompts', async t => {
+  const root = await project(t, { providers: { policy: 'native' }, hooks: { taskGate: 'confirm' } });
   await observeUserPrompt(root, 'claude-code', 's', 'Please fix it');
   const proposal = await proposeTask(root, fix(), { taskId: 'c', host: 'claude-code', sessionId: 's' });
   assert.equal(proposal.status, 'confirmation-required');
@@ -102,8 +102,9 @@ test('a prompt-derived confirmation stops counting once the project switches bac
   assert.equal(readiness.ready, false);
 });
 
-test('new installs seed hooks.taskGate = auto-low-risk', () => {
-  assert.equal(JSON.parse(defaultConfigFile()).hooks.taskGate, 'auto-low-risk');
+test('new installs seed hooks.taskGate = off and lean instructions', () => {
+  assert.equal(JSON.parse(defaultConfigFile()).hooks.taskGate, 'off');
+  assert.equal(JSON.parse(defaultConfigFile()).instructions, 'lean');
 });
 
 test('read-only classifier accepts xargs over read-only commands and agent CLI version probes', () => {

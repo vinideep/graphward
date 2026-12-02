@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { rmSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,10 +10,16 @@ import { validateRender } from "../dist/validation/index.js";
 import { AGENT_NAMES, SKILL_NAMES, readTemplate } from "../dist/templates.js";
 import { selectWorkflowMode } from "../dist/token-optimizer.js";
 
+// These tests check the full instruction block; this repository itself uses "instructions": "lean".
+const fullRoot = await mkdtemp(path.join(tmpdir(), "gw-adapters-full-"));
+await mkdir(path.join(fullRoot, ".graphward"), { recursive: true });
+await writeFile(path.join(fullRoot, ".graphward/gw.config.json"), JSON.stringify({ instructions: "full" }));
+process.on("exit", () => rmSync(fullRoot, { recursive: true, force: true }));
+
 test("canonical mode selection preserves original strict bytes and handles CRLF before projection", async () => {
   const originalHashes = [
-    // Intentional verification cadence update in both strict projections.
-    ["workflows", "graphward", "191189454d1b06baba10e3f53f9c395ef80ba4082b6a764e7e3c6412976f2882"],
+    // Intentional: the task-contract step applies only when hooks.taskGate is configured.
+    ["workflows", "graphward", "ce6a5cd4eacc1737af1eeb973394bca59926da227f5931af9b94ed1e828daf6c"],
     ["skills", "graphward-skill", "0e4eba067d5c50b50f1a7e7355b2f165a0dbd1bdc4b65171e2c87ebaa2165148"],
     ["skills", "aidlc-lifecycle-engine", "6a2a8df3fec54ad1bb58bc99387f22be69b7cd9bb741d229b9b077252e24eb1f"],
     ["skills", "context-budget-optimizer", "282725b55c87ab6b102bc2307e64bec9c07fb31840db2cc78edb6f703c78a2c3"],
@@ -45,7 +52,8 @@ test("all providers select concise instructions consistently without changing ab
   assert.deepEqual(await renderAdapters(ides, root), absent);
   await writeFile(configPath, JSON.stringify({ workflow: { mode: "strict" } }));
   assert.deepEqual(await renderAdapters(ides, root), absent);
-  await writeFile(configPath, JSON.stringify({ workflow: { mode: "concise" } }));
+  // The mode-specific text lives in the full instruction block (lean is the default).
+  await writeFile(configPath, JSON.stringify({ workflow: { mode: "concise" }, instructions: "full" }));
   const concise = await renderAdapters(ides, root);
   const get = name => concise.find(item => item.path === name)?.content ?? "";
   const claudeVerificationPaths = [
@@ -256,7 +264,7 @@ test("Gemini commands pass arguments only to input-driven workflows", async () =
 });
 
 test("Claude Code commands pass $ARGUMENTS and argument-hint only to input-driven workflows", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
   const get = (name) =>
     files.find((item) => item.path === `.claude/commands/${name}.md`).content;
 
@@ -288,7 +296,7 @@ test("Claude Code commands pass $ARGUMENTS and argument-hint only to input-drive
 });
 
 test("Claude Code adapter generates skills index and workflow routing table with measurable token savings", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
   const paths = new Set(files.map((item) => item.path));
 
   // Skills index and routing table are generated.
@@ -373,7 +381,7 @@ test("rendered files contain no legacy EI branding in front of user or model", a
 });
 
 test("Claude Code commands keep argument-hint inside frontmatter", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
   const cmd = files.find((item) => item.path === ".claude/commands/graphward.md").content;
   assert.ok(cmd.startsWith("---\n"), "command must open with frontmatter");
   const fm = cmd.match(/^---\n([\s\S]*?)\n---\n/)[1];
@@ -382,7 +390,7 @@ test("Claude Code commands keep argument-hint inside frontmatter", async () => {
 });
 
 test("CLAUDE.md skill count is derived from SKILL_NAMES, not hardcoded", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
   const claudeMd = files.find((item) => item.path === "CLAUDE.md").content;
   // The three-tier protocol advertises the true number of installed skills.
   assert.match(
@@ -398,7 +406,7 @@ test("CLAUDE.md skill count is derived from SKILL_NAMES, not hardcoded", async (
 });
 
 test("backlog decomposition and delivery ship as skills and commands for Claude Code", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
   const paths = new Set(files.map((item) => item.path));
 
   // New skills are installed.
@@ -437,7 +445,7 @@ test("backlog decomposition and delivery ship as skills and commands for Claude 
 });
 
 test("Claude Code adapter generates SKILL-BRIEF.md for every skill, substantially smaller than full skills", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
   const paths = new Set(files.map((item) => item.path));
 
   // Every skill must have both a brief and a full skill file.
@@ -472,7 +480,7 @@ test("Claude Code adapter generates SKILL-BRIEF.md for every skill, substantiall
 });
 
 test("SmartCrusher strips version from frontmatter and preserves semantic content", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
 
   // version: must be stripped from all rendered skill and brief files.
   for (const f of files.filter((item) => item.path.includes(".claude/skills/") && (item.path.endsWith("SKILL.md") || item.path.endsWith("SKILL-BRIEF.md")))) {
@@ -490,7 +498,7 @@ test("SmartCrusher strips version from frontmatter and preserves semantic conten
 });
 
 test("KV-cache pinned files appear before all other claude-code rendered files", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
   const claudeFiles = files.filter((item) => item.path.startsWith(".claude/") || item.path === "CLAUDE.md");
   const idx0 = claudeFiles.findIndex((item) => item.path === ".claude/WORKFLOW-ROUTING.md");
   const idx1 = claudeFiles.findIndex((item) => item.path === ".claude/skills/SKILLS-INDEX.md");
@@ -507,7 +515,7 @@ test("KV-cache pinned files appear before all other claude-code rendered files",
 });
 
 test("question-file-engine skill ships for Claude Code with correct content and routing", async () => {
-  const files = await renderAdapters(["claude-code"]);
+  const files = await renderAdapters(["claude-code"], fullRoot);
   const paths = new Set(files.map((item) => item.path));
 
   // Skill ships with full skill and brief files.

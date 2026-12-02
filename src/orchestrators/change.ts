@@ -5,6 +5,7 @@ import { runCceIndex } from "../providers/cce.js";
 import { runGraphifyExtraction } from "../providers/graphify.js";
 import { prepareProviders } from "../providers/manager.js";
 import { deriveClaims, verifyClaims } from "../claims/index.js";
+import { deriveFacts } from "../claims/derive.js";
 import { changedFiles } from "../verify/index.js";
 import { verifyKnowledge } from "../verify/index.js";
 import { checkTaskReadiness, loadTask } from "../aidlc/task-contract.js";
@@ -62,11 +63,16 @@ export async function syncEngineeringKnowledge(root: string, files?: string[]) {
   const providers = await prepareProviders(root, { installMissing: false });
   const graphifyHealthy = providers.statuses.some((status) => status.name === "graphify" && status.health === "healthy");
   const cceHealthy = providers.statuses.some((status) => status.name === "cce" && status.health === "healthy");
+  // CCE indexing is independent of the graph chain, so it runs alongside it, and the derived
+  // facts are computed once for both deriving and verifying claims (each pass built a full graph).
+  const ccePromise = cceHealthy ? runCceIndex(root) : Promise.resolve({ ok: false, degraded: providers.policy !== "native", message: "CCE unavailable or disabled; native retrieval remains active." });
   const graphify = graphifyHealthy ? await runGraphifyExtraction(root) : { ok: false, degraded: providers.policy !== "native", message: "Graphify unavailable or disabled; native graph synchronization used." };
-  const graph = await buildGraph(root, changed.length > 0 && changed.length <= 200 ? { update: true, files: changed, providerEvidence: graphify.ok } : { providerEvidence: graphify.ok });
-  const cce = cceHealthy ? await runCceIndex(root) : { ok: false, degraded: providers.policy !== "native", message: "CCE unavailable or disabled; native retrieval remains active." };
-  const derived = await deriveClaims(root);
-  const [claims, knowledge, evidence] = await Promise.all([verifyClaims(root), verifyKnowledge(root), checkEvidenceHashes(root)]);
+  const [graph, facts] = await Promise.all([
+    buildGraph(root, changed.length > 0 && changed.length <= 200 ? { update: true, files: changed, providerEvidence: graphify.ok } : { providerEvidence: graphify.ok }),
+    deriveFacts(root),
+  ]);
+  const derived = await deriveClaims(root, { facts });
+  const [cce, claims, knowledge, evidence] = await Promise.all([ccePromise, verifyClaims(root, { facts }), verifyKnowledge(root), checkEvidenceHashes(root)]);
   return {
     changedFiles: changed,
     providers,

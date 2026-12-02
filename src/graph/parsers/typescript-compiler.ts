@@ -244,6 +244,22 @@ export class TypeScriptCompilerResolver {
     return this.program;
   }
 
+  /**
+   * Builds one program covering every file about to be analysed. Without it each file outside the
+   * tsconfig's include list rebuilt the program on first sight and threw away the checker's caches.
+   */
+  prime(files: string[]): void {
+    if (!this.ts || files.length === 0) return;
+    this.getProgram();
+    const configured = this.activeConfiguration;
+    const owned = files.filter(file => {
+      const abs = path.resolve(this.projectRoot, file);
+      const owner = [...this.configs.values()].filter(config => config.fileNames.includes(abs)).sort((a, b) => b.configPath.length - a.configPath.length)[0];
+      return !owner || owner.configPath === configured;
+    });
+    if (owned.length) this.getProgram(owned);
+  }
+
   getTypeChecker(): any {
     if (!this.checker) {
       this.getProgram();

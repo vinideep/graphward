@@ -28,7 +28,7 @@ async function project(t) {
   const node = (id, p) => ({ id, kind: 'module', label: id, path: p });
   const edge = (from, to) => ({ from, to, relation: 'imports' });
   await mkdir(path.join(root, '.graphward/graph'), { recursive: true });
-  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' } }));
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { taskGate: 'confirm' } }));
   await writeFile(path.join(root, '.graphward/graph/dependency-graph.json'), JSON.stringify({
     nodes: [node('m:fresh', 'src/freshness.ts'), node('m:cli', 'src/cli.ts'), node('m:health', 'src/health.ts'), node('m:other', 'src/other.ts'), node('m:auth', 'src/auth/token.ts'), node('m:test', 'test/freshness.test.mjs')],
     edges: [edge('m:cli', 'm:fresh'), edge('m:health', 'm:fresh'), edge('m:auth', 'm:fresh'), edge('m:test', 'm:fresh')],

@@ -112,7 +112,7 @@ export function requestIntent(prompt: string): RequestIntent {
   if (forbidsEdits || /\bread[- ]only\b/i.test(text)) return coordinatedMutation ? "ambiguous" : "read";
   if (coordinatedMutation) return "mutate";
   if (/^(?:plan|design|propose|scope|clarify|compare|grill|stress[- ]test|give (?:me )?(?:a |the )?plan)\b/i.test(text)) return "plan";
-  if (/^(?:explain|discuss|describe|what|why|how|is|are|does|do we|tell me)\b/i.test(text)) return "discuss";
+  if (/^(?:explain|discuss|describe|what|why|how|where|which|who|when|is|are|does|do we|tell me)\b/i.test(text)) return "discuss";
   if (/^(?:review|audit|inspect|read|locate|find|search|show|list|analy[sz]e|assess|discover|understand|explore|map)\b/i.test(text)) return "read";
   return "ambiguous";
 }

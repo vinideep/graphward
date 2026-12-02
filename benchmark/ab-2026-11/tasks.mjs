@@ -33,7 +33,8 @@ End your reply with a single line in exactly this format (no code fence):
 ANSWER_JSON: {"sourceFiles": ["src/..."], "testFiles": ["test/..."]}`,
     grade(dir, finalText) {
       const truth = {
-        sourceFiles: ["src/cli/index.ts", "src/hooks/index.ts", "src/orchestrators/health.ts"],
+        // The CLI body moved to src/cli/app.ts (src/cli/index.ts is a thin entry) in 1.4.4.
+        sourceFiles: [existsSync(path.join(dir, "src/cli/app.ts")) ? "src/cli/app.ts" : "src/cli/index.ts", "src/hooks/index.ts", "src/orchestrators/health.ts"],
         testFiles: ["test/audit-graph-repairs.test.mjs", "test/brief-freshness.test.mjs", "test/freshness.test.mjs"],
       };
       const m = /ANSWER_JSON:\s*(\{.*\})\s*$/m.exec(finalText || "");
@@ -120,7 +121,8 @@ ANSWER_JSON: {"sourceFiles": ["src/..."], "testFiles": ["test/..."]}`,
         staleWithFlagJson: (() => { const x = cli(stale, ["--fail-on-stale", "--json"]); let ok = false; try { ok = Array.isArray(JSON.parse(x.stdout).scores); } catch {} return { exit: x.status, jsonOk: ok }; })(),
         staleNoFlag: cli(stale, []).status,
         freshWithFlag: cli(fresh, ["--fail-on-stale"]).status,
-        helpMentions: sh(dir, process.execPath, ["dist/cli/index.js", "--help"]).stdout.includes("--fail-on-stale"),
+        // Plain --help lists the common commands only; freshness is in the full listing.
+        helpMentions: ["--help", "--help --all"].some(args => sh(dir, process.execPath, ["dist/cli/index.js", ...args.split(" ")]).stdout.includes("--fail-on-stale")),
       };
       const t = nodeTest(dir, ["test/freshness.test.mjs"]);
       const checks = [r.staleWithFlag === 2, r.staleWithFlagJson.exit === 2 && r.staleWithFlagJson.jsonOk, r.staleNoFlag === 0, r.freshWithFlag === 0, r.helpMentions, t.status === 0];

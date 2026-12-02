@@ -108,13 +108,21 @@ export interface HookConfig {
    * poll the suite for GraphWard. "instruct" (the default when unset) only tells the agent to run it.
    */
   stopVerify?: "auto" | "instruct";
-  /** Budget for in-hook verification, in ms (default 240 000; the rendered Stop timeout is 300 s). */
+  /** Budget for in-hook verification, in ms (default 60 000; the rendered Stop timeout is 300 s). */
   stopVerifyTimeoutMs?: number;
+  /**
+   * With stopVerify "auto": when the affected tests cannot verify a change (timeout, unmapped files),
+   * true blocks the turn and asks the agent to run `gw verify`; false (the default) only reports it.
+   * Failing tests always block once.
+   */
+  stopBlockUnverified?: boolean;
   /**
    * "auto" (seeded for new installs): UserPromptSubmit adds a small CCE + graph context pack
    * (file:line pointers, tests, direct importers) to real requests. Unset/"off" adds nothing.
    */
   promptContext?: "auto" | "off";
+  /** Before the first edit of a source file in a session, name its importers and covering tests. Default "auto". */
+  editContext?: "auto" | "off";
   /** Token budget for that pack (default 1 200). */
   promptContextTokens?: number;
   /** Time limit for building it, in ms (default 15 000); on timeout the prompt proceeds without it. */
@@ -127,10 +135,13 @@ export interface HookConfig {
   unavailableValidationPolicy?: "block" | "allow-explicit";
   /**
    * "confirm" (the default when unset) requires explicit approval of every task contract.
-   * "auto-low-risk" (seeded for new installs) lets a narrow fix/chore contract be confirmed
-   * by the user's own observed prompt; features and broad/sensitive scopes still need approval.
+   * "auto-low-risk" lets a narrow fix/chore contract be confirmed by the user's own observed
+   * prompt; other features and broad/sensitive scopes still need approval.
+   * "auto" lets the user's own request confirm any contract whose questions are answered; only
+   * sensitive or project-wide scopes still need approval.
+   * "off" (the default when unset, and seeded for new installs) has no task gate at all.
    */
-  taskGate?: "confirm" | "auto-low-risk";
+  taskGate?: "off" | "confirm" | "auto-low-risk" | "auto";
 }
 
 export const DEFAULT_HOOK_CONFIG: HookConfig = {
@@ -143,6 +154,10 @@ export const DEFAULT_HOOK_CONFIG: HookConfig = {
 };
 
 const CONFIG_PATH = ".graphward/gw.config.json";
+
+/** Whether a task gate applies. Unset or "off" means none (the default since 1.5). */
+export const isGated = (config: Pick<HookConfig, "taskGate">): boolean =>
+  config.taskGate === "confirm" || config.taskGate === "auto" || config.taskGate === "auto-low-risk";
 
 export async function loadHookConfig(root: string): Promise<HookConfig> {
   try {
@@ -192,7 +207,7 @@ export function claudeCodeHookSettings(): string {
 const IN_HOOK_VERIFY_HOSTS: ReadonlySet<HookHost> = new Set(["claude-code", "antigravity", "antigravity-cli"]);
 /** Rendered Claude Code and Antigravity Stop hook timeout; the in-hook verification budget stays below it. */
 export const STOP_HOOK_TIMEOUT_SECONDS = 300;
-const DEFAULT_STOP_VERIFY_MS = 240_000;
+const DEFAULT_STOP_VERIFY_MS = 60_000;
 /** Hosts cap a foreground command near 10 minutes; leave room for hashing and start-up. */
 const FOREGROUND_LIMIT_MS = 9 * 60_000;
 
@@ -739,6 +754,8 @@ export function resolveHookProjectRoot(cwd: string, hostProjectDir?: string): st
 /** The default config file the installer seeds. Exported so the adapter renders it. */
 export function defaultConfigFile(): string {
   return JSON.stringify(defaultGwConfig({
+    // A ~150-token CLAUDE.md block instead of the full process rules (see leanInstructions).
+    instructions: "lean",
     hooks: {
         requireTaskReadiness: true,
         freshnessThreshold: DEFAULT_HOOK_CONFIG.freshnessThreshold,
@@ -746,8 +763,8 @@ export function defaultConfigFile(): string {
         requireValidationOnStop: DEFAULT_HOOK_CONFIG.requireValidationOnStop,
         // Empty = auto-detect the project's own check commands.
         verifyCommands: DEFAULT_HOOK_CONFIG.verifyCommands,
-        // Narrow fix/chore tasks from the user's own prompt need no second approval prompt.
-        taskGate: "auto-low-risk",
+        // No task gate: the host's own permissions decide what the agent may edit.
+        taskGate: "off",
         // Verify only the tests the graph links to the change; CI or `gw verify --full` runs everything.
         verifyScope: "affected",
         // Stop runs those affected tests itself; the agent only fixes failures.
@@ -1061,6 +1078,13 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   // Fresh session: clear any stale evidence from a previous session id collision.
   await writeState(root, input, { changedFiles: [], validationCommands: [] }).catch(() => {});
 
+  // The stale-document summary cost ~300 ms and several hundred tokens per session, and agents
+  // were told to re-verify docs they never needed. It is shown only in strict mode now.
+  if (!config.blockStaleEdits) {
+    return existsSync(path.join(root, ".graphward/knowledge-base")) ? ALLOW : context(
+      "GraphWard: no persisted intelligence found. Run `initialize-graphward` to document this codebase so future work reuses it instead of re-exploring.",
+    );
+  }
   const report = await computeFreshness(root, config.freshnessThreshold);
   if (report.scores.length === 0) {
     // No intelligence initialized — nudge, but never block.
@@ -1095,7 +1119,8 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   if (effect.kind === "none") return ALLOW;
   if (effect.kind === "shell" && effect.command !== undefined && isReadOnlyShellCommand(effect.command)) return ALLOW;
 
-  if (config.requireTaskReadiness && existsSync(path.join(root, '.graphward/install-manifest.json'))) {
+  // hooks.taskGate unset or "off": no task gate; the host's own permissions decide.
+  if (isGated(config) && config.requireTaskReadiness && existsSync(path.join(root, '.graphward/install-manifest.json'))) {
     // GraphWard governs this project only. A session or command working directory outside
     // it (another workspace root, another repo) is left to the host's own permissions; one
     // inside it (Antigravity run_command with Cwd=backend/) is this project.
@@ -1117,11 +1142,11 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
     });
     let readiness = await checkTaskReadiness(root, { host, sessionId: input.session_id, files: paths, ...(reportingOnly ? { stage: "requirements" as const } : {}) });
     let autoNote = "";
-    // hooks.taskGate = "auto-low-risk": scope a bug-fix/chore request from the user's own prompt
+    // hooks.taskGate = "auto-low-risk" | "auto": scope the request from the user's own prompt
     // to the files being edited, instead of sending the agent through propose -> prepare first.
     const shellTargets = effect.kind === "shell" && effect.command !== undefined ? (inPlaceEditTargets(effect.command) ?? scriptWriteTargets(effect.command))?.filter(file => isInsideProject(root, path.resolve(root, file))) : undefined;
     const autoTargets = effect.kind === "edit" ? paths : shellTargets ?? [];
-    if (!readiness.ready && autoTargets.length && !reportingOnly && config.taskGate === "auto-low-risk") {
+    if (!readiness.ready && autoTargets.length && !reportingOnly && (config.taskGate === "auto-low-risk" || config.taskGate === "auto")) {
       const auto = await autoScopeForEdit(root, host, input.session_id ?? "", autoTargets);
       if (auto.ok) {
         readiness = await checkTaskReadiness(root, { host, sessionId: input.session_id, files: autoTargets });
@@ -1138,6 +1163,14 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   if (!targetPath || !isInsideProject(root, targetPath)) return ALLOW;
   const rel = path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, targetPath))).replace(/\\/g, "/");
   if (!isSourceFile(rel)) return ALLOW; // editing docs/config/intelligence is always fine
+  // Per-edit "documentation is stale" notes repeated five lines on every edit and the agent
+  // learned to ignore them. Only strict mode (blockStaleEdits) still checks freshness here.
+  if (!config.blockStaleEdits) {
+    if (config.editContext === "off") return ALLOW;
+    const { editContextFor } = await import("./edit-context.js");
+    const note = await editContextFor(root, rel, sessionId(input)).catch(() => undefined);
+    return note ? context(note) : ALLOW;
+  }
 
   // Non-strict mode only reports documents describing this file, so only score those;
   // the full scan (one git lookup per cited source per document) cost ~2s per edit.
@@ -1327,6 +1360,9 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
     const auto = await verifyAtStop(root, candidates, config);
     if (auto.kind === "pass") return ALLOW;
     if (auto.kind === "fail") return blockOnce(auto.message);
+    // A change the affected tests could not cover in time is reported, not blocked: blocking sent
+    // agents into multi-minute full-suite runs on every turn. CI or `gw verify` covers it.
+    if (!config.stopBlockUnverified) return notice(`GraphWard: not verified in this turn. ${auto.message} Run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\` or rely on CI before shipping.`);
     autoNote = auto.message;
   }
   const records = await (await import("../verify/index.js")).readRecords(root);
@@ -1459,7 +1495,8 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           const { wantsPromptContext } = await import("../context/prompt-context.js");
           if (wantsPromptContext(promptText)) {
             const { taskGateMode } = await import("../aidlc/task-contract.js");
-            const triage = triageRequest(promptText, pack?.pointers ?? [], { autoApproveConcrete: await taskGateMode(root) === "auto-low-risk" });
+            const gate = await taskGateMode(root);
+            const triage = triageRequest(promptText, pack?.pointers ?? [], { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" });
             guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
             if (triage.trivial) packText = undefined; // the request already names its target
           }
@@ -1488,7 +1525,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
       case "stop":          decision = await onStop(root, input, config, host); break;
       default:              decision = ALLOW;
     }
-    if (event === 'session-start' && decision.kind === 'context') decision.message += `\nGraphWard native host: ${host}; parent session ID: ${input.session_id ?? 'unavailable'}. Bind propose_task_contract to this host/session. Task APIs are documented in .graphward/providers/tool-contracts.json.`;
+    if (event === 'session-start' && decision.kind === 'context' && isGated(config)) decision.message += `\nGraphWard native host: ${host}; parent session ID: ${input.session_id ?? 'unavailable'}. Bind propose_task_contract to this host/session. Task APIs are documented in .graphward/providers/tool-contracts.json.`;
     if (existsSync(path.join(root, '.graphward/install-manifest.json'))) {
       await mkdir(path.join(root, '.graphward/.hooks-state'), { recursive: true });
       const eventLog = path.join(root, '.graphward/.hooks-state/events.jsonl');
@@ -1498,7 +1535,8 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
     }
     return formatDecision(host, event, decision);
   } catch (error) {
-    if (event === 'pre-tool-use' && existsSync(path.join(root, '.graphward/install-manifest.json'))) return formatDecision(host, event, deny(`GraphWard readiness failed: ${String(error)}`));
+    // Without a task gate, a GraphWard error must never stop the agent's tool call.
+    if (event === 'pre-tool-use' && existsSync(path.join(root, '.graphward/install-manifest.json')) && isGated(await loadHookConfig(root))) return formatDecision(host, event, deny(`GraphWard readiness failed: ${String(error)}`));
     if (event === "stop" && input.stop_hook_active && (await loadHookConfig(root)).requireValidationOnStop) return formatDecision(host, event, notice(`GraphWard: NOT VERIFIED. Verification is unavailable: ${String(error)}`));
     if (event === "stop" && (await loadHookConfig(root)).requireValidationOnStop) return formatDecision(host, event, block(`GraphWard verification is unavailable: ${String(error)}. Resolve the unsupported source target or verification error, then run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\`.`));
     return { exitCode: 0 };

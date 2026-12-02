@@ -205,27 +205,49 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
   const { TypeScriptCompilerResolver } = await import("../parsers/typescript-compiler.js");
   const compiler = new TypeScriptCompilerResolver(root);
   if (await compiler.initialize() && compiler.getDiscoveredConfigs().length) {
-    for (const file of sourceFiles.filter(file => /\.(?:[cm]?ts|tsx|js|jsx)$/.test(file))) {
+    const compiled = sourceFiles.filter(file => /\.(?:[cm]?ts|tsx|js|jsx)$/.test(file));
+    compiler.prime(compiled);
+    // Index lookups: these ran as linear scans per call, quadratic over a repository's calls.
+    const builtIds = new Set(allNodes.map(node => node.id));
+    const nodeIds = new Set([...builtIds, ...unchangedSymbols.map(node => node.id)]);
+    const lexicalCallsAt = new Map<string, GraphEdge[]>();
+    for (const edge of allEdges) {
+      if (edge.relation !== "calls" || edge.metadata.compilerResolved) continue;
+      for (const site of edge.evidence) {
+        const list = lexicalCallsAt.get(site);
+        if (list) list.push(edge); else lexicalCallsAt.set(site, [edge]);
+      }
+    }
+    const superseded = new Set<GraphEdge>();
+    const included = new Map<string, boolean>();
+    for (const file of compiled) {
       const analysis = await compiler.analyzeFile(file);
       const relative = path.relative(root, file).replace(/\\/g, "/");
       for (const call of analysis.calls) {
         const target = call.resolvedTarget;
-        if (target) {
-          // A compiler-resolved external/builtin call must not retain a lexical
-          // guess to an unrelated same-named project method.
-          for (let index = allEdges.length - 1; index >= 0; index--) {
-            const edge = allEdges[index];
-            if (edge.relation === "calls" && !edge.metadata.compilerResolved && edge.evidence.includes(`${relative}:${call.line}`)) allEdges.splice(index, 1);
-          }
-        }
-        if (!target || target.isExternal || !target.declarationFile || !(await policy.explainExisting(target.declarationFile)).included) continue;
+        // A compiler-resolved external/builtin call must not retain a lexical
+        // guess to an unrelated same-named project method.
+        if (target) for (const edge of lexicalCallsAt.get(`${relative}:${call.line}`) ?? []) superseded.add(edge);
+        if (!target || target.isExternal || !target.declarationFile) continue;
+        let declared = included.get(target.declarationFile);
+        if (declared === undefined) included.set(target.declarationFile, declared = (await policy.explainExisting(target.declarationFile)).included);
+        if (!declared) continue;
         const from = `symbol:${sourceKey(relative)}#${call.callerSymbol}`;
         const to = `symbol:${sourceKey(target.declarationFile)}#${target.qualifiedName}`;
-        if (!allNodes.some(node => node.id === from)) continue;
-        if (!allNodes.some(node => node.id === to) && !unchangedSymbols.some(node => node.id === to)) allNodes.push({ id: to, kind: "symbol", label: target.qualifiedName, path: sourceKey(target.declarationFile), confidence: "verified", metadata: { extraction: "typescript-compiler" }, evidence: [`${target.declarationFile}:${target.declarationLine ?? 1}`] });
+        if (!builtIds.has(from)) continue;
+        if (!nodeIds.has(to)) {
+          nodeIds.add(to);
+          builtIds.add(to);
+          allNodes.push({ id: to, kind: "symbol", label: target.qualifiedName, path: sourceKey(target.declarationFile), confidence: "verified", metadata: { extraction: "typescript-compiler" }, evidence: [`${target.declarationFile}:${target.declarationLine ?? 1}`] });
+        }
         allEdges.push({ from, to, relation: "calls", confidence: "verified", metadata: { resolution: "typescript-compiler", compilerResolved: true, empiricalCalibration: "unmeasured" }, evidence: [`${relative}:${call.line}`] });
       }
       for (const call of analysis.dynamicCalls) parserUnknowns.push(`Dynamic call unresolved by compiler at ${relative}:${call.line}: ${call.reason}`);
+    }
+    if (superseded.size) {
+      const kept = allEdges.filter(edge => !superseded.has(edge));
+      allEdges.length = 0;
+      allEdges.push(...kept);
     }
   } else parserUnknowns.push("Compiler semantic call analysis unavailable or repository compiler configuration missing; lexical call resolution is not compiler proof.");
   for (const file of sourceFiles.filter(file => !/\.(?:[cm]?ts|tsx|js|jsx|mjs|cjs|py)$/.test(file))) parserUnknowns.push(`Symbol/call coverage unavailable for ${path.relative(root, file)}; import extraction only.`);

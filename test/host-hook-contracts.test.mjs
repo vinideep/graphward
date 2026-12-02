@@ -25,7 +25,7 @@ async function fixture(t) {
   await mkdir(path.join(root, "src"));
   await mkdir(path.join(root, "backend"));
   await writeFile(path.join(root, "src/index.ts"), "export const a = 1;\n");
-  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ providers: { policy: "native" } }));
+  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ providers: { policy: "native" }, hooks: { taskGate: "confirm" } }));
   await writeFile(path.join(root, ".graphward/install-manifest.json"), "{}");
   return root;
 }

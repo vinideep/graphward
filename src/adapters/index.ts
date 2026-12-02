@@ -93,13 +93,30 @@ Advanced tools (simulation, risk, graph slicing, experiments, handoffs, learned 
 CLI equivalents: \`npx gw map|gate <name>|verify|freshness|context|claims verify|git-analysis .\`. \`gate\` and \`verify\` exit non-zero on failure, so they work in CI too.
 `;
 
+/**
+ * `"instructions": "lean"` (seeded for new installs): a ~150-token block instead of ~1.5k tokens
+ * of process rules the model re-reads every turn. It names only what changes the agent's behaviour:
+ * use the context note, use the graph tools for callers/impact, let Stop run the tests.
+ */
+const leanInstructions = (nativeHooks: boolean) => `# GraphWard
+
+GraphWard keeps a code graph and search index of this repository.
+
+- A request may arrive with a short GraphWard context note (relevant files, tests, importers). Start from it instead of searching broadly.
+- For "where is X defined", "who calls X" or "what breaks if I change Y", call the \`graphward\` MCP tools \`find_symbol\`, \`who_calls\` or \`analyze_change_impact\` instead of repeated grep.
+- Run only the specific tests you need, not the whole suite.${nativeHooks ? " When you finish, GraphWard runs the affected tests and reports failures; fix those." : " Before finishing, run `npx gw verify .`."}
+- Workflows such as \`initialize-graphward\`, \`sync-graphward\`, \`analyze-impact\` and \`review-engineering-change\` are available when asked for; they are optional.
+`;
+
 function providerInstructions(options: {
   agentsPath?: string;
   routingPath: string;
   indexPath: string;
   nativeHooks: boolean;
   workflowMode?: WorkflowMode;
+  lean?: boolean;
 }): string {
+  if (options.lean) return leanInstructions(options.nativeHooks);
   const agentLine = options.agentsPath
     ? `- When the ${options.agentsPath} directory is available, start non-trivial work with the engineering-orchestrator custom agent. It routes the request to the right specialist and keeps the workflow evidence-based.`
     : "- This provider has no installed custom-agent surface; route non-trivial work through a GraphWard entry workflow.";
@@ -110,7 +127,7 @@ function providerInstructions(options: {
     + `\n- ${options.nativeHooks ? "Native hook integration is generated. Discovery, connection and enforcement require separate host qualification; hooks are guardrails with documented bypasses." : "This provider has no GraphWard runtime hooks; run `gw verify` and applicable `gw gate` commands in CI before completion."}\n`
     + (options.nativeHooks ? options.workflowMode === "concise"
       ? "- **Task gate.** Hooks retain mutation readiness and conservative tool-effect checks; names and read-only request intent never grant authority. To edit: `propose_task_contract` with the native host/session → obtain the user's current confirmation through `howToConfirm` → `prepare_task_context` with taskId → `get_task_readiness`. Respect actual target scope, project/domain safeguards and native permissions. Finish changed source with verification: under `hooks.stopVerify: \"auto\"` the Stop hook runs the affected tests itself, so just finish and fix any failure it reports; otherwise run the `verify` command Stop names, once (in the foreground with a long timeout, or in the background when Stop says it takes longer, then end your turn; never poll or restart it); unchanged read-only sessions may exempt pre-existing dirt only when complete bound provenance proves it.\n"
-      : "- **Task gate.** Until a task is confirmed, hooks gate file edits inside the project, write-capable shell commands, and MCP filesystem/local execution effects. Read-only search and safe source pipelines remain available; tool names alone grant no exemption. Browser operations with local output paths are edits. Trusted GraphWard recovery tools remain reachable; running checks is not read-only provenance. To edit: `propose_task_contract` (pass host and sessionId; scope accepts prefixes or globs) → follow its `howToConfirm` (Claude Code: `AskUserQuestion` containing the exact challenge with an `Approve scope` option) → `prepare_task_context` with taskId → `get_task_readiness`. Edits inside the confirmed scope keep context valid; external file edits remain governed by native permissions; finish with verification: under `hooks.stopVerify: \"auto\"` the Stop hook runs the affected tests itself, so just finish and fix any failure it reports; otherwise run the `verify` command Stop names, once (in the foreground with a long timeout, or in the background when Stop says it takes longer, then end your turn; never poll or restart it). Checks, builds and housekeeping with no behavior change use contract kind `chore`. **Request lanes:** under `hooks.promptTriage: \"auto\"` the prompt hook tells you how to handle each request: answer questions with the supplied context; make concrete fixes directly (scope and verification are automatic); for a vague change request ask the listed questions with AskUserQuestion before editing; a fully specified feature or refactor (concrete target and behaviour, narrow non-sensitive scope) is approved by the request itself under `hooks.taskGate: \"auto-low-risk\"`, so just make it; for any other feature or refactor propose the contract and get it approved with AskUserQuestion in the same turn, never by ending your turn.\n" : "");
+      : "- **Task gate.** Until a task is confirmed, hooks gate file edits inside the project, write-capable shell commands, and MCP filesystem/local execution effects. Read-only search and safe source pipelines remain available; tool names alone grant no exemption. Browser operations with local output paths are edits. Trusted GraphWard recovery tools remain reachable; running checks is not read-only provenance. To edit: `propose_task_contract` (pass host and sessionId; scope accepts prefixes or globs) → follow its `howToConfirm` (Claude Code: `AskUserQuestion` containing the exact challenge with an `Approve scope` option) → `prepare_task_context` with taskId → `get_task_readiness`. Edits inside the confirmed scope keep context valid; external file edits remain governed by native permissions; finish with verification: under `hooks.stopVerify: \"auto\"` the Stop hook runs the affected tests itself, so just finish and fix any failure it reports; otherwise run the `verify` command Stop names, once (in the foreground with a long timeout, or in the background when Stop says it takes longer, then end your turn; never poll or restart it). Checks, builds and housekeeping with no behavior change use contract kind `chore`. **Request lanes:** under `hooks.promptTriage: \"auto\"` the prompt hook tells you how to handle each request: answer questions with the supplied context; make concrete fixes directly (scope and verification are automatic); for a vague change request ask the listed questions with AskUserQuestion before editing, then proceed with the answers. Under `hooks.taskGate: \"auto\"` the user's request (with those answers) approves any fix, chore, feature or refactor, so just make it: no proposal or `Approve scope` question, except when GraphWard blocks a sensitive file (.claude, .github, auth, secrets, migrations, gw.config, lockfiles). Under `\"auto-low-risk\"` only a fully specified feature or refactor with a narrow non-sensitive scope is approved by the request; any other feature or refactor is proposed and approved with AskUserQuestion in the same turn, never by ending your turn.\n" : "");
 }
 
 /**
@@ -547,7 +564,7 @@ implementation request:
   );
 }
 
-async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: WorkflowMode): Promise<RenderedFile[]> {
+async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: WorkflowMode, lean = false): Promise<RenderedFile[]> {
   switch (ide) {
     case "antigravity": {
       const [bundle, agents, workflows] = await Promise.all([
@@ -648,7 +665,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         jsonMerge(".claude/settings.json", claudeCodeHookSettings(), ide),
         jsonMerge(".mcp.json", mcpServerRegistration(projectRoot), ide),
         seed(".graphward/gw.config.json", defaultConfigFile(), ide),
-        block("CLAUDE.md", providerInstructions({ agentsPath: ".claude/agents/", routingPath: ".claude/WORKFLOW-ROUTING.md", indexPath: ".claude/skills/SKILLS-INDEX.md", nativeHooks: true, workflowMode }) + (workflowMode === "concise" ? claudeCodeInstructions
+        block("CLAUDE.md", providerInstructions({ agentsPath: ".claude/agents/", routingPath: ".claude/WORKFLOW-ROUTING.md", indexPath: ".claude/skills/SKILLS-INDEX.md", nativeHooks: true, workflowMode, lean }) + (lean ? "" : workflowMode === "concise" ? claudeCodeInstructions
           .replace("a validation command actually ran", "a passing verification receipt covers changed source")
           .replace("Hooks are fail-safe: with no intelligence installed they do nothing.", "Managed mutation-readiness errors remain fail-closed; discovery and native permissions retain their own boundaries.") : claudeCodeInstructions), ide),
       ];
@@ -699,7 +716,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         ...bundle,
         ...agentFiles,
         ...promptFiles,
-        block(".github/copilot-instructions.md", providerInstructions({ agentsPath: ".github/agents/", routingPath: ".github/WORKFLOW-ROUTING.md", indexPath: ".github/skills/SKILLS-INDEX.md", nativeHooks: false, workflowMode }), ide),
+        block(".github/copilot-instructions.md", providerInstructions({ agentsPath: ".github/agents/", routingPath: ".github/WORKFLOW-ROUTING.md", indexPath: ".github/skills/SKILLS-INDEX.md", nativeHooks: false, workflowMode, lean }), ide),
       ];
     }
     case "gemini-cli": {
@@ -741,7 +758,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
       return [
         ...bundle,
         ...commands,
-        block("GEMINI.md", providerInstructions({ routingPath: ".agents/WORKFLOW-ROUTING.md", indexPath: ".agents/skills/SKILLS-INDEX.md", nativeHooks: false, workflowMode }), ide),
+        block("GEMINI.md", providerInstructions({ routingPath: ".agents/WORKFLOW-ROUTING.md", indexPath: ".agents/skills/SKILLS-INDEX.md", nativeHooks: false, workflowMode, lean }), ide),
       ];
     }
     case "commandcode": {
@@ -889,10 +906,13 @@ export function isIdeId(input: string): input is IdeId {
 
 export async function renderAdapters(ides: IdeId[], projectRoot = process.cwd()): Promise<RenderedFile[]> {
   const unique = [...new Set(ides)];
-  const workflowMode = (await loadGwConfig(projectRoot)).workflow.mode;
+  const config = await loadGwConfig(projectRoot);
+  const workflowMode = config.workflow.mode;
+  // Lean unless a project asks for the full process rules with "instructions": "full".
+  const lean = config.instructions !== "full";
   const { createConsolidatedRegistry } = await import("../mcp/consolidated.js");
   const toolContracts = (await createConsolidatedRegistry(projectRoot)).list();
-  const outputs = await Promise.all(unique.map(async ide => [...await renderAdapter(ide, projectRoot, workflowMode), ...await hostIntegration(ide, projectRoot, workflowMode)]));
+  const outputs = await Promise.all(unique.map(async ide => [...await renderAdapter(ide, projectRoot, workflowMode, lean), ...await hostIntegration(ide, projectRoot, workflowMode)]));
   const invocation = resolveRuntimeInvocation();
   const command = [invocation.command, ...invocation.args].map(value => quoteShellArgument(value)).join(' ');
   const files = mergeRenderedFiles([...outputs.flat(), { path: ".graphward/providers/tool-contracts.json", content: JSON.stringify({ schemaVersion: 1, tools: toolContracts }, null, 2) + "\n", kind: "file", owners: unique }]);

@@ -136,7 +136,7 @@ async function sourceHashes(manifestPath: string): Promise<Record<string, string
  */
 export async function runCceIndex(
   root: string,
-  options: { runner?: ProcessRunner; providerHome?: string; onProgress?: (message: string) => void } = {},
+  options: { runner?: ProcessRunner; providerHome?: string; onProgress?: (message: string) => void; force?: boolean } = {},
 ): Promise<CceIndexResult> {
   const runner = options.runner ?? runProcess;
   const status = await providerStatus("cce", { runner, providerHome: options.providerHome });
@@ -144,6 +144,14 @@ export async function runCceIndex(
     return { ok: false, degraded: true, status, message: `${status.message} GraphWard native scoped retrieval remains active.` };
   }
   const canonicalRoot = toCanonicalPath(root);
+  if (!options.force) {
+    // Re-indexing an unchanged source universe cost ~4 s per sync for an identical index.
+    const { cceState } = await import("./project-status.js");
+    const { workspaceHash } = await computeProviderSourceSnapshot(canonicalRoot);
+    if ((await cceState(canonicalRoot, workspaceHash)).health === "current") {
+      return { ok: true, degraded: false, status, workspaceHash, manifestPath: CCE_RUN_PATH, message: "CCE index already matches the current source; indexing skipped." };
+    }
+  }
   options.onProgress?.("Syncing provider workspace for CCE...");
   const project = toCanonicalPath(path.join(canonicalRoot, CCE_PROJECT));
   const workspace = await syncProviderWorkspace(canonicalRoot, `${CCE_PROJECT}/workspace`);

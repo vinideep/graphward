@@ -14,6 +14,7 @@ async function fixture(t) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-audit-authority-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   await write(root, 'src/a.ts', 'export const a = 1;\n');
+  await write(root, '.graphward/gw.config.json', { hooks: { taskGate: 'confirm' } });
   return root;
 }
 async function write(root, file, value) {

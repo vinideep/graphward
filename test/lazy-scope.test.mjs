@@ -94,7 +94,7 @@ test('a feature request filed as a chore is not auto-confirmed', async t => {
 });
 
 test('confirm mode keeps today\'s behaviour: no automatic contract', async t => {
-  const root = await project(t, {});
+  const root = await project(t, { taskGate: 'confirm' });
   await prompt(root, 'Please fix the bug in src/index.ts');
   assert.ok(denied(await edit(root, 'src/index.ts')));
   assert.equal(await resolveSessionTask(root, 'claude-code', 's'), undefined);

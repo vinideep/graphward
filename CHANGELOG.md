@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Changed
+- **No task gate by default.** `hooks.taskGate` is `"off"` unless a project sets it, and new installs write `"off"`. There is no contract, approval question or readiness check before an edit; the host's own permissions decide. `"confirm"`, `"auto-low-risk"` and `"auto"` work as before, and the new `"auto"` mode approves a concrete request of any size from its own wording (sensitive files still ask). AI-DLC workflows still record a task, which confirms itself when there is no gate.
+- **Stop never blocks on "not verified".** When the affected tests cannot run, Stop ends the turn with a notice instead of blocking (set `hooks.stopBlockUnverified: true` for the old behaviour). Real test failures still block once. The affected run is capped at 60 s (was 240 s) and skips a leading build step when no compiled source changed.
+- **Lean instructions.** The generated CLAUDE.md, Copilot and Gemini blocks are about 750 characters instead of about 7,900 (set `"instructions": "full"` for the long form). SessionStart adds nothing unless strict freshness is on.
+- **Fewer listed MCP tools without a gate.** With no task gate the server lists 12 tools instead of 15, leaving out the three task-gate tools (`mcp.tools: "core"` or `"all"` lists more; every tool stays callable).
+- **Triage asks less.** Without a gate, only a vague goal ("make it better") or a few words with no target are sent to clarifying questions; "fix the bug where X repeats" goes straight to work. "Where / which / who / when" questions are read as questions.
+- **The `/graphward` workflow skips the task contract unless a gate is configured.**
+
+### Added
+- **Pre-edit context.** The first time a session edits a source file, the PreToolUse hook names the modules that import it and the tests that cover it, from the code graph (about 35 ms; `hooks.editContext: "off"` to disable). The agent can run those tests instead of the whole suite and keep callers compatible without grepping for them.
+
+### Performance
+- **Hooks start in about 80 ms instead of about 190 ms.** `hook` no longer loads every CLI command; the entry point loads only the hooks module (bare `node` is about 70 ms).
+- **Knowledge sync with nothing changed takes about 4 s instead of about 33 s.** Graphify extraction and CCE indexing are skipped when the source snapshot already matches, CCE indexing runs alongside the graph work, derived facts are computed once per sync and cached under the source hash, and span hashes are memoised.
+- **The code graph builds about 40% faster.** The TypeScript program is built once for every analysed file, instead of being rebuilt (and its type-checker caches lost) whenever a file outside `tsconfig.json` came up, and two per-call linear scans became index lookups (10.6 s to 6.2 s on this repository).
+
 ### Fixed
 - **Antigravity edits no longer stall at the task gate.** Antigravity has no prompt-submit hook, but it sends the user's prompt as `lastUserInput` with every tool call. GraphWard now reads it, so under `hooks.taskGate: "auto-low-risk"` clear bug fixes, chores and fully specified changes are scoped from the prompt, as in Claude Code. Pasting the approval challenge as a message approves a task there too. In benchmark runs on 1.4.2, every Antigravity code change was denied first, and one rename spent about 170 steps working out how to get past the gate.
 - **Wrong MCP calls say what was expected.** An argument error now includes the tool's expected arguments, and the gate's "no task contract" denial shows an example contract. Antigravity's `call_mcp_tool` never shows agents a tool's schema, so before this they only saw `contract is required.`

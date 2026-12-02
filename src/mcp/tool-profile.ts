@@ -28,17 +28,25 @@ export const CORE_MCP_TOOLS: readonly string[] = [
   "update_aidlc_state",
 ];
 
-export type McpToolProfile = "core" | "all";
+/** Task-gate tools: only useful when a project turns the gate on (hooks.taskGate). */
+export const TASK_GATE_TOOLS: readonly string[] = ["propose_task_contract", "prepare_task_context", "get_task_readiness"];
+
+/** The default when no task gate is configured: core without the task-gate tools. */
+export const LEAN_MCP_TOOLS: readonly string[] = CORE_MCP_TOOLS.filter(name => !TASK_GATE_TOOLS.includes(name));
+
+export type McpToolProfile = "lean" | "core" | "all";
 
 export function mcpToolProfile(config: Record<string, unknown> | undefined, env: NodeJS.ProcessEnv = process.env): McpToolProfile {
   const fromEnv = env.GRAPHWARD_MCP_TOOLS?.trim().toLowerCase();
-  if (fromEnv === "all" || fromEnv === "core") return fromEnv;
+  if (fromEnv === "all" || fromEnv === "core" || fromEnv === "lean") return fromEnv;
   const mcp = config?.mcp as { tools?: unknown } | undefined;
-  return mcp?.tools === "all" ? "all" : "core";
+  if (mcp?.tools === "all" || mcp?.tools === "core" || mcp?.tools === "lean") return mcp.tools;
+  const gate = (config?.hooks as { taskGate?: unknown } | undefined)?.taskGate;
+  return gate === "confirm" || gate === "auto" || gate === "auto-low-risk" ? "core" : "lean";
 }
 
 export function advertisedTools<T extends { name: string }>(tools: T[], profile: McpToolProfile): T[] {
   if (profile === "all") return tools;
-  const core = new Set(CORE_MCP_TOOLS);
+  const core = new Set(profile === "lean" ? LEAN_MCP_TOOLS : CORE_MCP_TOOLS);
   return tools.filter(tool => core.has(tool.name));
 }
