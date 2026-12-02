@@ -1254,7 +1254,7 @@ async function promptContextFor(root: string, prompt: string, config: HookConfig
 async function verifyAtStop(root: string, candidates: string[], config: HookConfig): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string }> {
   const verify = await import("../verify/index.js");
   const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
-  const changed = await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : candidates;
+  const changed = await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
   const plan = await verify.planAffectedRun(root, required, changed);
   if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.` };
   const failure = (record: import("../verify/index.js").VerificationRecord, cached: boolean) => {
@@ -1316,8 +1316,14 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   // Git tree means everything was committed, not that the change set is unknown.
   // Outside Git, only files a receipt can bind count (nested repos' .gitignore applies).
   const state = await readState(root, input);
-  const candidates = (await isGitWorkTree(root) ? await changedFiles(root) : await withinNonGitScope(root, state.changedFiles)).filter(isSourceFile);
-  if (candidates.length === 0) return ALLOW; // no source changed
+  const inGit = await isGitWorkTree(root);
+  const sourceChanges = (inGit ? await changedFiles(root) : await withinNonGitScope(root, state.changedFiles)).filter(isSourceFile);
+  if (sourceChanges.length === 0) return ALLOW; // no source changed
+  // Comments and blank lines cannot change behaviour: building and testing a comment typo fix
+  // cost ~100 s per turn. Only provable cases are skipped (see verify/trivial-change.ts).
+  const trivial = inGit ? await (await import("../verify/trivial-change.js")).commentOnlyChanges(root, sourceChanges) : new Set<string>();
+  const candidates = sourceChanges.filter(file => !trivial.has(file));
+  if (candidates.length === 0) return ALLOW; // comment-only edits
 
   if ((await loadGwConfig(root)).workflow.mode === "concise") {
     const baseline = await readOnlyState(root, input, host);

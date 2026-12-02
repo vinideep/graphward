@@ -11,6 +11,7 @@
 - **The `/graphward` workflow skips the task contract unless a gate is configured.**
 
 ### Added
+- **Stop skips tests for comment-only changes.** When every changed source file differs from `HEAD` only in comments or blank lines, Stop ends the turn without building or running tests. Two checks must agree: each changed line is blank or a comment, and the file matches `HEAD` once comments are removed by a string-aware scanner, so `//` inside a string or code wrapped in `/* */` still counts as a change. New, deleted and untracked files, Python indentation, and languages it does not know are always verified. On the benchmark's typo-fix run, Stop dropped from about 100 s to 70 ms.
 - **Pre-edit context.** The first time a session edits a source file, the PreToolUse hook names the modules that import it and the tests that cover it, from the code graph (about 35 ms; `hooks.editContext: "off"` to disable). The agent can run those tests instead of the whole suite and keep callers compatible without grepping for them.
 
 ### Performance
