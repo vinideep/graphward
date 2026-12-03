@@ -25,6 +25,7 @@ function prepare(scratch) {
   // multi-repository workspace. Its graph is rebuilt once with the current GraphWard build.
   if (process.env.AB_SOURCE) {
     cpSync(process.env.AB_SOURCE, base, { recursive: true, verbatimSymlinks: true });
+    if (process.env.AB_REINSTALL) run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "update", ".", "--yes"]);
     run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "map", "."]);
     writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ source: process.env.AB_SOURCE, graphward: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
     console.log("prepared", base);
@@ -45,12 +46,16 @@ function prepare(scratch) {
   }
   run(REPO, "git", ["archive", "--format=tar", "-o", tar, treeish]);
   run(base, "tar", ["-xf", tar]);
+  rmSync(tar, { force: true });
   symlinkSync(path.join(REPO, "node_modules"), path.join(base, "node_modules"));
   // .claude/ (skills, agents, hooks settings) is gitignored here, so git archive omits it.
   cpSync(path.join(REPO, ".claude"), path.join(base, ".claude"), { recursive: true });
   // HEAD's README version banner can lag package.json, which fails a repo test in every arm.
   if (existsSync(path.join(base, "scripts/sync-readme-version.mjs"))) run(base, process.execPath, ["scripts/sync-readme-version.mjs"]);
   run(base, process.execPath, ["scripts/build.mjs"]);
+  // AB_REINSTALL=1: re-render the GraphWard install with the current build, so the arm gets what a
+  // fresh `gw update` writes (this repository's own .claude/ may predate a default change).
+  if (process.env.AB_REINSTALL) run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "update", ".", "--yes"]);
   writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), tree: treeish, preparedAt: new Date().toISOString() }, null, 2));
   console.log("prepared", base);
 }
@@ -196,6 +201,8 @@ async function one(scratch, arm, taskId, rep) {
     grade, finalTextTail: String(result.result || "").slice(-600), stderrTail: stream.err.slice(-400),
   };
   writeFileSync(path.join(outDir, `${id}.json`), JSON.stringify(record, null, 2));
+  // Each run copy (repo snapshot + CCE index + graph) is hundreds of MB; keep it only on request.
+  if (!process.env.AB_KEEP_RUNS) rmSync(dir, { recursive: true, force: true });
   console.log(JSON.stringify({ id, prompts, pass: grade.pass, score: grade.score, turns: record.numTurns, cost: record.costUsd, tools: record.toolCalls, mcp: record.mcpCalls, hookBlocks: record.hookBlocks }));
 }
 

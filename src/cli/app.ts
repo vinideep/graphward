@@ -819,7 +819,7 @@ export async function main(): Promise<void> {
   }
 
   if (options.command === "verify") {
-    const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV } = await import("../verify/index.js");
+    const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV, VERIFY_ORIGIN_ENV } = await import("../verify/index.js");
     const { loadHookConfig } = await import("../hooks/index.js");
     const config = await loadHookConfig(options.root);
     const cf = await changedFiles(options.root);
@@ -849,6 +849,7 @@ export async function main(): Promise<void> {
       mode: options.impactOnly && !options.full ? "impact" : "baseline",
       affected: !options.full && !options.impactOnly && config.verifyScope === "affected",
       changedFiles: cf,
+      ...(process.env[VERIFY_ORIGIN_ENV] === "background" ? { origin: "background" as const } : {}),
       provenance: options.provenance ?? "unknown",
       resume: !options.full,
       signal: interrupt.signal,

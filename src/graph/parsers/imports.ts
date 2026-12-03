@@ -1,3 +1,4 @@
+import type { TsConfigInfo } from "./typescript-compiler.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { GraphNode, GraphEdge } from "../schema.js";
@@ -189,7 +190,7 @@ function collectASTMatches(content: string, filePath: string, ts: any): RawMatch
   return out;
 }
 
-async function extractJSImports(filePath: string, root: string, existingPolicy?: ProjectFilePolicy): Promise<ImportResult> {
+async function extractJSImports(filePath: string, root: string, existingPolicy?: ProjectFilePolicy, knownConfigs?: TsConfigInfo[]): Promise<ImportResult> {
   let content: string;
   try {
     content = await readFile(filePath, "utf8");
@@ -207,11 +208,13 @@ async function extractJSImports(filePath: string, root: string, existingPolicy?:
   // from|to|relation -> already emitted, so a type-only import is never also
   // counted as a runtime import (the old `[^'"]*` spanned `type { Foo }`).
   const seen = new Set<string>();
-  const { loadTypeScriptCompiler, discoverTsConfigs } = await import("./typescript-compiler.js");
+  const { loadTypeScriptCompiler, discoverTsConfigs, owningConfig } = await import("./typescript-compiler.js");
   const compiler = await loadTypeScriptCompiler(root);
   const policy = existingPolicy ?? await ProjectFilePolicy.load(root);
-  const configs = compiler ? [...discoverTsConfigs(root, compiler).values()] : [];
-  const applicable = configs.filter(config => config.fileNames.includes(filePath)).sort((a, b) => b.configPath.length - a.configPath.length)[0];
+  // Discovering configs expands their include globs over the whole tree: a graph build passes
+  // them in once instead of rediscovering them for every file.
+  const configs = compiler ? knownConfigs ?? [...discoverTsConfigs(root, compiler).values()] : [];
+  const applicable = owningConfig(configs, filePath);
 
   if (!compiler) unknowns.push(`AST import analysis unavailable for ${relFile}; lexical import matches are inferred.`);
   for (const { specifier, typeOnly, line, kind } of compiler ? collectASTMatches(content, filePath, compiler) : collectJSMatches(source)) {
@@ -620,7 +623,7 @@ async function extractJavaImports(filePath: string, root: string): Promise<Impor
 
 import { parseWithTreeSitter } from "./tree-sitter.js";
 
-export async function extractImports(filePath: string, root: string, policy?: ProjectFilePolicy): Promise<ImportResult> {
+export async function extractImports(filePath: string, root: string, policy?: ProjectFilePolicy, configs?: TsConfigInfo[]): Promise<ImportResult> {
   const ext = path.extname(filePath).toLowerCase();
   
   let content: string;
@@ -631,7 +634,7 @@ export async function extractImports(filePath: string, root: string, policy?: Pr
   }
 
   if ([".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"].includes(ext)) {
-    return extractJSImports(filePath, root, policy);
+    return extractJSImports(filePath, root, policy, configs);
   }
   if (ext === ".py") {
     return extractPythonImports(filePath, root, policy);

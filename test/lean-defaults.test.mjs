@@ -110,3 +110,24 @@ test('a repeated CCE query against the same index reuses the cached result and s
 test('setup indexes large projects in the background', () => {
   assert.ok(BACKGROUND_INDEX_ABOVE_FILES >= 100 && BACKGROUND_INDEX_ABOVE_FILES <= 2000);
 });
+
+test('installs only the core workflows and no agents unless the project sets aidlc on', async t => {
+  const { renderAdapters, installSurface } = await import('../dist/adapters/index.js');
+  const { CORE_WORKFLOW_NAMES, WORKFLOW_NAMES, AGENT_NAMES } = await import('../dist/templates.js');
+  assert.deepEqual(installSurface({}).agents, []);
+  assert.deepEqual(installSurface({ aidlc: true }).workflows, WORKFLOW_NAMES);
+  const root = await temp(t);
+  await mkdir(path.join(root, '.graphward'));
+  const paths = async () => new Set((await renderAdapters(['claude-code', 'codex'], root)).map(file => file.path));
+  const core = await paths();
+  for (const name of CORE_WORKFLOW_NAMES) assert.ok(core.has(`.claude/commands/${name}.md`), name);
+  assert.ok(!core.has('.claude/commands/deliver-backlog.md'));
+  assert.ok(!core.has('.claude/skills/tdd/SKILL.md'));
+  assert.ok(![...core].some(file => file.startsWith('.claude/agents/') || file.startsWith('.codex/agents/engineering-')));
+  // Internal engines stay installed (hidden from the model) so the core workflows can route to them.
+  assert.ok(core.has('.claude/skills/impact-analysis-engine/SKILL.md'));
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ aidlc: 'on' }));
+  const full = await paths();
+  for (const name of WORKFLOW_NAMES) assert.ok(full.has(`.claude/commands/${name}.md`), name);
+  for (const name of AGENT_NAMES) assert.ok(full.has(`.claude/agents/${name}.md`), name);
+});

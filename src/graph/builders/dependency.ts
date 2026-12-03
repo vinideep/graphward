@@ -111,6 +111,11 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
       }))).filter((file): file is string => typeof file === "string")
     : await collectProjectFiles(policy, { accept: (rel) => SOURCE_EXTS.has(path.extname(rel).toLowerCase()) });
 
+  // tsconfig discovery walks the tree for include globs: once per build, not once per file.
+  const { loadTypeScriptCompiler, discoverTsConfigs } = await import("../parsers/typescript-compiler.js");
+  const tsModule = await loadTypeScriptCompiler(root);
+  const tsConfigs = tsModule ? [...discoverTsConfigs(root, tsModule).values()] : undefined;
+
   // Extract imports from all source files in parallel (batched to avoid fd limit)
   const BATCH = 50;
   const allNodes: GraphNode[] = [...manifestNodes];
@@ -122,7 +127,7 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
   for (let i = 0; i < sourceFiles.length; i += BATCH) {
     const batch = sourceFiles.slice(i, i + BATCH);
     const [importResults, symbolResults] = await Promise.all([
-      Promise.all(batch.map((f) => extractImports(f, root, policy))),
+      Promise.all(batch.map((f) => extractImports(f, root, policy, tsConfigs))),
       Promise.all(batch.map((f) => extractSymbols(f, root, policy))),
     ]);
     for (const { nodes, edges, unknowns } of importResults) {
@@ -198,12 +203,13 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
     if (source) symbolSources.set(node.id, source);
   }
   const callEdges = resolvePendingCalls(allPendingCalls, globalSymbols, importsByModule, symbolSources);
-  allEdges.push(...callEdges);
+  for (const edge of callEdges) allEdges.push(edge); // no spread: repository-wide, can exceed the stack
 
   // Compiler semantics augment the ordinary build when repository configuration
   // is available. Lexical extraction remains explicitly labelled fallback.
   const { TypeScriptCompilerResolver } = await import("../parsers/typescript-compiler.js");
-  const compiler = new TypeScriptCompilerResolver(root);
+  // An incremental build analyses a few files: root the program at them, not the whole project.
+  const compiler = new TypeScriptCompilerResolver(root, { targetsOnly: !!options.files });
   if (await compiler.initialize() && compiler.getDiscoveredConfigs().length) {
     const compiled = sourceFiles.filter(file => /\.(?:[cm]?ts|tsx|js|jsx)$/.test(file));
     compiler.prime(compiled);
@@ -245,9 +251,10 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
       for (const call of analysis.dynamicCalls) parserUnknowns.push(`Dynamic call unresolved by compiler at ${relative}:${call.line}: ${call.reason}`);
     }
     if (superseded.size) {
-      const kept = allEdges.filter(edge => !superseded.has(edge));
-      allEdges.length = 0;
-      allEdges.push(...kept);
+      // In place, without spreading: a spread of 100k+ edges overflows the call stack.
+      let write = 0;
+      for (const edge of allEdges) if (!superseded.has(edge)) allEdges[write++] = edge;
+      allEdges.length = write;
     }
   } else parserUnknowns.push("Compiler semantic call analysis unavailable or repository compiler configuration missing; lexical call resolution is not compiler proof.");
   for (const file of sourceFiles.filter(file => !/\.(?:[cm]?ts|tsx|js|jsx|mjs|cjs|py)$/.test(file))) parserUnknowns.push(`Symbol/call coverage unavailable for ${path.relative(root, file)}; import extraction only.`);

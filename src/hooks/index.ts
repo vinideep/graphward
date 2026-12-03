@@ -22,7 +22,7 @@ import { autoScopeForEdit, checkTaskReadiness, observeUserPrompt, observeNativeQ
 import { computeFreshness } from "../freshness/index.js";
 import { defaultGwConfig, loadGwConfig } from "../config/index.js";
 import { toCanonicalPath } from "../providers/workspace.js";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { withLock } from "../manifest/lock.js";
 import type ts from "typescript";
 import { createRequire } from "node:module";
@@ -102,6 +102,12 @@ export interface HookConfig {
   affectedTestCommand?: string;
   /** Runtime-import hops from a changed file to a test (default 2). */
   affectedTestDepth?: number;
+  /**
+   * Import hops the Stop hook tests before ending the turn (default 1: tests that import a changed
+   * file). The rest of affectedTestDepth runs in a background `gw verify`; a failure there is
+   * reported at the next prompt or Stop. Set it to affectedTestDepth to test everything at Stop.
+   */
+  stopTestDepth?: number;
   /**
    * "auto" (seeded for new installs): with verifyScope "affected", the Claude Code and Antigravity Stop hooks run
    * the affected tests itself when no passing record covers the change, so agents never run or
@@ -756,6 +762,8 @@ export function defaultConfigFile(): string {
   return JSON.stringify(defaultGwConfig({
     // A ~150-token CLAUDE.md block instead of the full process rules (see leanInstructions).
     instructions: "lean",
+    // Core workflows only; "on" also installs the AI-DLC workflows and specialist agents.
+    aidlc: "off",
     hooks: {
         requireTaskReadiness: true,
         freshnessThreshold: DEFAULT_HOOK_CONFIG.freshnessThreshold,
@@ -1251,11 +1259,72 @@ async function promptContextFor(root: string, prompt: string, config: HookConfig
  * graph-selected tests within a bounded budget; anything needing the full suite returns
  * "unavailable" so the caller falls back to instructing the agent.
  */
+/**
+ * After the direct tests pass, the wider selection (tests reaching a changed file through other
+ * modules) runs in a detached `gw verify`, so the turn ends now. Its record is marked "background".
+ */
+async function startWiderRun(root: string, required: string[], changed: string[], depth: number, ran: string[]): Promise<void> {
+  // Off on request, and inside a test runner unless a test opts in: a detached run would outlive
+  // the test's temporary project.
+  if (process.env.GRAPHWARD_NO_BACKGROUND_VERIFY === "1" || (process.env.NODE_TEST_CONTEXT && process.env.GRAPHWARD_BACKGROUND_VERIFY !== "1")) return;
+  const verify = await import("../verify/index.js");
+  const wider = await verify.planAffectedRun(root, required, changed, depth);
+  if (!wider.ok || wider.selection.tests.every(test => ran.includes(test))) return;
+  if (await verify.runningVerification(root)) return;
+  try {
+    const invocation = resolveRuntimeInvocation();
+    const child = spawn(invocation.command, [...invocation.args, "verify", root], {
+      cwd: root, detached: true, stdio: "ignore",
+      env: { ...process.env, [verify.VERIFY_ORIGIN_ENV]: "background" },
+    });
+    child.on("error", () => {});
+    child.unref();
+  } catch { /* best effort: CI or gw verify still covers the wider tests */ }
+}
+
+const BACKGROUND_REPORTED = ".graphward/.hooks-state/background-reported";
+
+/**
+ * A failed background run on the bytes that are still here, not yet reported. Reported once per
+ * record across sessions; editing the files makes it stale, and the next Stop re-tests them.
+ */
+async function unreportedBackgroundFailure(root: string, files: string[]): Promise<string | undefined> {
+  const verify = await import("../verify/index.js");
+  const record = (await verify.readRecords(root))[0];
+  if (!record || record.origin !== "background" || record.verdict !== "fail") return undefined;
+  // A background run that timed out found no failure; blocking on it would loop on slow suites.
+  if (record.commands.some(item => item.timedOut)) return undefined;
+  let reported = "";
+  try { reported = (await readFile(path.join(root, BACKGROUND_REPORTED), "utf8")).trim(); } catch { /* none yet */ }
+  if (reported === record.createdAt) return undefined;
+  const bound = Object.keys(record.files);
+  const scope = files.length ? files.filter(file => bound.includes(file)) : bound;
+  if (!scope.length || (await verify.differingFiles(root, scope, Object.fromEntries(scope.map(file => {
+    const value = record.files[file];
+    return [file, typeof value === "string" ? value : value.hash];
+  })))).length) return undefined;
+  try { await mkdir(path.dirname(path.join(root, BACKGROUND_REPORTED)), { recursive: true }); await writeFile(path.join(root, BACKGROUND_REPORTED), record.createdAt); } catch { /* repeat is harmless */ }
+  const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
+  const tail = (run?.outputTail ?? "").trim().split("\n").slice(-12).join("\n");
+  return [
+    `GraphWard: the wider affected tests (${record.affectedSelection?.tests.length ?? "?"} test file(s), run in the background after the direct tests passed) ${run?.timedOut ? "timed out" : "FAILED"} on the current code:`,
+    run ? `\`${run.command.length > 160 ? `${run.command.slice(0, 157)}...` : run.command}\` exited ${run.exitCode}` : "",
+    tail,
+    "Fix this before relying on the change; the next Stop re-tests what you edit.",
+  ].filter(Boolean).join("\n");
+}
+
 async function verifyAtStop(root: string, candidates: string[], config: HookConfig): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string }> {
   const verify = await import("../verify/index.js");
   const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
   const changed = await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
-  const plan = await verify.planAffectedRun(root, required, changed);
+  const fullDepth = typeof config.affectedTestDepth === "number" ? config.affectedTestDepth : 2;
+  const directDepth = Math.min(fullDepth, typeof config.stopTestDepth === "number" && config.stopTestDepth >= 1 ? config.stopTestDepth : 1);
+  // Direct tests first: they catch a broken module in seconds. A file only tested through another
+  // module has no direct test, so the whole selection runs at Stop as before.
+  let depth = directDepth;
+  let plan = await verify.planAffectedRun(root, required, changed, depth);
+  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await verify.planAffectedRun(root, required, changed, depth); }
   if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.` };
   const failure = (record: import("../verify/index.js").VerificationRecord, cached: boolean) => {
     const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
@@ -1267,6 +1336,14 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
       "Fix the failure, then finish again: the Stop hook re-runs the affected tests itself. You do not need to run the test suite or `gw verify`.",
     ].filter(Boolean).join("\n");
   };
+  const budget = typeof config.stopVerifyTimeoutMs === "number" && config.stopVerifyTimeoutMs > 0 ? config.stopVerifyTimeoutMs : DEFAULT_STOP_VERIFY_MS;
+  // A run that timed out or saw files change says nothing about the code: it is "not verified",
+  // never a failure, whether it just ran or is reused below.
+  const inconclusive = (record: import("../verify/index.js").VerificationRecord): string | undefined => {
+    if (record.commands.some(run => run.timedOut)) return `The affected tests did not finish within the ${Math.round(budget / 1000)} s Stop budget.`;
+    if (record.changedDuringChecks?.length) return `Files changed while GraphWard verified them (${record.changedDuringChecks.slice(0, 3).join(", ")}); verification must see a stable tree.`;
+    return undefined;
+  };
   // Stopping again without changing anything must not pay for the same failing run twice.
   const last = (await verify.readRecords(root))[0];
   if (last?.verdict === "fail" && last.mode === "impact" && last.affectedSelection) {
@@ -1277,22 +1354,27 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
       const value = last.files[file];
       if ((typeof value === "string" ? value : value?.hash) !== hash) { same = false; break; }
     }
-    if (same) return { kind: "fail", message: failure(last, true) };
+    if (same) {
+      const reason = inconclusive(last);
+      return reason ? { kind: "unavailable", message: `${reason} (Unchanged since that run, so not re-run.)` } : { kind: "fail", message: failure(last, true) };
+    }
   }
-  const budget = typeof config.stopVerifyTimeoutMs === "number" && config.stopVerifyTimeoutMs > 0 ? config.stopVerifyTimeoutMs : DEFAULT_STOP_VERIFY_MS;
   let record: import("../verify/index.js").VerificationRecord;
   try {
     ({ record } = await verify.runVerification(root, {
       commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
       affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
-      timeoutMs: budget, budgetMs: budget,
+      timeoutMs: budget, budgetMs: budget, affectedDepth: depth,
     }));
   } catch (error) {
     return { kind: "unavailable", message: `GraphWard could not run the affected tests itself (${error instanceof Error ? error.message : String(error)}).` };
   }
-  if (record.verdict === "pass" && record.requiredChecksSatisfied && (await verify.coverageFor(root, candidates)).covered) return { kind: "pass", message: "" };
-  if (record.commands.some(run => run.timedOut)) return { kind: "unavailable", message: `The affected tests did not finish within the ${Math.round(budget / 1000)} s Stop budget.` };
-  if (record.changedDuringChecks?.length) return { kind: "unavailable", message: `Files changed while GraphWard verified them (${record.changedDuringChecks.slice(0, 3).join(", ")}); verification must see a stable tree.` };
+  if (record.verdict === "pass" && record.requiredChecksSatisfied && (await verify.coverageFor(root, candidates)).covered) {
+    if (depth < fullDepth) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? []);
+    return { kind: "pass", message: "" };
+  }
+  const reason = inconclusive(record);
+  if (reason) return { kind: "unavailable", message: reason };
   return { kind: "fail", message: failure(record, false) };
 }
 
@@ -1332,6 +1414,11 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
       if (fingerprint && fingerprint === baseline.fingerprint) return ALLOW;
     }
   }
+
+  // A wider background run failed on these exact bytes: report it once, even though the direct
+  // tests' pass record still covers them.
+  const backgroundFailure = await unreportedBackgroundFailure(root, candidates);
+  if (backgroundFailure) return block(backgroundFailure);
 
   const coverage = await coverageFor(root, candidates);
   if (coverage.covered) {
@@ -1507,7 +1594,8 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             if (triage.trivial) packText = undefined; // the request already names its target
           }
         }
-        const note = [confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
+        const backgroundFailure = await unreportedBackgroundFailure(root, []).catch(() => undefined);
+        const note = [backgroundFailure, confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
         decision = note ? context(note) : ALLOW; break;
       }
       case "pre-tool-use": {

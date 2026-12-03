@@ -1,3 +1,4 @@
+import { ensureWorker, queryWorker, workerSocket } from "./cce-worker.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile, cp, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -534,8 +535,21 @@ async function searchCodeContextWith(root: string, query: string, approvedPaths:
   const cached = useCache ? await readCachedSearch(cacheKey) : undefined;
   let result: { command: string; args: string[]; exitCode: number; stdout: string; stderr: string; error?: string; timedOut?: boolean };
   let providerInvoked = false;
+  const cceEnv = { ...process.env, CI: "1", NO_COLOR: "1", HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", CCE_EMBED_BACKEND: "fastembed", CCE_FASTEMBED_CACHE_PATH: modelCache };
+  // A warm worker (cce-worker.ts) answers in ~15 ms instead of a ~1.2 s CLI start. Test runners
+  // (an injected runner) always use the CLI path.
+  const warmIdentity = JSON.stringify([resolved!.storagePath, resolved!.partition, manifest.generatedAt, binaryHash]);
+  const warm = cached === undefined && !options.runner ? await queryWorker(workerSocket(warmIdentity), query, overfetch, 3_000) : undefined;
+  if (cached === undefined && !options.runner && warm === undefined) {
+    const starting = ensureWorker({ identity: warmIdentity, executable: status.executable, partitionPath: path.join(resolved!.storagePath, resolved!.partition), env: cceEnv }).catch(() => undefined);
+    pending.push(starting);
+  }
   if (cached !== undefined) {
     result = { command: status.executable, args: ["search", query, "--top-k", String(overfetch)], exitCode: 0, stdout: cached, stderr: "", timedOut: false };
+  } else if (warm !== undefined) {
+    providerInvoked = true;
+    result = { command: status.executable, args: ["search", query, "--top-k", String(overfetch)], exitCode: 0, stdout: JSON.stringify({ results: warm }), stderr: "", timedOut: false };
+    if (useCache) await writeCachedSearch(cacheKey, result.stdout);
   } else {
   // Pinned CCE search updates stats and opens writable caches. Query a disposable
   // copy so retrieval leaves all project artifacts unchanged.
@@ -548,7 +562,7 @@ async function searchCodeContextWith(root: string, query: string, approvedPaths:
     try { await rename(oldPartition, path.join(queryStorage, partitionSlug(queryProject))); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     await writeFile(path.join(queryProject, ".context-engine.yaml"), `storage:\n  path: ${JSON.stringify(queryStorage)}\nembedding:\n  model: "BAAI/bge-small-en-v1.5"\n`);
     providerInvoked = true;
-    result = await runner({ command: status.executable, args: ["search", query, "--top-k", String(overfetch)], cwd: queryProject, env: { ...process.env, CI: "1", NO_COLOR: "1", HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", CCE_EMBED_BACKEND: "fastembed", CCE_FASTEMBED_CACHE_PATH: modelCache }, timeoutMs: 2 * 60_000, maxBuffer: 20 * 1024 * 1024, signal: options.signal });
+    result = await runner({ command: status.executable, args: ["search", query, "--top-k", String(overfetch)], cwd: queryProject, env: cceEnv, timeoutMs: 2 * 60_000, maxBuffer: 20 * 1024 * 1024, signal: options.signal });
   } catch (error) {
     result = { command: status.executable, args: ["search", query, "--top-k", String(overfetch)], exitCode: 1, stdout: "", stderr: "", error: String(error), timedOut: false };
   } finally { await rm(queryProject, { recursive: true, force: true }); }

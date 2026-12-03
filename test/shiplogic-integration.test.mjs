@@ -167,6 +167,9 @@ test("Shiplogic-style onboarding and incremental sync work through the real CLI"
 test("Shiplogic-style Antigravity onboarding installs agents and keeps workflow compatibility", async (t) => {
   const root = await createShiplogicFixture();
   t.after(async () => rm(root, { recursive: true, force: true }));
+  // Specialist agents are installed only for projects that opt into AI-DLC.
+  await mkdir(path.join(root, ".graphward"), { recursive: true });
+  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ aidlc: "on" }));
 
   const initialized = cli(["initialize", root, "--ide", "antigravity", "--providers", "native", "--yes", "--json"], root);
   assert.equal(initialized.status, 0, `${initialized.stdout}\n${initialized.stderr}`);

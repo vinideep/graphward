@@ -153,8 +153,38 @@ test('Stop runs the affected tests itself and allows completion when they pass',
   assert.equal(await stop(root), undefined, 'a passing in-hook run allows Stop silently');
   const [record] = await readRecords(root);
   assert.equal(record.verdict, 'pass');
-  assert.deepEqual(record.affectedSelection.tests, ['test/a.test.mjs', 'test/hub.test.mjs']);
+  assert.deepEqual(record.affectedSelection.tests, ['test/a.test.mjs'], 'Stop runs the direct tests; the wider ones run in the background');
+  assert.equal(record.affectedSelection.maxDepth, 1);
   assert.equal(record.provenance, 'agent');
+});
+
+test('the wider selection runs in the background and its failure is reported once', { timeout: 60_000 }, async t => {
+  const root = await project(t, autoHooks);
+  await writeFile(path.join(root, 'test/hub.test.mjs'), 'import test from "node:test"; import { a } from "../src/a.js"; test("hub", () => { if (a === 2) throw new Error("hub breaks on a=2"); });\n');
+  execFileSync('git', ['commit', '-qam', 'hub test'], { cwd: root });
+  process.env.GRAPHWARD_BACKGROUND_VERIFY = '1';
+  t.after(() => { delete process.env.GRAPHWARD_BACKGROUND_VERIFY; });
+  await writeFile(path.join(root, 'src/a.js'), 'export const a = 2;\n');
+  assert.equal(await stop(root), undefined, 'the direct test passes, so the turn ends');
+  let background;
+  for (let i = 0; i < 100 && !background; i++) {
+    background = (await readRecords(root)).find(record => record.origin === 'background');
+    if (!background) await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  assert.ok(background, 'a background run wrote its record');
+  assert.equal(background.verdict, 'fail');
+  assert.deepEqual(background.affectedSelection.tests, ['test/a.test.mjs', 'test/hub.test.mjs']);
+  const prompt = async () => (await runHook('user-prompt-submit', root, { session_id: 'next', cwd: root, prompt: 'continue' }, 'claude-code')).stdout ?? '';
+  assert.match(await prompt(), /wider affected tests.*FAILED/s);
+  assert.doesNotMatch(await prompt(), /FAILED/, 'reported once');
+});
+
+test('a changed file with no direct test is fully tested at Stop', async t => {
+  const root = await project(t, autoHooks);
+  await writeFile(path.join(root, 'src/hub.js'), 'export const hub = 2;\n');
+  assert.equal(await stop(root), undefined);
+  const [record] = await readRecords(root);
+  assert.deepEqual(record.affectedSelection.tests, ['test/hub.test.mjs']);
 });
 
 test('Antigravity Stop also runs the affected tests itself, so the agent never runs or polls gw verify', async t => {
@@ -175,7 +205,7 @@ test('a failing in-hook run blocks with the failure and is not re-run for unchan
   const root = await project(t, autoHooks);
   await writeFile(path.join(root, 'src/a.js'), 'export const a = 3;\n'); // test/a.test.mjs accepts only 1 or 2
   const first = await stop(root);
-  assert.match(first, /GraphWard ran the affected tests for your change \(2 test file\(s\)\) and they failed/);
+  assert.match(first, /GraphWard ran the affected tests for your change \(1 test file\(s\)\) and they failed/);
   assert.match(first, /re-runs the affected tests itself/);
   const runs = (await readRecords(root)).length;
   const second = await stop(root);
@@ -183,6 +213,19 @@ test('a failing in-hook run blocks with the failure and is not re-run for unchan
   assert.equal((await readRecords(root)).length, runs, 'no second execution');
   await writeFile(path.join(root, 'src/a.js'), 'export const a = 2;\n');
   assert.equal(await stop(root), undefined, 'after the fix, Stop re-verifies and allows');
+});
+
+test('a timed-out in-hook run ends the turn as not verified, never as a failure, also when reused', { timeout: 60_000 }, async t => {
+  const root = await project(t, { ...autoHooks, stopVerifyTimeoutMs: 1_500 });
+  await writeFile(path.join(root, 'src/a.js'), 'await new Promise(resolve => setTimeout(resolve, 30_000));\nexport const a = 2;\n');
+  const first = await stop(root);
+  assert.match(first, /not verified in this turn.*did not finish within the 2 s Stop budget/s);
+  assert.doesNotMatch(first, /"decision":\s*"block"|and they (timed out|failed)/, 'a timeout is not a failure');
+  const runs = (await readRecords(root)).length;
+  const second = await stop(root);
+  assert.match(second, /not verified in this turn.*Unchanged since that run, so not re-run/s);
+  assert.doesNotMatch(second, /"decision":\s*"block"/, 'the reused timed-out record does not block either');
+  assert.equal((await readRecords(root)).length, runs, 'no second execution');
 });
 
 test('a change that needs the full suite falls back to instructing the agent, never running it in-hook', async t => {

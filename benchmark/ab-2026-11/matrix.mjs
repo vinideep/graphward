@@ -8,10 +8,12 @@ import { TASKS } from "./tasks.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [scratch, conc = "4"] = process.argv.slice(2);
-const ARMS = (process.env.AB_ARMS || "baseline,graphward,graphward-nohooks").split(",");
-const REPS = Number(process.env.AB_REPS || 2);
+// AB_QUICK=1: a few-minute smoke comparison — 4 short tasks, 2 arms, 1 rep.
+const QUICK = process.env.AB_QUICK ? { arms: "baseline,graphward", tasks: "t1_impact,t5_explore_coverage,t6_explore_limit,t8_trivial_typo", reps: 1 } : {};
+const ARMS = (process.env.AB_ARMS || QUICK.arms || "baseline,graphward,graphward-nohooks").split(",");
+const REPS = Number(process.env.AB_REPS || QUICK.reps || 2);
 const jobs = [];
-const TASK_IDS = process.env.AB_TASKS ? process.env.AB_TASKS.split(",") : Object.keys(TASKS);
+const TASK_IDS = (process.env.AB_TASKS || QUICK.tasks)?.split(",") ?? Object.keys(TASKS);
 for (let rep = 1; rep <= REPS; rep++) for (const task of TASK_IDS) for (const arm of ARMS) {
   if (!existsSync(path.join(scratch, "results", `${task}__${arm}__r${rep}.json`))) jobs.push([arm, task, String(rep)]);
 }

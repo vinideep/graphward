@@ -1,4 +1,5 @@
-import { AGENT_NAMES, SKILL_NAMES, WORKFLOW_NAMES, readTemplate } from "../templates.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { AGENT_NAMES, CORE_WORKFLOW_NAMES, SKILL_NAMES, WORKFLOW_NAMES, readTemplate } from "../templates.js";
 import {
   SKILLS_INDEX_FILENAME,
   WORKFLOW_ROUTING_FILENAME,
@@ -17,6 +18,18 @@ import { invocationPolicyDescription, invocationPolicyMarkdown, type SkillName }
 import { loadGwConfig, type WorkflowMode } from "../config/index.js";
 
 const BLOCK_ID = "graphward";
+
+/** What one render installs: every workflow and agent, or (the default) the core workflows only. */
+interface InstallSurface { workflows: readonly (typeof WORKFLOW_NAMES)[number][]; agents: readonly (typeof AGENT_NAMES)[number][] }
+const surfaceStore = new AsyncLocalStorage<InstallSurface>();
+const activeWorkflows = () => surfaceStore.getStore()?.workflows ?? WORKFLOW_NAMES;
+const activeAgents = () => surfaceStore.getStore()?.agents ?? AGENT_NAMES;
+
+/** `"aidlc": "on"` (or true) installs the AI-DLC workflows and specialist agents. */
+export function installSurface(config: { readonly [key: string]: unknown }): InstallSurface {
+  const full = config.aidlc === true || config.aidlc === "on";
+  return full ? { workflows: WORKFLOW_NAMES, agents: AGENT_NAMES } : { workflows: CORE_WORKFLOW_NAMES, agents: [] };
+}
 
 async function readModeTemplate(category: Parameters<typeof readTemplate>[0], name: string, workflowMode: WorkflowMode): Promise<string> {
   return selectWorkflowMode(await readTemplate(category, name), workflowMode);
@@ -206,7 +219,7 @@ async function skillsAt(
 
 async function workflowsAt(directory: string, owner: IdeId, workflowMode: WorkflowMode = "strict"): Promise<RenderedFile[]> {
   return Promise.all(
-    WORKFLOW_NAMES.map(async (name) =>
+    activeWorkflows().map(async (name) =>
       file(
         `${directory}/${name}.md`,
         prepareRendered(await readModeTemplate("workflows", name, workflowMode)),
@@ -218,7 +231,7 @@ async function workflowsAt(directory: string, owner: IdeId, workflowMode: Workfl
 
 async function agentsAt(directory: string, owner: IdeId, workflowMode: WorkflowMode = "strict"): Promise<RenderedFile[]> {
   return Promise.all(
-    AGENT_NAMES.map(async (name) =>
+    activeAgents().map(async (name) =>
       file(`${directory}/${name}.md`, await readModeTemplate("agents", name, workflowMode), owner),
     ),
   );
@@ -242,7 +255,7 @@ function withArgumentHint(content: string, hint: string): string {
 // (and therefore still start with `---`) before the hint is inserted.
 async function claudeCommandsAt(directory: string, owner: IdeId, workflowMode: WorkflowMode = "strict"): Promise<RenderedFile[]> {
   return Promise.all(
-    WORKFLOW_NAMES.map(async (name) => {
+    activeWorkflows().map(async (name) => {
       const workflow = prepareRendered(await readModeTemplate("workflows", name, workflowMode));
       if (!INPUT_WORKFLOWS.has(name)) {
         return file(`${directory}/${name}.md`, workflow, owner);
@@ -407,7 +420,7 @@ function quoteYaml(value: string): string {
  */
 async function agentsAsMarkdownAt(directory: string, owner: IdeId, workflowMode: WorkflowMode = "strict"): Promise<RenderedFile[]> {
   const results: RenderedFile[] = [];
-  for (const name of AGENT_NAMES) {
+  for (const name of activeAgents()) {
     const raw = await readModeTemplate("agents", name, workflowMode);
     const { meta, body } = parseFrontmatter(raw);
     const agentName = meta["name"] ?? name;
@@ -500,7 +513,7 @@ async function codexAgentsAt(directory: string, owner: IdeId, workflowMode: Work
     ),
   );
 
-  for (const name of AGENT_NAMES) {
+  for (const name of activeAgents()) {
     const raw = await readModeTemplate("agents", name, workflowMode);
     const { meta, body } = parseFrontmatter(raw);
     const extra = AGENT_METADATA[name];
@@ -703,7 +716,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         }),
         agentsAt(".github/agents", ide, workflowMode),
         Promise.all(
-          WORKFLOW_NAMES.map(async (name) =>
+          activeWorkflows().map(async (name) =>
             file(
               `.github/prompts/${name}.prompt.md`,
               prepareRendered(await readModeTemplate("workflows", name, workflowMode)),
@@ -746,7 +759,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
           emitBriefs: false,
         }),
         Promise.all(
-          WORKFLOW_NAMES.map(async (name) => {
+          activeWorkflows().map(async (name) => {
             const workflow = prepareRendered(await readModeTemplate("workflows", name, workflowMode));
             const prompt = INPUT_WORKFLOWS.has(name)
               ? `${workflow}\n\nUser supplied scope or request: {{args}}`
@@ -771,7 +784,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
           emitBriefs: true,
         }),
         Promise.all(
-          WORKFLOW_NAMES.map(async (name) => {
+          activeWorkflows().map(async (name) => {
             const workflow = prepareRendered(await readModeTemplate("workflows", name, workflowMode));
             const prompt = INPUT_WORKFLOWS.has(name)
               ? `${workflow}\n\nUser supplied scope or request: $ARGUMENTS`
@@ -835,7 +848,7 @@ async function hostIntegration(ide: IdeId, projectRoot: string, workflowMode: Wo
   const profile = HOST_PROFILES[ide];
   const outputs: RenderedFile[] = [file(`.graphward/providers/hosts/${ide}.json`, JSON.stringify(profile, null, 2) + "\n", ide)];
   const directory = ide === "claude-code" ? ".claude/skills" : ide === "cursor" ? ".cursor/skills" : ide === "cline" ? ".cline/skills" : ide === "roo-code" ? ".roo/skills" : ide === "github-copilot" ? ".github/skills" : ide === "commandcode" ? ".commandcode/skills" : ".agents/skills";
-  for (const name of WORKFLOW_NAMES) {
+  for (const name of activeWorkflows()) {
     const workflow = await readModeTemplate("workflows", name, workflowMode);
     outputs.push(file(`${directory}/${name}/SKILL.md`, prepareRendered(workflow) + `\n\nRead the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in ${ide === "claude-code" ? ".claude/skills" : ".graphward/engines"}. Preserve configured model and reasoning settings.\n`, ide));
   }
@@ -843,7 +856,7 @@ async function hostIntegration(ide: IdeId, projectRoot: string, workflowMode: Wo
     const invocation = resolveRuntimeInvocation({ kind: "mcp", projectRoot });
     outputs.push(block(".codex/config.toml", `[mcp_servers.graphward]\ncommand = ${JSON.stringify(invocation.command)}\nargs = ${JSON.stringify(invocation.args)}\n`, ide, "graphward-codex-mcp"));
     outputs.push(jsonMerge(".codex/hooks.json", codexHookSettings(), ide));
-    for (const name of WORKFLOW_NAMES) outputs.push(file(`${directory}/${name}/agents/openai.yaml`, "policy:\n  allow_implicit_invocation: true\n", ide));
+    for (const name of activeWorkflows()) outputs.push(file(`${directory}/${name}/agents/openai.yaml`, "policy:\n  allow_implicit_invocation: true\n", ide));
     outputs.push(seed(".graphward/gw.config.json", defaultConfigFile(), ide));
   }
   if (ide === "antigravity" || ide === "antigravity-cli") {
@@ -912,7 +925,8 @@ export async function renderAdapters(ides: IdeId[], projectRoot = process.cwd())
   const lean = config.instructions !== "full";
   const { createConsolidatedRegistry } = await import("../mcp/consolidated.js");
   const toolContracts = (await createConsolidatedRegistry(projectRoot)).list();
-  const outputs = await Promise.all(unique.map(async ide => [...await renderAdapter(ide, projectRoot, workflowMode, lean), ...await hostIntegration(ide, projectRoot, workflowMode)]));
+  const outputs = await surfaceStore.run(installSurface(config), () =>
+    Promise.all(unique.map(async ide => [...await renderAdapter(ide, projectRoot, workflowMode, lean), ...await hostIntegration(ide, projectRoot, workflowMode)])));
   const invocation = resolveRuntimeInvocation();
   const command = [invocation.command, ...invocation.args].map(value => quoteShellArgument(value)).join(' ');
   const files = mergeRenderedFiles([...outputs.flat(), { path: ".graphward/providers/tool-contracts.json", content: JSON.stringify({ schemaVersion: 1, tools: toolContracts }, null, 2) + "\n", kind: "file", owners: unique }]);

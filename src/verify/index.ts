@@ -88,7 +88,12 @@ export interface VerificationRecord {
     /** Outside Git: the passing record this change was measured against, so the chain covers every file. */
     baseline?: string };
   executionSpecificationHash?: string;
+  /** "background": the wider affected run the Stop hook started after the direct tests passed. */
+  origin?: "background";
 }
+
+/** Set on the detached `gw verify` the Stop hook starts for the wider affected tests. */
+export const VERIFY_ORIGIN_ENV = "GRAPHWARD_VERIFY_ORIGIN";
 
 /** @deprecated Use VerificationRecord instead */
 export type Receipt = VerificationRecord;
@@ -116,6 +121,9 @@ export interface VerifyOptions {
   /** Stops the running check and its child processes. */
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
+  /** With `affected`: import depth for test selection (default hooks.affectedTestDepth, else 2). */
+  affectedDepth?: number;
+  origin?: "background";
 }
 
 // ---------------------------------------------------------------------------
@@ -544,7 +552,7 @@ export async function differingFiles(root: string, files: string[], hashes: Reco
  * Whether `changed` can be verified by graph-selected tests alone, and the commands that would
  * do it. Never runs anything: the Stop hook uses this to decide whether it may verify in-hook.
  */
-export async function planAffectedRun(root: string, commands: string[], changed: string[]): Promise<AffectedRunPlan> {
+export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number): Promise<AffectedRunPlan> {
   try {
     const { loadGwConfig } = await import("../config/index.js");
     const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
@@ -557,7 +565,7 @@ export async function planAffectedRun(root: string, commands: string[], changed:
     const policy = await ProjectFilePolicy.load(root);
     const excludedByPolicy = new Set<string>();
     for (const file of changed) { try { const decision = await policy.explainExisting(file); if (decision && !decision.included) excludedByPolicy.add(file); } catch { /* deleted or unreadable: stays mappable */ } }
-    const select = () => selectAffectedTests(changed, graph, { maxDepth: typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2, isExcluded: file => excludedByPolicy.has(file) });
+    const select = () => selectAffectedTests(changed, graph, { maxDepth: depth ?? (typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2), isExcluded: file => excludedByPolicy.has(file) });
     let selection = select();
     // A graph written by another GraphWard build (an older runtime, or a project's own tests
     // regenerating it) can lack test->source edges. Rebuild once with this runtime before
@@ -630,7 +638,7 @@ export async function runVerification(root: string, options: VerifyOptions = {})
   if (options.affected && mode === "baseline" && (!options.commands || JSON.stringify(options.commands) === JSON.stringify(requiredCommands))) {
     const sinceBaseline = inGitRepo ? undefined : await changedSinceBaseline(root);
     const changed = new Set([...(options.changedFiles ?? (inGitRepo ? await changedFiles(root) : [])), ...(sinceBaseline?.files ?? [])]);
-    const plan = await planAffectedRun(root, commands, [...changed]);
+    const plan = await planAffectedRun(root, commands, [...changed], options.affectedDepth);
     if (plan.ok) {
       commands = plan.commands; affectedSelection = { ...plan.selection, ...(sinceBaseline ? { baseline: sinceBaseline.baseline } : {}) }; mode = "impact"; selectionReason = plan.reason;
     } else if (options.affectedOnly) throw new Error(`Affected-test selection unavailable: ${plan.reason}`);
@@ -712,6 +720,7 @@ export async function runVerification(root: string, options: VerifyOptions = {})
     checkSpecificationHash: specificationBefore, runtimeGeneration,
     requiredCommands, requiredChecksSatisfied, executionSpecification, executionSpecificationHash:hashContent(JSON.stringify(executionSpecification)),
     ...(affectedSelection ? { affectedSelection } : {}),
+    ...(options.origin ? { origin: options.origin } : {}),
   };
   record.verificationHash = hashContent(JSON.stringify(record));
   await writeRecord(root, record);

@@ -13,7 +13,12 @@ import { selectWorkflowMode } from "../dist/token-optimizer.js";
 // These tests check the full instruction block; this repository itself uses "instructions": "lean".
 const fullRoot = await mkdtemp(path.join(tmpdir(), "gw-adapters-full-"));
 await mkdir(path.join(fullRoot, ".graphward"), { recursive: true });
-await writeFile(path.join(fullRoot, ".graphward/gw.config.json"), JSON.stringify({ instructions: "full" }));
+await writeFile(path.join(fullRoot, ".graphward/gw.config.json"), JSON.stringify({ instructions: "full", aidlc: "on" }));
+// Inventory tests check every workflow and agent, which only an "aidlc": "on" project installs.
+const aidlcRoot = await mkdtemp(path.join(tmpdir(), "gw-adapters-aidlc-"));
+await mkdir(path.join(aidlcRoot, ".graphward"), { recursive: true });
+await writeFile(path.join(aidlcRoot, ".graphward/gw.config.json"), JSON.stringify({ aidlc: "on" }));
+process.on("exit", () => rmSync(aidlcRoot, { recursive: true, force: true }));
 process.on("exit", () => rmSync(fullRoot, { recursive: true, force: true }));
 
 test("canonical mode selection preserves original strict bytes and handles CRLF before projection", async () => {
@@ -53,7 +58,7 @@ test("all providers select concise instructions consistently without changing ab
   await writeFile(configPath, JSON.stringify({ workflow: { mode: "strict" } }));
   assert.deepEqual(await renderAdapters(ides, root), absent);
   // The mode-specific text lives in the full instruction block (lean is the default).
-  await writeFile(configPath, JSON.stringify({ workflow: { mode: "concise" }, instructions: "full" }));
+  await writeFile(configPath, JSON.stringify({ workflow: { mode: "concise" }, instructions: "full", aidlc: "on" }));
   const concise = await renderAdapters(ides, root);
   const get = name => concise.find(item => item.path === name)?.content ?? "";
   const claudeVerificationPaths = [
@@ -114,7 +119,7 @@ test("all providers select concise instructions consistently without changing ab
 
 test("all V2 IDE adapters render internally valid native destinations and workflows", async () => {
   const ides = ["antigravity", "antigravity-cli", "codex", "claude-code", "cursor", "github-copilot", "gemini-cli", "commandcode", "generic", "roo-code", "cline"];
-  const files = await renderAdapters(ides);
+  const files = await renderAdapters(ides, aidlcRoot);
   const paths = new Set(files.map((item) => item.path));
   assert.ok(paths.has(".agents/workflows/initialize-graphward.md"));
   assert.ok(paths.has(".agents/workflows/map-architecture.md"));
@@ -214,7 +219,7 @@ test("all V2 IDE adapters render internally valid native destinations and workfl
 });
 
 test("Codex exposes a GraphWard launcher skill backed by the native custom agent", async () => {
-  const files = await renderAdapters(["codex"]);
+  const files = await renderAdapters(["codex"], aidlcRoot);
   const paths = new Set(files.map((item) => item.path));
   assert.ok(paths.has(".agents/skills/graphward/SKILL.md"));
   assert.ok(paths.has(".graphward/engines/graphward-skill/SKILL.md"));
@@ -229,7 +234,7 @@ test("Codex exposes a GraphWard launcher skill backed by the native custom agent
 });
 
 test("CommandCode adapter writes native project skills and commands", async () => {
-  const files = await renderAdapters(["commandcode"]);
+  const files = await renderAdapters(["commandcode"], aidlcRoot);
   const paths = new Set(files.map((item) => item.path));
   assert.ok(paths.has(".graphward/engines/graphward-skill/SKILL.md"));
   assert.ok(paths.has(".graphward/engines/requirement-scoper/SKILL.md"));
@@ -250,7 +255,7 @@ test("CommandCode adapter writes native project skills and commands", async () =
 });
 
 test("Gemini commands pass arguments only to input-driven workflows", async () => {
-  const files = await renderAdapters(["gemini-cli"]);
+  const files = await renderAdapters(["gemini-cli"], aidlcRoot);
   const get = (name) => files.find((item) => item.path.endsWith(`/${name}.toml`)).content;
   assert.doesNotMatch(get("initialize-graphward"), /\{\{args\}\}/);
   assert.doesNotMatch(get("map-architecture"), /\{\{args\}\}/);
@@ -344,7 +349,7 @@ test("every rendered file that has frontmatter starts with it at byte 0", async 
   // reads frontmatter — silently disabling model-driven skill invocation for every
   // skill and every command across all adapters.
   const ides = ["antigravity", "antigravity-cli", "codex", "claude-code", "cursor", "github-copilot", "gemini-cli", "commandcode", "generic"];
-  const files = await renderAdapters(ides);
+  const files = await renderAdapters(ides, aidlcRoot);
 
   const offenders = [];
   for (const item of files) {
@@ -364,7 +369,7 @@ test("rendered files contain no path-alias tokens", async () => {
   // Aliases expanded into glued identifiers ($EIknowledge-base/, $EIreports/IMP-XXX-)
   // that a model cannot reliably expand — 240 occurrences before removal.
   const ides = ["antigravity", "antigravity-cli", "codex", "claude-code", "cursor", "github-copilot", "gemini-cli", "commandcode", "generic", "roo-code", "cline"];
-  const files = await renderAdapters(ides);
+  const files = await renderAdapters(ides, aidlcRoot);
   const offenders = files
     .filter((item) => /\$EI\b|\$EI[A-Za-z]|\$AIDLC/.test(item.content))
     .map((item) => item.path);
@@ -373,7 +378,7 @@ test("rendered files contain no path-alias tokens", async () => {
 
 test("rendered files contain no legacy EI branding in front of user or model", async () => {
   const ides = ["antigravity", "antigravity-cli", "codex", "claude-code", "cursor", "github-copilot", "gemini-cli", "commandcode", "generic", "roo-code", "cline"];
-  const files = await renderAdapters(ides);
+  const files = await renderAdapters(ides, aidlcRoot);
   const offenders = files
     .filter((item) => /\bEI\b|\bEI's\b/.test(item.content))
     .map((item) => item.path);
@@ -549,7 +554,7 @@ test("question-file-engine skill ships for Claude Code with correct content and 
 });
 
 test("antigravity-cli adapter writes modern Markdown agents to .agents/ (plural)", async () => {
-  const files = await renderAdapters(["antigravity-cli"]);
+  const files = await renderAdapters(["antigravity-cli"], aidlcRoot);
   const paths = new Set(files.map((item) => item.path));
   assert.ok(paths.has(".agents/agents/engineering-orchestrator/agent.md"));
   assert.ok(paths.has(".agents/agents/change-agent/agent.md"));
@@ -563,14 +568,14 @@ test("antigravity-cli adapter writes modern Markdown agents to .agents/ (plural)
 
 test("both Antigravity hosts tell agents the Stop hook runs the tests, without touching shared AGENTS.md", async () => {
   const rule = (files) => files.find((item) => item.path === ".agents/rules/graphward.md")?.content ?? "";
-  const ide = rule(await renderAdapters(["antigravity"]));
-  const cli = rule(await renderAdapters(["antigravity-cli"]));
+  const ide = rule(await renderAdapters(["antigravity"], aidlcRoot));
+  const cli = rule(await renderAdapters(["antigravity-cli"], aidlcRoot));
   assert.match(ide, /^---\ntrigger: always_on\n---/);
   assert.match(ide, /Stop hook runs the tests affected by your change/);
   assert.match(ide, /never poll a background test run/);
   assert.equal(cli, ide, "the CLI renders the same always-on rule");
   // Installed together with Codex and Cursor, nothing conflicts and only Antigravity gets the note.
-  const all = await renderAdapters(["antigravity", "antigravity-cli", "codex", "cursor"]);
+  const all = await renderAdapters(["antigravity", "antigravity-cli", "codex", "cursor"], aidlcRoot);
   assert.deepEqual(all.find((item) => item.path === ".agents/rules/graphward.md").owners.sort(), ["antigravity", "antigravity-cli"]);
   assert.doesNotMatch(all.find((item) => item.path === "AGENTS.md").content, /Verification \(Antigravity\)/);
   assert.doesNotMatch(all.find((item) => item.path === ".cursor/rules/graphward.mdc").content, /Verification \(Antigravity\)/);
@@ -578,7 +583,7 @@ test("both Antigravity hosts tell agents the Stop hook runs the tests, without t
 
 
 test("Cursor adapter renders .cursor/hooks.json wired to the cursor host", async () => {
-  const files = await renderAdapters(["cursor"]);
+  const files = await renderAdapters(["cursor"], aidlcRoot);
   const hooks = files.find((f) => f.path === ".cursor/hooks.json");
   assert.ok(hooks, "cursor must ship .cursor/hooks.json");
   const parsed = JSON.parse(hooks.content);
@@ -590,7 +595,7 @@ test("Cursor adapter renders .cursor/hooks.json wired to the cursor host", async
 });
 
 test("Installing claude-code + cursor together dedups gw.config.json without conflict", async () => {
-  const files = await renderAdapters(["claude-code", "cursor"]);
+  const files = await renderAdapters(["claude-code", "cursor"], aidlcRoot);
   const configs = files.filter((f) => f.path === ".graphward/gw.config.json");
   assert.equal(configs.length, 1, "gw.config.json must be merged to a single entry");
   assert.deepEqual([...configs[0].owners].sort(), ["claude-code", "cursor"]);
@@ -600,7 +605,7 @@ test("Installing claude-code + cursor together dedups gw.config.json without con
 });
 
 test("Roo Code and Cline adapters generate non-recursive skill directories and routing instructions", async () => {
-  const files = await renderAdapters(["roo-code", "cline"]);
+  const files = await renderAdapters(["roo-code", "cline"], aidlcRoot);
   const paths = new Set(files.map((item) => item.path));
 
   assert.ok(paths.has(".roo/rules/graphward.md"));

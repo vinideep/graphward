@@ -230,10 +230,11 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
       }, null, 2)}\n`);
     }
     await writeProtectedFile(root, graphPath, `${JSON.stringify(result.graph, null, 2)}\n`);
-    // Regenerate the orientation brief so it never drifts from the graph.
+    // Regenerate the orientation brief so it never drifts from the graph. It gets the graph in
+    // memory; re-reading and parsing the file cost ~0.3 s at 20k modules.
     try {
       const { generateBrief } = await import("../brief/index.js");
-      await generateBrief(root);
+      await generateBrief(root, result.graph);
     } catch {
       // Brief is best-effort; never fail a graph build over it.
     }

@@ -35,7 +35,9 @@ ANSWER_JSON: {"sourceFiles": ["src/..."], "testFiles": ["test/..."]}`,
       const truth = {
         // The CLI body moved to src/cli/app.ts (src/cli/index.ts is a thin entry) in 1.4.4.
         sourceFiles: [existsSync(path.join(dir, "src/cli/app.ts")) ? "src/cli/app.ts" : "src/cli/index.ts", "src/hooks/index.ts", "src/orchestrators/health.ts"],
-        testFiles: ["test/audit-graph-repairs.test.mjs", "test/brief-freshness.test.mjs", "test/freshness.test.mjs"],
+        testFiles: ["test/audit-graph-repairs.test.mjs", "test/brief-freshness.test.mjs", "test/freshness.test.mjs",
+          // Added with the module-map brief (it calls computeFreshness).
+          ...(existsSync(path.join(dir, "test/module-map.test.mjs")) ? ["test/module-map.test.mjs"] : [])],
       };
       const m = /ANSWER_JSON:\s*(\{.*\})\s*$/m.exec(finalText || "");
       let answer = null;

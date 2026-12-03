@@ -37,6 +37,14 @@ async function project() {
   return mkdtemp(path.join(tmpdir(), "graphward-"));
 }
 
+/** A project that opts into the AI-DLC workflows and specialist agents (installed only on request). */
+async function aidlcProject() {
+  const root = await project();
+  await mkdir(path.join(root, ".graphward"), { recursive: true });
+  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ aidlc: "on" }));
+  return root;
+}
+
 async function readable(root, relative) {
   return readFile(path.join(root, relative), "utf8");
 }
@@ -46,6 +54,7 @@ function hash(content) {
 }
 
 test("every adapter renders the complete canonical skill and workflow inventory it supports", async () => {
+  const root = await aidlcProject();
   const profiles = {
     antigravity: { skills: ".graphward/engines", workflows: ".agents/workflows", workflowKind: "file" },
     "antigravity-cli": { skills: ".graphward/engines", workflows: ".agents/workflows", workflowKind: "file" },
@@ -59,7 +68,7 @@ test("every adapter renders the complete canonical skill and workflow inventory 
   };
 
   for (const [adapter, profile] of Object.entries(profiles)) {
-    const paths = new Set((await renderAdapters([adapter])).map((entry) => entry.path));
+    const paths = new Set((await renderAdapters([adapter], root)).map((entry) => entry.path));
     if (profile.skills) {
       for (const name of SKILL_NAMES) {
         if (false) {
@@ -84,7 +93,7 @@ test("every adapter renders the complete canonical skill and workflow inventory 
 });
 
 test("installs shared skills once for overlapping adapters", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   const result = await install(root, ["antigravity", "codex", "gemini-cli"], options);
   assert.equal(result.conflicts, 0);
   const manifest = JSON.parse(await readable(root, ".graphward/install-manifest.json"));
@@ -103,7 +112,7 @@ test("installs shared skills once for overlapping adapters", async () => {
 });
 
 test("installs CommandCode native project skills and commands", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   const result = await install(root, ["commandcode"], options);
   assert.equal(result.conflicts, 0);
   assert.match(await readable(root, ".graphward/engines/graphward-skill/SKILL.md"), /GraphWard Implementation/);
@@ -157,7 +166,7 @@ test("doctor recognizes an untouched installation as healthy", async () => {
 });
 
 test("doctor flags Claude Code files that Claude Code would silently skip or hide", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   await install(root, ["claude-code"], options);
   await writeFile(path.join(root, ".claude/commands/graphward.md"), "no frontmatter here\n");
   await writeFile(path.join(root, ".claude/commands/plain.md"), "---\ndescription: Kept\n---\n\nBody\n");
@@ -218,7 +227,7 @@ test("update removes an obsolete unchanged managed file recorded by an older man
 });
 
 test("update migrates legacy Antigravity JSON agents and preserves edited legacy files", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   const legacyJsonPath = ".agent/agents/engineering-orchestrator/agent.json";
   const legacyPromptPath = ".agent/agents/engineering-orchestrator/prompt.md";
   const legacyJson = JSON.stringify({ name: "engineering-orchestrator", version: "1.0.0" }, null, 2);
