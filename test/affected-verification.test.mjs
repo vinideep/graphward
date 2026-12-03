@@ -228,6 +228,23 @@ test('a timed-out in-hook run ends the turn as not verified, never as a failure,
   assert.equal((await readRecords(root)).length, runs, 'no second execution');
 });
 
+test('a pre-existing project-wide lint failure does not block Stop once the affected tests pass', async t => {
+  const root = await project(t, { ...autoHooks, verifyCommands: ['npm run lint', 'npm test'] });
+  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  pkg.scripts.lint = 'node -e "console.error(\'legacy.js: 1 problem\'); process.exit(1)"';
+  await writeFile(path.join(root, 'package.json'), JSON.stringify(pkg));
+  execFileSync('git', ['commit', '-qam', 'lint debt'], { cwd: root });
+  await writeFile(path.join(root, 'src/a.js'), 'export const a = 2;\n');
+  const message = await stop(root);
+  assert.match(message, /not verified in this turn.*affected tests passed, but `npm run lint` failed/s);
+  assert.doesNotMatch(message, /"decision":\s*"block"/);
+  const [record] = await readRecords(root);
+  assert.ok(record.commands.findIndex(run => run.command === 'npm run lint') > record.commands.findIndex(run => /--test/.test(run.command)), 'tests run before lint');
+  // A failing affected test still blocks, even with lint failing too.
+  await writeFile(path.join(root, 'src/a.js'), 'export const a = 3;\n');
+  assert.match(await stop(root), /GraphWard ran the affected tests for your change .* and they failed/);
+});
+
 test('a change that needs the full suite falls back to instructing the agent, never running it in-hook', async t => {
   const root = await project(t, autoHooks);
   await writeFile(path.join(root, 'src/c.js'), 'export const c = 2;\n');

@@ -1342,6 +1342,13 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
   const inconclusive = (record: import("../verify/index.js").VerificationRecord): string | undefined => {
     if (record.commands.some(run => run.timedOut)) return `The affected tests did not finish within the ${Math.round(budget / 1000)} s Stop budget.`;
     if (record.changedDuringChecks?.length) return `Files changed while GraphWard verified them (${record.changedDuringChecks.slice(0, 3).join(", ")}); verification must see a stable tree.`;
+    // The affected tests passed and only a whole-project lint failed. Lint runs over every file,
+    // so a failure often predates the change; blocking on it stalled agents on unrelated lint debt.
+    const failed = record.commands.filter(run => run.exitCode !== 0 || run.error);
+    if (failed.length === 1 && verify.isLintCommand(failed[0].command) && record.commands.some(run => !verify.isLintCommand(run.command) && run.exitCode === 0)) {
+      const tail = (failed[0].outputTail ?? "").trim().split("\n").slice(-6).join("\n");
+      return `The affected tests passed, but \`${failed[0].command}\` failed. It checks the whole project, so this may predate your change:\n${tail}`;
+    }
     return undefined;
   };
   // Stopping again without changing anything must not pay for the same failing run twice.

@@ -552,6 +552,11 @@ export async function differingFiles(root: string, files: string[], hashes: Reco
  * Whether `changed` can be verified by graph-selected tests alone, and the commands that would
  * do it. Never runs anything: the Stop hook uses this to decide whether it may verify in-hook.
  */
+/** Style/lint checks: whole-project, produce no build output, and often fail on pre-existing code. */
+export function isLintCommand(command: string): boolean {
+  return /(?:^|[\s:/])(?:lint|eslint|prettier|stylelint|biome|format(?::check)?)(?:$|[\s:])/.test(command);
+}
+
 export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number): Promise<AffectedRunPlan> {
   try {
     const { loadGwConfig } = await import("../config/index.js");
@@ -585,9 +590,12 @@ export async function planAffectedRun(root: string, commands: string[], changed:
     }
     const replacements = await narrowCommands(root, commands, selection.tests, changed);
     const narrowed = Object.entries(replacements);
+    const planned = commands.flatMap(command => command in replacements ? replacements[command] ?? [] : [command]);
     return {
       ok: true,
-      commands: commands.flatMap(command => command in replacements ? replacements[command] ?? [] : [command]),
+      // Whole-project lint runs after the affected tests: it produces nothing the tests need, and
+      // running it first meant one pre-existing lint error hid every test result.
+      commands: [...planned.filter(command => !isLintCommand(command)), ...planned.filter(isLintCommand)],
       selection: { tests: selection.tests, perFile: selection.perFile, maxDepth: selection.maxDepth, testCommand: narrowed[0][0], replacements, ...(selection.excluded.length ? { excluded: selection.excluded } : {}) },
       reason: `Affected scope: ${selection.tests.length} test file(s) selected through runtime imports (depth ${selection.maxDepth}) for ${Object.keys(selection.perFile).length} changed source file(s)${selection.excluded.length ? `; ${selection.excluded.length} changed file(s) outside GraphWard's project policy are not test-mapped (${selection.excluded.slice(0, 3).join(", ")}${selection.excluded.length > 3 ? ", …" : ""})` : ""}; full suite left to \`gw verify --full\`/CI`,
     };
