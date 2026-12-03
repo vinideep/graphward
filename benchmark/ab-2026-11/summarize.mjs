@@ -20,7 +20,8 @@ const row = (rs) => ({
   tools: mean(rs.map((r) => r.toolCalls || 0)),
   mcp: mean(rs.map((r) => r.mcpCalls || 0)),
   hookBlocks: mean(rs.map((r) => r.hookBlocks || 0)),
-  costUsd: mean(rs.map((r) => r.costUsd || 0)),
+  // Runs cut off by the timeout have no final cost; average the cost over the runs that have one.
+  costUsd: mean(rs.filter((r) => typeof r.costUsd === "number").map((r) => r.costUsd)),
   wallSec: mean(rs.map((r) => (r.wallMs || 0) / 1000)),
   ktokens: mean(rs.map((r) => tokens(r.usage) / 1000)),
   outTokens: mean(rs.map((r) => r.usage?.output_tokens || 0)),
@@ -46,5 +47,7 @@ for (const r of recs.sort((x, y) => x.id.localeCompare(y.id))) {
   const mcpNames = Object.keys(r.toolCounts || {}).filter((n) => n.startsWith("mcp__")).map((n) => n.replace(/^mcp__graphward__/, "")).join(", ");
   lines.push(`| ${r.id} | ${r.grade?.pass ? "✅" : "❌"} | ${r.grade?.score} | ${r.numTurns} | ${r.toolCalls} | ${mcpNames || "—"} | ${r.hookBlocks} | ${f(r.costUsd || 0, 3)} | ${r.subtype} |`);
 }
+const cutOff = recs.filter((r) => r.incomplete).map((r) => r.id);
+if (cutOff.length) lines.push("", `Cut off by the timeout (turns and tokens counted up to the cut-off; cost not known, left out of the cost mean): ${cutOff.join(", ")}`);
 console.log(lines.join("\n"));
 if (outJson) writeFileSync(outJson, JSON.stringify({ summary, runs: recs.map(({ finalTextTail, stderrTail, ...r }) => r) }, null, 2));

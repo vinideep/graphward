@@ -9,6 +9,7 @@ import { spawnSync, spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TASKS } from "./tasks.mjs";
+import { runMetrics } from "./metrics.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
@@ -188,13 +189,14 @@ async function one(scratch, arm, taskId, rep) {
   }
   const wallMs = Date.now() - started;
   writeFileSync(path.join(outDir, `${id}.stream.jsonl`), stream.out);
-  const sumUsage = (k) => results.reduce((a, r) => a + (r.usage?.[k] || 0), 0);
+  // Every result segment and any timed-out tail counts, not just the last result (see metrics.mjs).
+  const metrics = runMetrics(events);
   const result = {
     ...results.at(-1),
-    num_turns: results.reduce((a, r) => a + (r.num_turns || 0), 0),
-    total_cost_usd: results.reduce((a, r) => a + (r.total_cost_usd || 0), 0),
-    duration_ms: results.reduce((a, r) => a + (r.duration_ms || 0), 0),
-    usage: Object.fromEntries(["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].map((k) => [k, sumUsage(k)])),
+    num_turns: metrics.turns,
+    total_cost_usd: metrics.cost,
+    duration_ms: metrics.durationMs,
+    usage: metrics.usage,
   };
   const toolUses = [];
   const hookBlocks = [];
@@ -211,7 +213,7 @@ async function one(scratch, arm, taskId, rep) {
   const record = {
     id, arm, task: taskId, rep: Number(rep), model: MODEL, exitCode: stream.code, prompts, infra,
     subtype: result.subtype ?? null, isError: result.is_error ?? null,
-    numTurns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null,
+    numTurns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, incomplete: metrics.incomplete,
     durationMs: result.duration_ms ?? null, wallMs, usage: result.usage ?? null,
     toolCalls: toolUses.length, toolCounts,
     mcpCalls: toolUses.filter((n) => n.startsWith("mcp__")).length,
