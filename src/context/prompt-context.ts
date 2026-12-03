@@ -78,7 +78,7 @@ export async function buildPromptContext(root: string, prompt: string, options: 
 
   let graph: { nodes: Array<{ id: string; path?: string }>; edges: Array<{ from: string; to: string; relation: string }> } | undefined;
   try { graph = JSON.parse(await readFile(path.join(root, ".graphward/graph/dependency-graph.json"), "utf8")); } catch { graph = undefined; }
-  const tests = new Set<string>();
+  const testLinks = new Map<string, number>();
   const callers = new Set<string>();
   if (graph) {
     const pathOf = new Map(graph.nodes.filter(node => node.path).map(node => [node.id, node.path as string]));
@@ -86,14 +86,22 @@ export async function buildPromptContext(root: string, prompt: string, options: 
     // Only the two best-ranked source files: hub modules otherwise list half the repository.
     for (const file of files.filter(item => !TEST_PATH.test(item)).slice(0, 2)) {
       const ids = idsFor(file);
+      const linked = new Set<string>();
       for (const edge of graph.edges) {
         if (edge.relation !== "imports" || !ids.has(edge.to)) continue;
         const from = pathOf.get(edge.from);
         if (!from || from === file) continue;
-        if (TEST_PATH.test(from)) tests.add(from); else callers.add(from);
+        if (TEST_PATH.test(from)) linked.add(from); else callers.add(from);
       }
+      for (const test of linked) testLinks.set(test, (testLinks.get(test) ?? 0) + 1);
     }
   }
+  // A hub module is imported by dozens of tests; listed alphabetically, the one that exercises the
+  // requested feature fell into "+N more". Tests named after a word in the request come first,
+  // then tests linked to more of the pack's files.
+  const stems = new Set((retrievalQuery(prompt).toLowerCase().match(/[a-z][a-z0-9]{3,}/g) ?? []).map(word => word.slice(0, 6)));
+  const named = (test: string) => (path.basename(test).toLowerCase().match(/[a-z][a-z0-9]{3,}/g) ?? []).some(word => !/^(?:test|spec)s?$/.test(word) && stems.has(word.slice(0, 6)));
+  const tests = [...testLinks.keys()].sort((a, b) => Number(named(b)) - Number(named(a)) || testLinks.get(b)! - testLinks.get(a)! || a.localeCompare(b));
 
   const header = `GraphWard context for this request (${retrieval.provider === "cce" ? "CCE + native hybrid" : "native lexical"} retrieval and the dependency graph, checked against current files). Open these spans directly instead of searching the whole repository:`;
   const lines = [header];
@@ -103,9 +111,10 @@ export async function buildPromptContext(root: string, prompt: string, options: 
     if (used + estimate(line) > budget) break;
     lines.push(line); used += estimate(line);
   }
-  const list = (label: string, items: Set<string>) => {
-    if (!items.size) return;
-    const all = [...items].sort();
+  // `items` in priority order: an array keeps its order, a set is listed alphabetically.
+  const list = (label: string, items: string[] | Set<string>) => {
+    const all = Array.isArray(items) ? items : [...items].sort();
+    if (!all.length) return;
     let shown = all.slice(0, 8);
     let line = `${label}: ${shown.join(", ")}${all.length > shown.length ? ` (+${all.length - shown.length} more)` : ""}`;
     while (shown.length > 1 && used + estimate(line) > budget) { shown = shown.slice(0, -1); line = `${label}: ${shown.join(", ")} (+${all.length - shown.length} more)`; }

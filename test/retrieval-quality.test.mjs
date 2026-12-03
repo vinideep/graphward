@@ -38,6 +38,30 @@ test('lexical ranking puts the implementation above path noise, data files and t
   assert.ok(!hits.slice(0, 2).some(h => h.path === 'src/fix_tools.ts'), 'a path fragment matching "fix" must not dominate');
 });
 
+test('prose that restates the request (long instruction strings, quoted fixtures) ranks below the code', async t => {
+  // 2026-12 benchmark: for "add a --fail-on-stale flag to the freshness command" the pack listed a
+  // long instruction string and test fixtures that quoted similar requests, not src/freshness.
+  const request = 'Add a --fail-on-stale flag to the `gw freshness` CLI command. When the flag is given and the drift decision is anything other than "Proceed", exit with status code 2.';
+  const root = await tree(t, {
+    'src/freshness.ts': ['export interface FreshnessReport {', '  driftDecision: "Proceed" | "Block implementation";', '}', 'export function computeFreshness(threshold: number): FreshnessReport {', '  return { driftDecision: threshold > 0 ? "Proceed" : "Block implementation" };', '}', ''].join('\n'),
+    'src/cli.ts': ['import { computeFreshness } from "./freshness.js";', 'export function freshnessCommand(args: string[]) {', '  const report = computeFreshness(Number(args[0] ?? 70));', '  console.log(report.driftDecision);', '}', ''].join('\n'),
+    'src/instructions.ts': `export const text = ${JSON.stringify(`Before any edit, check the freshness command output: when the drift decision is anything other than Proceed, stop. ${'Flags such as --fail-on-stale change the exit status code of the CLI command; document every flag in the help text. '.repeat(8)}`)};\n`,
+    'test/triage.test.mjs': [
+      "const ask = prompt => triage(prompt);",
+      "assert.match(ask('Add a --fail-on-stale flag to the freshness command so it exits with status code 2'), /direct/);",
+      "assert.match(ask('Add a --fail-on-stale flag to the gw freshness CLI command when the drift decision is not Proceed'), /direct/);",
+      "assert.match(ask('Make the freshness drift decision better'), /underspecified/);",
+      '',
+    ].join('\n'),
+  });
+  const hits = await nativeScopedSearch(root, request, [], 4);
+  const order = hits.map(h => h.path);
+  assert.ok(order.indexOf('src/freshness.ts') !== -1 && order.indexOf('src/freshness.ts') < 2, JSON.stringify(hits.map(h => [h.path, h.score])));
+  for (const noise of ['src/instructions.ts', 'test/triage.test.mjs']) {
+    if (order.includes(noise)) assert.ok(order.indexOf(noise) > order.indexOf('src/freshness.ts'), `${noise} outranked the implementation: ${JSON.stringify(hits.map(h => [h.path, h.score]))}`);
+  }
+});
+
 test('requests made only of generic words return nothing rather than noise', async t => {
   const root = await tree(t, noisyRepo);
   assert.deepEqual(await nativeScopedSearch(root, 'please fix the bug and make sure it works', [], 3), []);
@@ -74,6 +98,20 @@ test('a hit whose file changed since indexing is still rejected', async t => {
   await writeFile(path.join(root, 'src/auth.ts'), 'export const authenticate = () => true;\n');
   const result = await searchCodeContext(root, 'authenticate', ['src'], { runner: cceRunner('1. src/auth.ts:1\n'), providerHome: path.join(root, 'home') });
   assert.ok(result.chunks.every(chunk => !(chunk.path === 'src/auth.ts' && chunk.provider === 'cce')), 'stale CCE span must not be served');
+});
+
+test('a hub file\'s many tests list the one named after the request first', async t => {
+  const root = await tree(t, noisyRepo);
+  await mkdir(path.join(root, '.graphward/graph'), { recursive: true });
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' } }));
+  const others = Array.from({ length: 12 }, (_, i) => `test/a${String(i).padStart(2, '0')}-other.test.mjs`);
+  const all = [...others, 'test/freshness.test.mjs'];
+  await writeFile(path.join(root, '.graphward/graph/dependency-graph.json'), JSON.stringify({
+    nodes: [{ id: 'module:src/freshness', path: 'src/freshness.ts' }, ...all.map(file => ({ id: `module:${file}`, path: file }))],
+    edges: all.map(file => ({ from: `module:${file}`, to: 'module:src/freshness', relation: 'imports' })),
+  }));
+  const pack = await buildPromptContext(root, 'Uncited documents make the freshness drift decision "Block implementation"; fix it', { budgetTokens: 400 });
+  assert.match(pack.text, /Tests importing these files: test\/freshness\.test\.mjs, test\/a00-other/, pack.text);
 });
 
 test('the prompt pack is pointers within budget, with graph-linked tests', async t => {

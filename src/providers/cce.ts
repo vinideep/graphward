@@ -415,6 +415,11 @@ async function verifiedChunk(root: string, relative: string, startLine: number, 
 const QUERY_STOPWORDS = new Set(("the and for that this with from which what where when how does into only its are was were has have had fix bug bugs find cause please make sure function functions file files code project report reports should must not all any one run running whose there then than also still use used using new add change changes decide decides whether current gets get set sets let like want need would could can will about after before every each some such them they their there here our your you why who whom being been more most other others same very just via per").split(" "));
 const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".rb", ".php", ".cs", ".kt", ".swift", ".scala", ".c", ".h", ".cc", ".cpp", ".hpp", ".vue", ".svelte", ".sql", ".sh"]);
 
+/** Lines longer than this are damped (prose in strings, generated text); weight falls as sqrt(LONG_LINE / length). */
+const LONG_LINE = 160;
+/** Weight of a query term that occurs on a line only inside a string literal. */
+const STRING_ONLY_WEIGHT = 0.3;
+
 /** Query words as match keys: stopwords removed; long words cut to a 5-letter stem ("verification" ~ "verify"). */
 function queryTerms(query: string): string[] {
   const words = query.toLowerCase().match(/[a-z0-9_]+/g) ?? [];
@@ -460,13 +465,28 @@ export async function nativeScopedSearch(root: string, query: string, approvedPa
     const extension = path.extname(relative).toLowerCase();
     const kindWeight = !CODE_EXTENSIONS.has(extension) ? 0.6 : /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\./.test(relative) ? 0.8 : 1;
     const present = lines.map(line => terms.filter(term => line.includes(term)));
+    // How much each matched term counts on a line. A term that appears only inside a string
+    // literal, or on a very long line, is usually prose (instructions, messages, a test fixture
+    // that quotes a similar request) rather than the code that implements it, so it counts less.
+    const weights = lines.map((line, index) => {
+      if (!present[index].length) return undefined;
+      const code = line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, " ");
+      const length = line.trim().length;
+      const damping = length > LONG_LINE ? Math.sqrt(LONG_LINE / length) : 1;
+      return new Map(present[index].map(term => [term, (code.includes(term) ? 1 : STRING_ONLY_WEIGHT) * damping]));
+    });
     for (let index = 0; index < lines.length; index += 1) {
-      if (!present[index].length) continue;
-      const seen = new Set<string>();
-      for (let near = Math.max(0, index - window.before); near <= Math.min(lines.length - 1, index + window.after); near += 1) for (const term of present[near]) seen.add(term);
-      let score = [...seen].reduce((sum, term) => sum + (idf.get(term) ?? 0), 0);
-      if (/^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const|let|def|fn|func)\b/.test(lines[index])) score += 0.5 * present[index].reduce((sum, term) => sum + (idf.get(term) ?? 0), 0);
-      for (const phrase of phrases) if (lines[index].includes(phrase)) score += Math.max(...[...idf.values()], 1);
+      const own = weights[index];
+      if (!own) continue;
+      const seen = new Map<string, number>();
+      for (let near = Math.max(0, index - window.before); near <= Math.min(lines.length - 1, index + window.after); near += 1) {
+        for (const [term, weight] of weights[near] ?? []) seen.set(term, Math.max(seen.get(term) ?? 0, weight));
+      }
+      let score = [...seen].reduce((sum, [term, weight]) => sum + weight * (idf.get(term) ?? 0), 0);
+      if (/^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const|let|def|fn|func)\b/.test(lines[index])) score += 0.5 * [...own].reduce((sum, [term, weight]) => sum + weight * (idf.get(term) ?? 0), 0);
+      // One exact-phrase bonus per line: a line that restates the request word for word used to
+      // collect a bonus for every adjacent word pair and outrank the implementation.
+      if (phrases.some(phrase => lines[index].includes(phrase))) score += Math.max(...[...idf.values()], 1) * Math.max(...own.values());
       score = (score + pathScore) * kindWeight;
       scored.push({ path: relative, start: Math.max(1, index + 1 - window.before), end: Math.min(lines.length, index + 1 + window.after), score });
     }

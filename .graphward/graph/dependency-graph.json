@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "graphType": "dependency",
-  "generatedAt": "2026-12-03T05:50:21.603Z",
+  "generatedAt": "2026-12-03T15:29:05.598Z",
   "scope": "engineering-intelligence-OS",
   "nodes": [
     {
@@ -1459,7 +1459,7 @@
         "src/manifest/index.ts:5",
         "src/mcp/consolidated.ts:28",
         "src/orchestrators/initialize.ts:16",
-        "src/orchestrators/setup.ts:7",
+        "src/orchestrators/setup.ts:8",
         "src/types.ts",
         "src/validation/index.ts:8",
         "src/cli/setup-flow.ts:1",
@@ -1506,17 +1506,6 @@
         "src/orchestrators/initialize.ts:129",
         "src/orchestrators/initialize.ts:143",
         "src/orchestrators/initialize.ts:189",
-        "src/orchestrators/setup.ts:1",
-        "src/orchestrators/setup.ts:19",
-        "src/orchestrators/setup.ts:40",
-        "src/orchestrators/setup.ts:49",
-        "src/orchestrators/setup.ts:57",
-        "src/orchestrators/setup.ts:78",
-        "src/orchestrators/setup.ts:82",
-        "src/orchestrators/setup.ts:86",
-        "src/orchestrators/setup.ts:97",
-        "src/orchestrators/setup.ts:107",
-        "src/orchestrators/setup.ts:203",
         "src/types.ts:1",
         "src/types.ts:15",
         "src/types.ts:30",
@@ -1745,7 +1734,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 25,
+        "churn": 26,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -1764,6 +1753,7 @@
         "src/cli/app.ts:597",
         "src/cli/index.ts:35",
         "src/hooks/index.ts",
+        "src/orchestrators/setup.ts:146",
         "test/affected-verification.test.mjs:15",
         "test/antigravity-prompt.test.mjs:13",
         "test/audit-authority-regression.test.mjs:6",
@@ -1822,12 +1812,6 @@
         "test/lazy-scope.test.mjs:30",
         "test/lazy-scope.test.mjs:31",
         "test/multi-repo-accuracy.test.mjs:1",
-        "test/retrieval-quality.test.mjs:1",
-        "test/retrieval-quality.test.mjs:18",
-        "test/retrieval-quality.test.mjs:19",
-        "test/retrieval-quality.test.mjs:26",
-        "test/retrieval-quality.test.mjs:46",
-        "test/retrieval-quality.test.mjs:58",
         "test/stop-loop.test.mjs:1",
         "test/stop-loop.test.mjs:20",
         "test/stop-loop.test.mjs:21",
@@ -1965,7 +1949,7 @@
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "361247cb26d2b4f73279a9064a89c583c0ff87aeb9d781f010a2817df763b3bd",
+        "sourceHash": "eac29d8e5b78dd9b5bafb62996ca790945874a0803581b6e4cafced576c91a9a",
         "extraction": "extracted",
         "freshness": "current",
         "trustState": "fresh",
@@ -1995,14 +1979,7 @@
         "src/aidlc/triage.ts:69",
         "src/aidlc/triage.ts:90",
         "src/aidlc/triage.ts:140",
-        "src/aidlc/triage.ts:165",
-        "src/context/prompt-context.ts:1",
-        "src/context/prompt-context.ts:13",
-        "src/context/prompt-context.ts:17",
-        "src/context/prompt-context.ts:19",
-        "src/context/prompt-context.ts:27",
-        "src/context/prompt-context.ts:41",
-        "src/context/prompt-context.ts:64"
+        "src/aidlc/triage.ts:165"
       ]
     },
     {
@@ -2013,7 +1990,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 11,
+        "churn": 12,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -2042,7 +2019,7 @@
         "src/mcp/index.ts:13",
         "src/orchestrators/health.ts:9",
         "src/orchestrators/initialize.ts:5",
-        "src/orchestrators/setup.ts:125",
+        "src/orchestrators/setup.ts:126",
         "src/project-files/index.ts:3",
         "src/providers/cce.ts:13",
         "src/providers/manager.ts:5",
@@ -2246,7 +2223,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 7,
+        "churn": 8,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -2446,8 +2423,8 @@
         "src/orchestrators/change.ts:3",
         "src/orchestrators/health.ts:4",
         "src/orchestrators/initialize.ts:7",
-        "src/orchestrators/setup.ts:5",
-        "src/verify/index.ts:574",
+        "src/orchestrators/setup.ts:6",
+        "src/verify/index.ts:579",
         "test/accuracy.test.mjs:15",
         "test/affected-verification.test.mjs:14",
         "test/audit-graph-repairs.test.mjs:10",
@@ -2933,7 +2910,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 17,
+        "churn": 18,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -3192,7 +3169,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 9
+        "churn": 10
       },
       "evidence": [
         "src/aidlc/scope-suggestion.ts:5",
@@ -3258,7 +3235,7 @@
         "src/providers/cce.ts:7",
         "src/providers/workspace.ts:5",
         "src/simulation/change-simulator.ts:6",
-        "src/verify/index.ts:564",
+        "src/verify/index.ts:569",
         "src/visualizer/index.ts:4",
         "test/accuracy.test.mjs:18",
         "test/audit-graph-repairs.test.mjs:7",
@@ -3462,7 +3439,7 @@
       "evidence": [
         "src/aidlc/task-contract.ts:10",
         "src/aidlc/triage.ts",
-        "src/hooks/index.ts:1587",
+        "src/hooks/index.ts:1594",
         "test/task-gate-auto.test.mjs:14",
         "test/triage.test.mjs:11"
       ]
@@ -3494,7 +3471,7 @@
         "src/freshness/index.ts:5",
         "src/graph/index.ts:236",
         "src/mcp/index.ts:11",
-        "src/orchestrators/setup.ts:6",
+        "src/orchestrators/setup.ts:7",
         "test/brief-freshness.test.mjs:19",
         "test/module-map.test.mjs:11",
         "test/orchestrators.test.mjs:15",
@@ -3537,7 +3514,7 @@
         "src/orchestrators/change.ts:1",
         "src/orchestrators/health.ts:6",
         "src/orchestrators/initialize.ts:6",
-        "src/orchestrators/setup.ts:192",
+        "src/orchestrators/setup.ts:204",
         "test/audit-graph-repairs.test.mjs:18",
         "test/brief-freshness.test.mjs:20",
         "test/context-v2.test.mjs:9",
@@ -3701,7 +3678,7 @@
         "src/cli/app.ts:8",
         "src/cli/setup-flow.ts:125",
         "src/installer/index.ts",
-        "src/orchestrators/setup.ts:4",
+        "src/orchestrators/setup.ts:5",
         "test/audit-preservation-regressions.test.mjs:9",
         "test/installer.test.mjs:8"
       ]
@@ -3849,7 +3826,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 10
+        "churn": 11
       },
       "evidence": [
         "src/cli/app.ts:482",
@@ -3969,7 +3946,7 @@
       },
       "evidence": [
         "src/cli/app.ts:626",
-        "src/orchestrators/setup.ts:147",
+        "src/orchestrators/setup.ts:159",
         "src/providers/index.ts",
         "test/providers.test.mjs:8"
       ]
@@ -4102,7 +4079,7 @@
       },
       "evidence": [
         "src/cli/app.ts:1003",
-        "src/hooks/index.ts:1385",
+        "src/hooks/index.ts:1392",
         "src/telemetry/index.ts",
         "test/efficiency-evaluation.test.mjs:8",
         "test/telemetry.test.mjs:12",
@@ -4137,7 +4114,7 @@
         "src/cli/app.ts:1011",
         "src/experiment/candidates.ts:3",
         "src/git-analysis/index.ts",
-        "src/orchestrators/setup.ts:175"
+        "src/orchestrators/setup.ts:187"
       ]
     },
     {
@@ -8584,12 +8561,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 106,
+        "line": 115,
         "sourcePath": "src/context/prompt-context.ts",
         "exported": false
       },
       "evidence": [
-        "src/context/prompt-context.ts:106"
+        "src/context/prompt-context.ts:115"
       ]
     },
     {
@@ -9910,7 +9887,7 @@
       "evidence": [
         "src/hooks/edit-context.ts:50",
         "src/verify/impact.ts",
-        "src/verify/index.ts:561",
+        "src/verify/index.ts:566",
         "test/affected-verification.test.mjs:12",
         "test/stop-loop.test.mjs:16",
         "test/verify-impact.test.mjs:3",
@@ -9956,7 +9933,7 @@
         "churn": 1
       },
       "evidence": [
-        "src/hooks/index.ts:1406",
+        "src/hooks/index.ts:1413",
         "src/verify/trivial-change.ts",
         "test/trivial-change.test.mjs:8"
       ]
@@ -10009,7 +9986,7 @@
       "evidence": [
         "src/installer/index.ts:4",
         "src/manifest/index.ts",
-        "src/orchestrators/setup.ts:130",
+        "src/orchestrators/setup.ts:131",
         "src/validation/index.ts:6",
         "test/audit-preservation-regressions.test.mjs:12"
       ]
@@ -16017,12 +15994,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 1380,
+        "line": 1387,
         "sourcePath": "src/hooks/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/hooks/index.ts:1380"
+        "src/hooks/index.ts:1387"
       ]
     },
     {
@@ -16033,12 +16010,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 1501,
+        "line": 1508,
         "sourcePath": "src/hooks/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/hooks/index.ts:1501"
+        "src/hooks/index.ts:1508"
       ]
     },
     {
@@ -16049,12 +16026,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 1518,
+        "line": 1525,
         "sourcePath": "src/hooks/index.ts",
         "exported": true
       },
       "evidence": [
-        "src/hooks/index.ts:1518"
+        "src/hooks/index.ts:1525"
       ]
     },
     {
@@ -16065,12 +16042,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 1569,
+        "line": 1576,
         "sourcePath": "src/hooks/index.ts",
         "exported": true
       },
       "evidence": [
-        "src/hooks/index.ts:1569"
+        "src/hooks/index.ts:1576"
       ]
     },
     {
@@ -16129,12 +16106,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 1445,
+        "line": 1452,
         "sourcePath": "src/hooks/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/hooks/index.ts:1445"
+        "src/hooks/index.ts:1452"
       ]
     },
     {
@@ -17993,12 +17970,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 48,
+        "line": 49,
         "sourcePath": "src/orchestrators/setup.ts",
         "exported": false
       },
       "evidence": [
-        "src/orchestrators/setup.ts:48"
+        "src/orchestrators/setup.ts:49"
       ]
     },
     {
@@ -18009,12 +17986,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 56,
+        "line": 57,
         "sourcePath": "src/orchestrators/setup.ts",
         "exported": false
       },
       "evidence": [
-        "src/orchestrators/setup.ts:56"
+        "src/orchestrators/setup.ts:57"
       ]
     },
     {
@@ -18025,12 +18002,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 78,
+        "line": 79,
         "sourcePath": "src/orchestrators/setup.ts",
         "exported": true
       },
       "evidence": [
-        "src/orchestrators/setup.ts:78"
+        "src/orchestrators/setup.ts:79"
       ]
     },
     {
@@ -18041,12 +18018,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 81,
+        "line": 82,
         "sourcePath": "src/orchestrators/setup.ts",
         "exported": false
       },
       "evidence": [
-        "src/orchestrators/setup.ts:81"
+        "src/orchestrators/setup.ts:82"
       ]
     },
     {
@@ -18057,12 +18034,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 106,
+        "line": 107,
         "sourcePath": "src/orchestrators/setup.ts",
         "exported": false
       },
       "evidence": [
-        "src/orchestrators/setup.ts:106"
+        "src/orchestrators/setup.ts:107"
       ]
     },
     {
@@ -18073,12 +18050,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 203,
+        "line": 215,
         "sourcePath": "src/orchestrators/setup.ts",
         "exported": true
       },
       "evidence": [
-        "src/orchestrators/setup.ts:203"
+        "src/orchestrators/setup.ts:215"
       ]
     },
     {
@@ -18822,12 +18799,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 419,
+        "line": 424,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:419"
+        "src/providers/cce.ts:424"
       ]
     },
     {
@@ -18838,12 +18815,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 424,
+        "line": 429,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:424"
+        "src/providers/cce.ts:429"
       ]
     },
     {
@@ -18854,12 +18831,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 438,
+        "line": 443,
         "sourcePath": "src/providers/cce.ts",
         "exported": true
       },
       "evidence": [
-        "src/providers/cce.ts:438"
+        "src/providers/cce.ts:443"
       ]
     },
     {
@@ -18870,12 +18847,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 489,
+        "line": 509,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:489"
+        "src/providers/cce.ts:509"
       ]
     },
     {
@@ -18886,12 +18863,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 497,
+        "line": 517,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:497"
+        "src/providers/cce.ts:517"
       ]
     },
     {
@@ -23132,6 +23109,22 @@
       ]
     },
     {
+      "id": "symbol:src/verify/index#isLintCommand",
+      "kind": "symbol",
+      "label": "isLintCommand",
+      "path": "src/verify/index",
+      "confidence": "verified",
+      "metadata": {
+        "symbolKind": "function",
+        "line": 556,
+        "sourcePath": "src/verify/index.ts",
+        "exported": true
+      },
+      "evidence": [
+        "src/verify/index.ts:556"
+      ]
+    },
+    {
       "id": "symbol:src/verify/index#planAffectedRun",
       "kind": "symbol",
       "label": "planAffectedRun",
@@ -23139,12 +23132,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 555,
+        "line": 559,
         "sourcePath": "src/verify/index.ts",
-        "exported": true
+        "exported": false
       },
       "evidence": [
-        "src/verify/index.ts:555"
+        "src/verify/index.ts:559"
       ]
     },
     {
@@ -23155,12 +23148,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 604,
+        "line": 612,
         "sourcePath": "src/verify/index.ts",
         "exported": true
       },
       "evidence": [
-        "src/verify/index.ts:604"
+        "src/verify/index.ts:612"
       ]
     },
     {
@@ -23171,12 +23164,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 747,
+        "line": 755,
         "sourcePath": "src/verify/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/verify/index.ts:747"
+        "src/verify/index.ts:755"
       ]
     },
     {
@@ -23187,12 +23180,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 756,
+        "line": 764,
         "sourcePath": "src/verify/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/verify/index.ts:756"
+        "src/verify/index.ts:764"
       ]
     },
     {
@@ -23203,12 +23196,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 760,
+        "line": 768,
         "sourcePath": "src/verify/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/verify/index.ts:760"
+        "src/verify/index.ts:768"
       ]
     },
     {
@@ -23219,12 +23212,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 809,
+        "line": 817,
         "sourcePath": "src/verify/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/verify/index.ts:809"
+        "src/verify/index.ts:817"
       ]
     },
     {
@@ -23235,12 +23228,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 648,
+        "line": 656,
         "sourcePath": "src/verify/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/verify/index.ts:648"
+        "src/verify/index.ts:656"
       ]
     },
     {
@@ -23537,7 +23530,7 @@
       "confidence": "verified",
       "metadata": {
         "isTest": true,
-        "churn": 5
+        "churn": 6
       },
       "evidence": [
         "test/affected-verification.test.mjs"
@@ -23802,7 +23795,7 @@
       "confidence": "verified",
       "metadata": {
         "isTest": true,
-        "churn": 6
+        "churn": 7
       },
       "evidence": [
         "test/cce.test.mjs"
@@ -26951,7 +26944,7 @@
       "confidence": "verified",
       "metadata": {
         "isTest": true,
-        "churn": 3
+        "churn": 4
       },
       "evidence": [
         "test/lean-defaults.test.mjs"
@@ -28337,13 +28330,13 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 45,
+        "line": 69,
         "sourcePath": "test/retrieval-quality.test.mjs",
         "exported": false,
         "isTest": true
       },
       "evidence": [
-        "test/retrieval-quality.test.mjs:45"
+        "test/retrieval-quality.test.mjs:69"
       ]
     },
     {
@@ -28354,13 +28347,13 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 104,
+        "line": 142,
         "sourcePath": "test/retrieval-quality.test.mjs",
         "exported": false,
         "isTest": true
       },
       "evidence": [
-        "test/retrieval-quality.test.mjs:104"
+        "test/retrieval-quality.test.mjs:142"
       ]
     },
     {
@@ -30951,6 +30944,19 @@
       ]
     },
     {
+      "id": "symbol:src/context/prompt-context#named",
+      "kind": "symbol",
+      "label": "named",
+      "path": "src/context/prompt-context",
+      "confidence": "verified",
+      "metadata": {
+        "extraction": "typescript-compiler"
+      },
+      "evidence": [
+        "src/context/prompt-context.ts:103"
+      ]
+    },
+    {
       "id": "symbol:src/context/prompt-context#estimate",
       "kind": "symbol",
       "label": "estimate",
@@ -31948,7 +31954,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/verify/index.ts:555"
+        "src/verify/index.ts:560"
       ]
     },
     {
@@ -32052,7 +32058,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/verify/index.ts:604"
+        "src/verify/index.ts:612"
       ]
     },
     {
@@ -32078,7 +32084,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1385"
+        "src/hooks/index.ts:1392"
       ]
     },
     {
@@ -32091,7 +32097,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1394"
+        "src/hooks/index.ts:1401"
       ]
     },
     {
@@ -32104,7 +32110,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1394"
+        "src/hooks/index.ts:1401"
       ]
     },
     {
@@ -32117,7 +32123,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1394"
+        "src/hooks/index.ts:1401"
       ]
     },
     {
@@ -32156,7 +32162,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1394"
+        "src/hooks/index.ts:1401"
       ]
     },
     {
@@ -32182,7 +32188,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1441"
+        "src/hooks/index.ts:1448"
       ]
     },
     {
@@ -32195,7 +32201,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1394"
+        "src/hooks/index.ts:1401"
       ]
     },
     {
@@ -32221,7 +32227,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1548"
+        "src/hooks/index.ts:1555"
       ]
     },
     {
@@ -32234,7 +32240,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1590"
+        "src/hooks/index.ts:1597"
       ]
     },
     {
@@ -32247,7 +32253,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1587"
+        "src/hooks/index.ts:1594"
       ]
     },
     {
@@ -32260,7 +32266,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/hooks/index.ts:1587"
+        "src/hooks/index.ts:1594"
       ]
     },
     {
@@ -32767,7 +32773,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:109"
+        "src/orchestrators/setup.ts:110"
       ]
     },
     {
@@ -32780,7 +32786,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:125"
+        "src/orchestrators/setup.ts:126"
       ]
     },
     {
@@ -32793,7 +32799,20 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:130"
+        "src/orchestrators/setup.ts:131"
+      ]
+    },
+    {
+      "id": "symbol:src/orchestrators/setup#defaultConfigFile",
+      "kind": "symbol",
+      "label": "defaultConfigFile",
+      "path": "src/orchestrators/setup",
+      "confidence": "verified",
+      "metadata": {
+        "extraction": "typescript-compiler"
+      },
+      "evidence": [
+        "src/orchestrators/setup.ts:146"
       ]
     },
     {
@@ -32806,7 +32825,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:147"
+        "src/orchestrators/setup.ts:159"
       ]
     },
     {
@@ -32819,7 +32838,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:147"
+        "src/orchestrators/setup.ts:159"
       ]
     },
     {
@@ -32832,7 +32851,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:147"
+        "src/orchestrators/setup.ts:159"
       ]
     },
     {
@@ -32845,7 +32864,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:175"
+        "src/orchestrators/setup.ts:187"
       ]
     },
     {
@@ -32858,7 +32877,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:192"
+        "src/orchestrators/setup.ts:204"
       ]
     },
     {
@@ -33053,7 +33072,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/providers/cce.ts:613"
+        "src/providers/cce.ts:633"
       ]
     },
     {
@@ -33380,7 +33399,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/verify/index.ts:568"
+        "src/verify/index.ts:573"
       ]
     },
     {
@@ -33393,7 +33412,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/verify/index.ts:574"
+        "src/verify/index.ts:579"
       ]
     },
     {
@@ -33406,7 +33425,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/verify/index.ts:574"
+        "src/verify/index.ts:579"
       ]
     },
     {
@@ -33419,7 +33438,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/verify/index.ts:623"
+        "src/verify/index.ts:631"
       ]
     },
     {
@@ -33471,7 +33490,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/verify/index.ts:700"
+        "src/verify/index.ts:708"
       ]
     },
     {
@@ -61472,7 +61491,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/context/prompt-context.ts:106"
+        "src/context/prompt-context.ts:115"
       ]
     },
     {
@@ -63595,7 +63614,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/hooks/index.ts:1385"
+        "src/hooks/index.ts:1392"
       ]
     },
     {
@@ -63608,7 +63627,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/hooks/index.ts:1406"
+        "src/hooks/index.ts:1413"
       ]
     },
     {
@@ -63621,7 +63640,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/hooks/index.ts:1587"
+        "src/hooks/index.ts:1594"
       ]
     },
     {
@@ -68863,7 +68882,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/hooks/index.ts:1380"
+        "src/hooks/index.ts:1387"
       ]
     },
     {
@@ -68873,7 +68892,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/hooks/index.ts:1501"
+        "src/hooks/index.ts:1508"
       ]
     },
     {
@@ -68883,7 +68902,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/hooks/index.ts:1518"
+        "src/hooks/index.ts:1525"
       ]
     },
     {
@@ -68893,7 +68912,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/hooks/index.ts:1569"
+        "src/hooks/index.ts:1576"
       ]
     },
     {
@@ -68933,7 +68952,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/hooks/index.ts:1445"
+        "src/hooks/index.ts:1452"
       ]
     },
     {
@@ -70556,7 +70575,7 @@
         "extraction": "typescript-ast"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:4"
+        "src/orchestrators/setup.ts:5"
       ]
     },
     {
@@ -70568,7 +70587,7 @@
         "extraction": "typescript-ast"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:5"
+        "src/orchestrators/setup.ts:6"
       ]
     },
     {
@@ -70580,7 +70599,7 @@
         "extraction": "typescript-ast"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:6"
+        "src/orchestrators/setup.ts:7"
       ]
     },
     {
@@ -70592,7 +70611,7 @@
         "extraction": "typescript-ast"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:7"
+        "src/orchestrators/setup.ts:8"
       ]
     },
     {
@@ -70605,7 +70624,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/orchestrators/setup.ts:125"
+        "src/orchestrators/setup.ts:126"
       ]
     },
     {
@@ -70618,7 +70637,20 @@
         "dynamic": true
       },
       "evidence": [
-        "src/orchestrators/setup.ts:130"
+        "src/orchestrators/setup.ts:131"
+      ]
+    },
+    {
+      "from": "module:src/orchestrators/setup",
+      "to": "module:src/hooks/index",
+      "relation": "imports",
+      "confidence": "verified",
+      "metadata": {
+        "extraction": "typescript-ast",
+        "dynamic": true
+      },
+      "evidence": [
+        "src/orchestrators/setup.ts:146"
       ]
     },
     {
@@ -70631,7 +70663,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/orchestrators/setup.ts:147"
+        "src/orchestrators/setup.ts:159"
       ]
     },
     {
@@ -70644,7 +70676,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/orchestrators/setup.ts:175"
+        "src/orchestrators/setup.ts:187"
       ]
     },
     {
@@ -70657,7 +70689,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/orchestrators/setup.ts:192"
+        "src/orchestrators/setup.ts:204"
       ]
     },
     {
@@ -71299,7 +71331,7 @@
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "361247cb26d2b4f73279a9064a89c583c0ff87aeb9d781f010a2817df763b3bd",
+        "sourceHash": "eac29d8e5b78dd9b5bafb62996ca790945874a0803581b6e4cafced576c91a9a",
         "confidenceScore": 1,
         "freshness": "current",
         "trustState": "fresh",
@@ -71311,8 +71343,7 @@
       },
       "evidence": [
         "src/routing/catalog.ts:1",
-        "src/aidlc/triage.ts:1",
-        "src/context/prompt-context.ts:4"
+        "src/aidlc/triage.ts:1"
       ]
     },
     {
@@ -71968,7 +71999,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/verify/index.ts:561"
+        "src/verify/index.ts:566"
       ]
     },
     {
@@ -71981,7 +72012,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/verify/index.ts:564"
+        "src/verify/index.ts:569"
       ]
     },
     {
@@ -71994,7 +72025,7 @@
         "dynamic": true
       },
       "evidence": [
-        "src/verify/index.ts:574"
+        "src/verify/index.ts:579"
       ]
     },
     {
@@ -72258,7 +72289,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/orchestrators/setup.ts:48"
+        "src/orchestrators/setup.ts:49"
       ]
     },
     {
@@ -72268,7 +72299,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/orchestrators/setup.ts:56"
+        "src/orchestrators/setup.ts:57"
       ]
     },
     {
@@ -72278,7 +72309,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/orchestrators/setup.ts:78"
+        "src/orchestrators/setup.ts:79"
       ]
     },
     {
@@ -72288,7 +72319,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/orchestrators/setup.ts:81"
+        "src/orchestrators/setup.ts:82"
       ]
     },
     {
@@ -72298,7 +72329,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/orchestrators/setup.ts:106"
+        "src/orchestrators/setup.ts:107"
       ]
     },
     {
@@ -72308,7 +72339,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/orchestrators/setup.ts:203"
+        "src/orchestrators/setup.ts:215"
       ]
     },
     {
@@ -72828,7 +72859,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:419"
+        "src/providers/cce.ts:424"
       ]
     },
     {
@@ -72838,7 +72869,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:424"
+        "src/providers/cce.ts:429"
       ]
     },
     {
@@ -72848,7 +72879,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:438"
+        "src/providers/cce.ts:443"
       ]
     },
     {
@@ -72858,7 +72889,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:489"
+        "src/providers/cce.ts:509"
       ]
     },
     {
@@ -72868,7 +72899,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:497"
+        "src/providers/cce.ts:517"
       ]
     },
     {
@@ -72908,17 +72939,17 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:438"
+        "src/providers/cce.ts:443"
       ]
     },
     {
-      "from": "symbol:src/providers/cce#queryPhrases",
+      "from": "symbol:src/providers/cce#nativeScopedSearch",
       "to": "symbol:src/providers/cce#searchCodeContext",
       "relation": "calls",
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:490"
+        "src/providers/cce.ts:510"
       ]
     },
     {
@@ -76388,12 +76419,22 @@
     },
     {
       "from": "module:src/verify/index",
+      "to": "symbol:src/verify/index#isLintCommand",
+      "relation": "defines",
+      "confidence": "verified",
+      "metadata": {},
+      "evidence": [
+        "src/verify/index.ts:556"
+      ]
+    },
+    {
+      "from": "module:src/verify/index",
       "to": "symbol:src/verify/index#planAffectedRun",
       "relation": "defines",
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:555"
+        "src/verify/index.ts:559"
       ]
     },
     {
@@ -76403,7 +76444,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:604"
+        "src/verify/index.ts:612"
       ]
     },
     {
@@ -76413,7 +76454,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:747"
+        "src/verify/index.ts:755"
       ]
     },
     {
@@ -76423,7 +76464,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:756"
+        "src/verify/index.ts:764"
       ]
     },
     {
@@ -76433,7 +76474,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:760"
+        "src/verify/index.ts:768"
       ]
     },
     {
@@ -76443,7 +76484,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:809"
+        "src/verify/index.ts:817"
       ]
     },
     {
@@ -76453,7 +76494,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:648"
+        "src/verify/index.ts:656"
       ]
     },
     {
@@ -76463,7 +76504,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:604"
+        "src/verify/index.ts:612"
       ]
     },
     {
@@ -76473,7 +76514,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:747"
+        "src/verify/index.ts:755"
       ]
     },
     {
@@ -76483,7 +76524,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:757"
+        "src/verify/index.ts:765"
       ]
     },
     {
@@ -76493,7 +76534,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:761"
+        "src/verify/index.ts:769"
       ]
     },
     {
@@ -76503,7 +76544,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:810"
+        "src/verify/index.ts:818"
       ]
     },
     {
@@ -76513,7 +76554,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/verify/index.ts:810"
+        "src/verify/index.ts:818"
       ]
     },
     {
@@ -84378,7 +84419,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "test/retrieval-quality.test.mjs:45"
+        "test/retrieval-quality.test.mjs:69"
       ]
     },
     {
@@ -84388,7 +84429,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "test/retrieval-quality.test.mjs:104"
+        "test/retrieval-quality.test.mjs:142"
       ]
     },
     {
@@ -84398,7 +84439,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "test/retrieval-quality.test.mjs:48"
+        "test/retrieval-quality.test.mjs:72"
       ]
     },
     {
@@ -85375,17 +85416,17 @@
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "src/orchestrators/setup.ts:164"
+        "src/orchestrators/setup.ts:176"
       ]
     },
     {
-      "from": "symbol:src/providers/cce#queryPhrases",
+      "from": "symbol:src/providers/cce#nativeScopedSearch",
       "to": "symbol:src/adapters/index#file",
       "relation": "calls",
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:623"
+        "src/providers/cce.ts:643"
       ]
     },
     {
@@ -85395,7 +85436,7 @@
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:623"
+        "src/providers/cce.ts:643"
       ]
     },
     {
@@ -87005,7 +87046,7 @@
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "test/retrieval-quality.test.mjs:51"
+        "test/retrieval-quality.test.mjs:75"
       ]
     },
     {
@@ -87015,7 +87056,7 @@
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "test/retrieval-quality.test.mjs:52"
+        "test/retrieval-quality.test.mjs:76"
       ]
     },
     {
@@ -87025,7 +87066,7 @@
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "test/retrieval-quality.test.mjs:53"
+        "test/retrieval-quality.test.mjs:77"
       ]
     },
     {
@@ -87035,7 +87076,7 @@
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "test/retrieval-quality.test.mjs:106"
+        "test/retrieval-quality.test.mjs:144"
       ]
     },
     {
@@ -96697,7 +96738,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/context/prompt-context.ts:72"
+        "src/context/prompt-context.ts:72",
+        "src/context/prompt-context.ts:102"
       ]
     },
     {
@@ -96716,6 +96758,20 @@
     },
     {
       "from": "symbol:src/context/prompt-context#buildPromptContext",
+      "to": "symbol:src/context/prompt-context#named",
+      "relation": "calls",
+      "confidence": "verified",
+      "metadata": {
+        "resolution": "typescript-compiler",
+        "compilerResolved": true,
+        "empiricalCalibration": "unmeasured"
+      },
+      "evidence": [
+        "src/context/prompt-context.ts:104"
+      ]
+    },
+    {
+      "from": "symbol:src/context/prompt-context#buildPromptContext",
       "to": "symbol:src/context/prompt-context#estimate",
       "relation": "calls",
       "confidence": "verified",
@@ -96725,10 +96781,10 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/context/prompt-context.ts:100",
-        "src/context/prompt-context.ts:103",
-        "src/context/prompt-context.ts:104",
-        "src/context/prompt-context.ts:117"
+        "src/context/prompt-context.ts:108",
+        "src/context/prompt-context.ts:111",
+        "src/context/prompt-context.ts:112",
+        "src/context/prompt-context.ts:126"
       ]
     },
     {
@@ -96742,8 +96798,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/context/prompt-context.ts:102",
-        "src/context/prompt-context.ts:117"
+        "src/context/prompt-context.ts:110",
+        "src/context/prompt-context.ts:126"
       ]
     },
     {
@@ -96757,8 +96813,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/context/prompt-context.ts:111",
-        "src/context/prompt-context.ts:112"
+        "src/context/prompt-context.ts:120",
+        "src/context/prompt-context.ts:121"
       ]
     },
     {
@@ -96772,8 +96828,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/context/prompt-context.ts:114",
-        "src/context/prompt-context.ts:115"
+        "src/context/prompt-context.ts:123",
+        "src/context/prompt-context.ts:124"
       ]
     },
     {
@@ -105966,7 +106022,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1348"
+        "src/hooks/index.ts:1355"
       ]
     },
     {
@@ -105980,7 +106036,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1353"
+        "src/hooks/index.ts:1360"
       ]
     },
     {
@@ -105994,8 +106050,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1358",
-        "src/hooks/index.ts:1376"
+        "src/hooks/index.ts:1365",
+        "src/hooks/index.ts:1383"
       ]
     },
     {
@@ -106009,8 +106065,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1359",
-        "src/hooks/index.ts:1378"
+        "src/hooks/index.ts:1366",
+        "src/hooks/index.ts:1385"
       ]
     },
     {
@@ -106024,7 +106080,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1364"
+        "src/hooks/index.ts:1371"
       ]
     },
     {
@@ -106038,7 +106094,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1372"
+        "src/hooks/index.ts:1379"
       ]
     },
     {
@@ -106052,7 +106108,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1373"
+        "src/hooks/index.ts:1380"
       ]
     },
     {
@@ -106066,7 +106122,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1386"
+        "src/hooks/index.ts:1393"
       ]
     },
     {
@@ -106080,7 +106136,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1386"
+        "src/hooks/index.ts:1393"
       ]
     },
     {
@@ -106094,7 +106150,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1400"
+        "src/hooks/index.ts:1407"
       ]
     },
     {
@@ -106108,7 +106164,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1401"
+        "src/hooks/index.ts:1408"
       ]
     },
     {
@@ -106122,7 +106178,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1402"
+        "src/hooks/index.ts:1409"
       ]
     },
     {
@@ -106136,7 +106192,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1402"
+        "src/hooks/index.ts:1409"
       ]
     },
     {
@@ -106150,7 +106206,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1406"
+        "src/hooks/index.ts:1413"
       ]
     },
     {
@@ -106164,7 +106220,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1410"
+        "src/hooks/index.ts:1417"
       ]
     },
     {
@@ -106178,7 +106234,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1411"
+        "src/hooks/index.ts:1418"
       ]
     },
     {
@@ -106192,7 +106248,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1413"
+        "src/hooks/index.ts:1420"
       ]
     },
     {
@@ -106206,7 +106262,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1420"
+        "src/hooks/index.ts:1427"
       ]
     },
     {
@@ -106220,7 +106276,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1421"
+        "src/hooks/index.ts:1428"
       ]
     },
     {
@@ -106234,7 +106290,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1423"
+        "src/hooks/index.ts:1430"
       ]
     },
     {
@@ -106248,7 +106304,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1431"
+        "src/hooks/index.ts:1438"
       ]
     },
     {
@@ -106262,7 +106318,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1432"
+        "src/hooks/index.ts:1439"
       ]
     },
     {
@@ -106276,9 +106332,9 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1435",
-        "src/hooks/index.ts:1443",
-        "src/hooks/index.ts:1458"
+        "src/hooks/index.ts:1442",
+        "src/hooks/index.ts:1450",
+        "src/hooks/index.ts:1465"
       ]
     },
     {
@@ -106292,7 +106348,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1442"
+        "src/hooks/index.ts:1449"
       ]
     },
     {
@@ -106306,9 +106362,9 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1443",
-        "src/hooks/index.ts:1458",
-        "src/hooks/index.ts:1490"
+        "src/hooks/index.ts:1450",
+        "src/hooks/index.ts:1465",
+        "src/hooks/index.ts:1497"
       ]
     },
     {
@@ -106322,9 +106378,9 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1443",
-        "src/hooks/index.ts:1458",
-        "src/hooks/index.ts:1490"
+        "src/hooks/index.ts:1450",
+        "src/hooks/index.ts:1465",
+        "src/hooks/index.ts:1497"
       ]
     },
     {
@@ -106338,7 +106394,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1446"
+        "src/hooks/index.ts:1453"
       ]
     },
     {
@@ -106352,7 +106408,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1446"
+        "src/hooks/index.ts:1453"
       ]
     },
     {
@@ -106366,7 +106422,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1447"
+        "src/hooks/index.ts:1454"
       ]
     },
     {
@@ -106380,7 +106436,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1453"
+        "src/hooks/index.ts:1460"
       ]
     },
     {
@@ -106394,8 +106450,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1455",
-        "src/hooks/index.ts:1495"
+        "src/hooks/index.ts:1462",
+        "src/hooks/index.ts:1502"
       ]
     },
     {
@@ -106409,7 +106465,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1461"
+        "src/hooks/index.ts:1468"
       ]
     },
     {
@@ -106423,7 +106479,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1465"
+        "src/hooks/index.ts:1472"
       ]
     },
     {
@@ -106437,7 +106493,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1466"
+        "src/hooks/index.ts:1473"
       ]
     },
     {
@@ -106451,7 +106507,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1486"
+        "src/hooks/index.ts:1493"
       ]
     },
     {
@@ -106465,7 +106521,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1519"
+        "src/hooks/index.ts:1526"
       ]
     },
     {
@@ -106479,10 +106535,10 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1551",
-        "src/hooks/index.ts:1554",
-        "src/hooks/index.ts:1559",
-        "src/hooks/index.ts:1560"
+        "src/hooks/index.ts:1558",
+        "src/hooks/index.ts:1561",
+        "src/hooks/index.ts:1566",
+        "src/hooks/index.ts:1567"
       ]
     },
     {
@@ -106496,10 +106552,10 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1571",
-        "src/hooks/index.ts:1633",
-        "src/hooks/index.ts:1634",
-        "src/hooks/index.ts:1635"
+        "src/hooks/index.ts:1578",
+        "src/hooks/index.ts:1640",
+        "src/hooks/index.ts:1641",
+        "src/hooks/index.ts:1642"
       ]
     },
     {
@@ -106513,7 +106569,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1574"
+        "src/hooks/index.ts:1581"
       ]
     },
     {
@@ -106527,8 +106583,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1576",
-        "src/hooks/index.ts:1609"
+        "src/hooks/index.ts:1583",
+        "src/hooks/index.ts:1616"
       ]
     },
     {
@@ -106542,7 +106598,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1578"
+        "src/hooks/index.ts:1585"
       ]
     },
     {
@@ -106556,8 +106612,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1579",
-        "src/hooks/index.ts:1606"
+        "src/hooks/index.ts:1586",
+        "src/hooks/index.ts:1613"
       ]
     },
     {
@@ -106571,8 +106627,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1579",
-        "src/hooks/index.ts:1610"
+        "src/hooks/index.ts:1586",
+        "src/hooks/index.ts:1617"
       ]
     },
     {
@@ -106586,7 +106642,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1583"
+        "src/hooks/index.ts:1590"
       ]
     },
     {
@@ -106600,7 +106656,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1589"
+        "src/hooks/index.ts:1596"
       ]
     },
     {
@@ -106614,7 +106670,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1591"
+        "src/hooks/index.ts:1598"
       ]
     },
     {
@@ -106628,7 +106684,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1592"
+        "src/hooks/index.ts:1599"
       ]
     },
     {
@@ -106642,7 +106698,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1593"
+        "src/hooks/index.ts:1600"
       ]
     },
     {
@@ -106656,7 +106712,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1597"
+        "src/hooks/index.ts:1604"
       ]
     },
     {
@@ -106670,8 +106726,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1599",
-        "src/hooks/index.ts:1617"
+        "src/hooks/index.ts:1606",
+        "src/hooks/index.ts:1624"
       ]
     },
     {
@@ -106685,7 +106741,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1607"
+        "src/hooks/index.ts:1614"
       ]
     },
     {
@@ -106699,7 +106755,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1613"
+        "src/hooks/index.ts:1620"
       ]
     },
     {
@@ -106713,7 +106769,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1616"
+        "src/hooks/index.ts:1623"
       ]
     },
     {
@@ -106727,7 +106783,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1617"
+        "src/hooks/index.ts:1624"
       ]
     },
     {
@@ -106741,7 +106797,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1619"
+        "src/hooks/index.ts:1626"
       ]
     },
     {
@@ -106755,8 +106811,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1622",
-        "src/hooks/index.ts:1633"
+        "src/hooks/index.ts:1629",
+        "src/hooks/index.ts:1640"
       ]
     },
     {
@@ -106770,10 +106826,10 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1630",
-        "src/hooks/index.ts:1633",
-        "src/hooks/index.ts:1634",
-        "src/hooks/index.ts:1635"
+        "src/hooks/index.ts:1637",
+        "src/hooks/index.ts:1640",
+        "src/hooks/index.ts:1641",
+        "src/hooks/index.ts:1642"
       ]
     },
     {
@@ -106787,7 +106843,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1633"
+        "src/hooks/index.ts:1640"
       ]
     },
     {
@@ -106801,7 +106857,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1634"
+        "src/hooks/index.ts:1641"
       ]
     },
     {
@@ -106815,7 +106871,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1635"
+        "src/hooks/index.ts:1642"
       ]
     },
     {
@@ -106829,7 +106885,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1635"
+        "src/hooks/index.ts:1642"
       ]
     },
     {
@@ -106843,7 +106899,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/hooks/index.ts:1635"
+        "src/hooks/index.ts:1642"
       ]
     },
     {
@@ -110999,7 +111055,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:79"
+        "src/orchestrators/setup.ts:80"
       ]
     },
     {
@@ -111013,7 +111069,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:79"
+        "src/orchestrators/setup.ts:80"
       ]
     },
     {
@@ -111027,7 +111083,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:83"
+        "src/orchestrators/setup.ts:84"
       ]
     },
     {
@@ -111041,7 +111097,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:113"
+        "src/orchestrators/setup.ts:114"
       ]
     },
     {
@@ -111055,18 +111111,19 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:116",
-        "src/orchestrators/setup.ts:118",
-        "src/orchestrators/setup.ts:127",
-        "src/orchestrators/setup.ts:135",
-        "src/orchestrators/setup.ts:138",
-        "src/orchestrators/setup.ts:153",
-        "src/orchestrators/setup.ts:158",
-        "src/orchestrators/setup.ts:168",
+        "src/orchestrators/setup.ts:117",
+        "src/orchestrators/setup.ts:119",
+        "src/orchestrators/setup.ts:128",
+        "src/orchestrators/setup.ts:136",
+        "src/orchestrators/setup.ts:139",
+        "src/orchestrators/setup.ts:149",
+        "src/orchestrators/setup.ts:165",
         "src/orchestrators/setup.ts:170",
-        "src/orchestrators/setup.ts:178",
-        "src/orchestrators/setup.ts:185",
-        "src/orchestrators/setup.ts:195"
+        "src/orchestrators/setup.ts:180",
+        "src/orchestrators/setup.ts:182",
+        "src/orchestrators/setup.ts:190",
+        "src/orchestrators/setup.ts:197",
+        "src/orchestrators/setup.ts:207"
       ]
     },
     {
@@ -111080,7 +111137,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:126"
+        "src/orchestrators/setup.ts:127"
       ]
     },
     {
@@ -111094,7 +111151,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:131"
+        "src/orchestrators/setup.ts:132"
       ]
     },
     {
@@ -111108,13 +111165,13 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:133",
-        "src/orchestrators/setup.ts:137"
+        "src/orchestrators/setup.ts:134",
+        "src/orchestrators/setup.ts:138"
       ]
     },
     {
       "from": "symbol:src/orchestrators/setup#runSetup",
-      "to": "symbol:src/orchestrators/setup#prepareProviders",
+      "to": "symbol:src/orchestrators/setup#defaultConfigFile",
       "relation": "calls",
       "confidence": "verified",
       "metadata": {
@@ -111128,6 +111185,20 @@
     },
     {
       "from": "symbol:src/orchestrators/setup#runSetup",
+      "to": "symbol:src/orchestrators/setup#prepareProviders",
+      "relation": "calls",
+      "confidence": "verified",
+      "metadata": {
+        "resolution": "typescript-compiler",
+        "compilerResolved": true,
+        "empiricalCalibration": "unmeasured"
+      },
+      "evidence": [
+        "src/orchestrators/setup.ts:160"
+      ]
+    },
+    {
+      "from": "symbol:src/orchestrators/setup#runSetup",
       "to": "symbol:src/orchestrators/setup#runGraphifyExtraction",
       "relation": "calls",
       "confidence": "verified",
@@ -111137,7 +111208,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:151"
+        "src/orchestrators/setup.ts:163"
       ]
     },
     {
@@ -111151,7 +111222,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:157"
+        "src/orchestrators/setup.ts:169"
       ]
     },
     {
@@ -111165,7 +111236,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:166"
+        "src/orchestrators/setup.ts:178"
       ]
     },
     {
@@ -111179,7 +111250,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:176"
+        "src/orchestrators/setup.ts:188"
       ]
     },
     {
@@ -111193,7 +111264,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:183"
+        "src/orchestrators/setup.ts:195"
       ]
     },
     {
@@ -111207,7 +111278,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/orchestrators/setup.ts:193"
+        "src/orchestrators/setup.ts:205"
       ]
     },
     {
@@ -112257,7 +112328,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:439"
+        "src/providers/cce.ts:444"
       ]
     },
     {
@@ -112271,7 +112342,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:440"
+        "src/providers/cce.ts:445"
       ]
     },
     {
@@ -112285,7 +112356,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:441"
+        "src/providers/cce.ts:446"
       ]
     },
     {
@@ -112299,7 +112370,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:443"
+        "src/providers/cce.ts:448"
       ]
     },
     {
@@ -112313,7 +112384,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:443"
+        "src/providers/cce.ts:448"
       ]
     },
     {
@@ -112327,7 +112398,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:484"
+        "src/providers/cce.ts:504"
       ]
     },
     {
@@ -112341,7 +112412,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:494"
+        "src/providers/cce.ts:514"
       ]
     },
     {
@@ -112355,7 +112426,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:501"
+        "src/providers/cce.ts:521"
       ]
     },
     {
@@ -112369,8 +112440,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:503",
-        "src/providers/cce.ts:507"
+        "src/providers/cce.ts:523",
+        "src/providers/cce.ts:527"
       ]
     },
     {
@@ -112384,7 +112455,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:510"
+        "src/providers/cce.ts:530"
       ]
     },
     {
@@ -112398,7 +112469,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:511"
+        "src/providers/cce.ts:531"
       ]
     },
     {
@@ -112412,7 +112483,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:513"
+        "src/providers/cce.ts:533"
       ]
     },
     {
@@ -112426,7 +112497,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:519"
+        "src/providers/cce.ts:539"
       ]
     },
     {
@@ -112440,10 +112511,10 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:526",
-        "src/providers/cce.ts:527",
-        "src/providers/cce.ts:528",
-        "src/providers/cce.ts:560"
+        "src/providers/cce.ts:546",
+        "src/providers/cce.ts:547",
+        "src/providers/cce.ts:548",
+        "src/providers/cce.ts:580"
       ]
     },
     {
@@ -112457,7 +112528,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:532"
+        "src/providers/cce.ts:552"
       ]
     },
     {
@@ -112471,8 +112542,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:538",
-        "src/providers/cce.ts:595"
+        "src/providers/cce.ts:558",
+        "src/providers/cce.ts:615"
       ]
     },
     {
@@ -112486,7 +112557,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:539"
+        "src/providers/cce.ts:559"
       ]
     },
     {
@@ -112500,7 +112571,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:546"
+        "src/providers/cce.ts:566"
       ]
     },
     {
@@ -112514,7 +112585,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:546"
+        "src/providers/cce.ts:566"
       ]
     },
     {
@@ -112528,7 +112599,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:548"
+        "src/providers/cce.ts:568"
       ]
     },
     {
@@ -112542,8 +112613,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:556",
-        "src/providers/cce.ts:573"
+        "src/providers/cce.ts:576",
+        "src/providers/cce.ts:593"
       ]
     },
     {
@@ -112557,7 +112628,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:566"
+        "src/providers/cce.ts:586"
       ]
     },
     {
@@ -112571,7 +112642,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:569"
+        "src/providers/cce.ts:589"
       ]
     },
     {
@@ -112585,7 +112656,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:581"
+        "src/providers/cce.ts:601"
       ]
     },
     {
@@ -112599,7 +112670,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:586"
+        "src/providers/cce.ts:606"
       ]
     },
     {
@@ -112613,7 +112684,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:589"
+        "src/providers/cce.ts:609"
       ]
     },
     {
@@ -112627,7 +112698,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:591"
+        "src/providers/cce.ts:611"
       ]
     },
     {
@@ -112641,7 +112712,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:592"
+        "src/providers/cce.ts:612"
       ]
     },
     {
@@ -112655,7 +112726,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:599"
+        "src/providers/cce.ts:619"
       ]
     },
     {
@@ -112669,7 +112740,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:618"
+        "src/providers/cce.ts:638"
       ]
     },
     {
@@ -116215,7 +116286,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:558"
+        "src/verify/index.ts:563"
       ]
     },
     {
@@ -116229,7 +116300,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:565"
+        "src/verify/index.ts:570"
       ]
     },
     {
@@ -116243,7 +116314,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:567"
+        "src/verify/index.ts:572"
       ]
     },
     {
@@ -116257,8 +116328,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:569",
-        "src/verify/index.ts:578"
+        "src/verify/index.ts:574",
+        "src/verify/index.ts:583"
       ]
     },
     {
@@ -116272,7 +116343,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:575"
+        "src/verify/index.ts:580"
       ]
     },
     {
@@ -116286,7 +116357,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:576"
+        "src/verify/index.ts:581"
       ]
     },
     {
@@ -116300,7 +116371,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:584"
+        "src/verify/index.ts:589"
       ]
     },
     {
@@ -116314,7 +116385,21 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:586"
+        "src/verify/index.ts:591"
+      ]
+    },
+    {
+      "from": "symbol:src/verify/index#planAffectedRun",
+      "to": "symbol:src/verify/index#isLintCommand",
+      "relation": "calls",
+      "confidence": "verified",
+      "metadata": {
+        "resolution": "typescript-compiler",
+        "compilerResolved": true,
+        "empiricalCalibration": "unmeasured"
+      },
+      "evidence": [
+        "src/verify/index.ts:598"
       ]
     },
     {
@@ -116328,8 +116413,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:605",
-        "src/verify/index.ts:698"
+        "src/verify/index.ts:613",
+        "src/verify/index.ts:706"
       ]
     },
     {
@@ -116343,8 +116428,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:606",
-        "src/verify/index.ts:697"
+        "src/verify/index.ts:614",
+        "src/verify/index.ts:705"
       ]
     },
     {
@@ -116358,7 +116443,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:607"
+        "src/verify/index.ts:615"
       ]
     },
     {
@@ -116372,7 +116457,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:624"
+        "src/verify/index.ts:632"
       ]
     },
     {
@@ -116386,9 +116471,9 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:636",
-        "src/verify/index.ts:659",
-        "src/verify/index.ts:695"
+        "src/verify/index.ts:644",
+        "src/verify/index.ts:667",
+        "src/verify/index.ts:703"
       ]
     },
     {
@@ -116402,7 +116487,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:639"
+        "src/verify/index.ts:647"
       ]
     },
     {
@@ -116416,9 +116501,9 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:640",
-        "src/verify/index.ts:647",
-        "src/verify/index.ts:692"
+        "src/verify/index.ts:648",
+        "src/verify/index.ts:655",
+        "src/verify/index.ts:700"
       ]
     },
     {
@@ -116432,7 +116517,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:641"
+        "src/verify/index.ts:649"
       ]
     },
     {
@@ -116446,8 +116531,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:647",
-        "src/verify/index.ts:692"
+        "src/verify/index.ts:655",
+        "src/verify/index.ts:700"
       ]
     },
     {
@@ -116461,7 +116546,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:654"
+        "src/verify/index.ts:662"
       ]
     },
     {
@@ -116475,8 +116560,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:658",
-        "src/verify/index.ts:693"
+        "src/verify/index.ts:666",
+        "src/verify/index.ts:701"
       ]
     },
     {
@@ -116490,9 +116575,9 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:662",
-        "src/verify/index.ts:721",
-        "src/verify/index.ts:725"
+        "src/verify/index.ts:670",
+        "src/verify/index.ts:729",
+        "src/verify/index.ts:733"
       ]
     },
     {
@@ -116506,7 +116591,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:663"
+        "src/verify/index.ts:671"
       ]
     },
     {
@@ -116520,7 +116605,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:665"
+        "src/verify/index.ts:673"
       ]
     },
     {
@@ -116534,7 +116619,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:667"
+        "src/verify/index.ts:675"
       ]
     },
     {
@@ -116548,9 +116633,9 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:674",
-        "src/verify/index.ts:679",
-        "src/verify/index.ts:684"
+        "src/verify/index.ts:682",
+        "src/verify/index.ts:687",
+        "src/verify/index.ts:692"
       ]
     },
     {
@@ -116564,7 +116649,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:678"
+        "src/verify/index.ts:686"
       ]
     },
     {
@@ -116578,7 +116663,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:681"
+        "src/verify/index.ts:689"
       ]
     },
     {
@@ -116592,7 +116677,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:687"
+        "src/verify/index.ts:695"
       ]
     },
     {
@@ -116606,7 +116691,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:687"
+        "src/verify/index.ts:695"
       ]
     },
     {
@@ -116620,7 +116705,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:690"
+        "src/verify/index.ts:698"
       ]
     },
     {
@@ -116634,8 +116719,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:707",
-        "src/verify/index.ts:709"
+        "src/verify/index.ts:715",
+        "src/verify/index.ts:717"
       ]
     },
     {
@@ -116649,7 +116734,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:726"
+        "src/verify/index.ts:734"
       ]
     },
     {
@@ -116663,7 +116748,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:727"
+        "src/verify/index.ts:735"
       ]
     },
     {
@@ -116677,7 +116762,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:776"
+        "src/verify/index.ts:784"
       ]
     },
     {
@@ -116691,7 +116776,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/verify/index.ts:790"
+        "src/verify/index.ts:798"
       ]
     },
     {
@@ -144750,26 +144835,6 @@
     },
     {
       "from": "module:src/aidlc/scope-suggestion",
-      "to": "module:src/routing/catalog",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "b1e3a6f5d98f4d0fd372e7ad6712eb7a40eafd94fe7742a3b7689b5d701e3d9b",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/aidlc/scope-suggestion.ts:2"
-      ]
-    },
-    {
-      "from": "module:src/aidlc/scope-suggestion",
       "to": "module:src/config/index",
       "relation": "imports",
       "confidence": "inferred",
@@ -144887,26 +144952,6 @@
       "evidence": [
         "src/aidlc/scope-suggestion.ts:80",
         "src/aidlc/scope-suggestion.ts:82"
-      ]
-    },
-    {
-      "from": "module:src/aidlc/scope-suggestion",
-      "to": "module:src/routing/catalog",
-      "relation": "calls",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "b1e3a6f5d98f4d0fd372e7ad6712eb7a40eafd94fe7742a3b7689b5d701e3d9b",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/aidlc/scope-suggestion.ts:87"
       ]
     },
     {
@@ -145619,13 +145664,7 @@
         "src/aidlc/triage.ts:55",
         "src/aidlc/triage.ts:20",
         "src/aidlc/triage.ts:19",
-        "src/aidlc/triage.ts:90",
-        "src/context/prompt-context.ts:64",
-        "src/context/prompt-context.ts:17",
-        "src/context/prompt-context.ts:13",
-        "src/context/prompt-context.ts:41",
-        "src/context/prompt-context.ts:19",
-        "src/context/prompt-context.ts:27"
+        "src/aidlc/triage.ts:90"
       ]
     },
     {
@@ -145708,8 +145747,7 @@
       },
       "evidence": [
         "src/aidlc/triage.ts:71",
-        "src/aidlc/triage.ts:92",
-        "src/context/prompt-context.ts:30"
+        "src/aidlc/triage.ts:92"
       ]
     },
     {
@@ -145730,10 +145768,7 @@
       },
       "evidence": [
         "src/aidlc/triage.ts:126",
-        "src/aidlc/triage.ts:112",
-        "src/context/prompt-context.ts:100",
-        "src/context/prompt-context.ts:102",
-        "src/context/prompt-context.ts:72"
+        "src/aidlc/triage.ts:112"
       ]
     },
     {
@@ -146212,8 +146247,7 @@
       },
       "evidence": [
         "src/orchestrators/initialize.ts:4",
-        "src/orchestrators/initialize.ts:6",
-        "src/orchestrators/setup.ts:192"
+        "src/orchestrators/initialize.ts:6"
       ]
     },
     {
@@ -146486,11 +146520,6 @@
         "test/lazy-scope.test.mjs:30",
         "test/lazy-scope.test.mjs:17",
         "test/lazy-scope.test.mjs:29",
-        "test/retrieval-quality.test.mjs:58",
-        "test/retrieval-quality.test.mjs:18",
-        "test/retrieval-quality.test.mjs:46",
-        "test/retrieval-quality.test.mjs:26",
-        "test/retrieval-quality.test.mjs:19",
         "test/stop-loop.test.mjs:20",
         "test/stop-loop.test.mjs:22",
         "test/stop-loop.test.mjs:24",
@@ -146555,7 +146584,6 @@
         "test/audit-authority-regression.test.mjs:16",
         "test/hook-graph-deferral.test.mjs:39",
         "test/hooks.test.mjs:50",
-        "test/retrieval-quality.test.mjs:48",
         "test/stop-loop.test.mjs:32",
         "test/stop-loop.test.mjs:37",
         "test/stop-loop.test.mjs:36",
@@ -146639,16 +146667,6 @@
         "src/orchestrators/initialize.ts:189",
         "src/orchestrators/initialize.ts:66",
         "src/orchestrators/initialize.ts:72",
-        "src/orchestrators/setup.ts:78",
-        "src/orchestrators/setup.ts:57",
-        "src/orchestrators/setup.ts:82",
-        "src/orchestrators/setup.ts:49",
-        "src/orchestrators/setup.ts:40",
-        "src/orchestrators/setup.ts:19",
-        "src/orchestrators/setup.ts:203",
-        "src/orchestrators/setup.ts:107",
-        "src/orchestrators/setup.ts:97",
-        "src/orchestrators/setup.ts:86",
         "src/types.ts:58",
         "src/types.ts:68",
         "src/types.ts:1",
@@ -146744,21 +146762,15 @@
       "evidence": [
         "src/cli/setup-flow.ts:3",
         "src/cli/setup-flow.ts:84",
-        "src/cli/setup-flow.ts:68",
         "src/cli/setup-flow.ts:125",
         "src/cli/setup-flow.ts:171",
         "src/installer/index.ts:4",
         "src/installer/index.ts:7",
         "src/installer/index.ts:6",
-        "src/orchestrators/setup.ts:4",
         "src/manifest/index.ts:5",
         "src/manifest/index.ts:4",
-        "src/orchestrators/setup.ts:130",
         "src/validation/index.ts:6",
-        "src/orchestrators/initialize.ts:17",
         "src/orchestrators/initialize.ts:16",
-        "src/orchestrators/setup.ts:7",
-        "src/validation/index.ts:11",
         "src/validation/index.ts:8"
       ]
     },
@@ -146783,11 +146795,7 @@
         "src/installer/index.ts:112",
         "src/manifest/index.ts:19",
         "src/orchestrators/initialize.ts:20",
-        "src/orchestrators/initialize.ts:193",
-        "src/orchestrators/initialize.ts:56",
-        "src/orchestrators/setup.ts:87",
-        "src/orchestrators/setup.ts:88",
-        "src/orchestrators/setup.ts:98"
+        "src/orchestrators/initialize.ts:193"
       ]
     },
     {
@@ -146839,7 +146847,6 @@
         "src/installer/index.ts:305",
         "src/installer/index.ts:226",
         "src/installer/index.ts:315",
-        "src/orchestrators/setup.ts:133",
         "src/installer/index.ts:313",
         "src/installer/index.ts:311",
         "src/installer/index.ts:321",
@@ -146854,11 +146861,6 @@
         "src/orchestrators/initialize.ts:131",
         "src/orchestrators/initialize.ts:258",
         "src/orchestrators/initialize.ts:257",
-        "src/orchestrators/initialize.ts:195",
-        "src/orchestrators/setup.ts:79",
-        "src/orchestrators/setup.ts:83",
-        "src/validation/index.ts:211",
-        "src/orchestrators/setup.ts:113",
         "src/validation/index.ts:112",
         "src/validation/index.ts:40",
         "src/validation/index.ts:83",
@@ -148163,26 +148165,6 @@
         "src/mcp/index.ts:339",
         "src/mcp/index.ts:372",
         "src/mcp/index.ts:393"
-      ]
-    },
-    {
-      "from": "module:src/routing/catalog",
-      "to": "graphify:tsconfig_compileroptions_declaration",
-      "relation": "references",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "361247cb26d2b4f73279a9064a89c583c0ff87aeb9d781f010a2817df763b3bd",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/context/prompt-context.ts:21"
       ]
     },
     {
@@ -149549,28 +149531,6 @@
       },
       "evidence": [
         "src/gates/migration-lint.ts:124"
-      ]
-    },
-    {
-      "from": "module:src/types",
-      "to": "module:src/process/index",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "490c57adda3ac634e2dfd93747f070250d98d99f3a89894a756bd937172606e6",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/orchestrators/setup.ts:175",
-        "src/orchestrators/initialize.ts:14",
-        "src/orchestrators/initialize.ts:81"
       ]
     },
     {
@@ -151787,6 +151747,27 @@
     },
     {
       "from": "module:src/types",
+      "to": "module:src/process/index",
+      "relation": "imports",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "004253c8ffc182fa23bcbca7626923fd84c9fdd43817f56f70300df565584a93",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "unverifiable",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/orchestrators/initialize.ts:14",
+        "src/orchestrators/initialize.ts:81"
+      ]
+    },
+    {
+      "from": "module:src/types",
       "to": "symbol:src/project-files/index#ProjectFilePolicy",
       "relation": "imports",
       "confidence": "inferred",
@@ -151822,8 +151803,7 @@
         "corroborated": false
       },
       "evidence": [
-        "src/orchestrators/initialize.ts:12",
-        "src/orchestrators/setup.ts:147"
+        "src/orchestrators/initialize.ts:12"
       ]
     },
     {
@@ -155502,12 +155482,12 @@
     "Import target excluded by project policy at test/efficiency-evaluation.test.mjs:7: scripts/evaluate-efficiency-runs.mjs (excluded by .gwignore)",
     "Import target excluded by project policy at test/evaluation-honesty.test.mjs:3: scripts/evaluate-agent-runs.mjs (excluded by .gwignore)",
     "Import target excluded by project policy at test/evaluation-honesty.test.mjs:11: scripts/native-trace.mjs (excluded by .gwignore)",
-    "Graphify evidence excluded as stale: 2105 item(s).",
+    "Graphify evidence excluded as stale: 2188 item(s).",
     "Graphify evidence rejected as malformed or out of scope: 96 item(s).",
-    "Graphify evidence marked contested: 228 relationship(s); these cannot support claims.",
-    "Graphify relationships quarantined: 1701; audit: .graphward/reports/provider-evidence-quarantine.json."
+    "Graphify evidence marked contested: 227 relationship(s); these cannot support claims.",
+    "Graphify relationships quarantined: 1760; audit: .graphward/reports/provider-evidence-quarantine.json."
   ],
   "builder": 2,
-  "commit": "5b3d85e733f5a767616f63d0e748bf7bfcb01bd7",
-  "workspaceHash": "8aab006f3dca2d46d608bba936f331e019129c72dc6a92e03d8a568fb5b10e63"
+  "commit": "0412775fe6a2a640b2b4c15ce1aacaadfe74163e",
+  "workspaceHash": "151faab90df5afdea555583c6de2185fff2476d7c6c1df40cdc95e243c14904f"
 }

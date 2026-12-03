@@ -2,7 +2,7 @@
 
 <!-- Generated from the dependency graph with every graph build; do not edit. -->
 (evidence: .graphward/graph/dependency-graph.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=18aca00c59dd4862665cbac91ea3ae081aa195c5f620adaef8f93da21259aadd -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=aabd86a5e455e9b35525db56845edd66d76723834a9c48a87d3f0b72a1b55d6d -->
 
 149 source modules. Purpose is the first sentence of each file's leading comment; importers exclude tests.
 
@@ -137,7 +137,7 @@
 ## src/hooks/
 - `edit-context.ts` — Pre-edit context: the first time a session edits a source file, tell the agent which modules import it and which tests… (1 importer; tests: `test/edit-context.test.mjs`; exports editNeighbourhood, editContextFor)
 - `git-sync.ts` (0 importers)
-- `index.ts` — Hook engine — turns the prose "safety gates" and "environmental backpressure" promises into enforced, deterministic beh… (3 importers; tests: `test/affected-verification.test.mjs`, `test/antigravity-prompt.test.mjs` +17; exports hookCommand, claudeCodeHookSettings, cursorHookSettings, antigravityHookSettings +7)
+- `index.ts` — Hook engine — turns the prose "safety gates" and "environmental backpressure" promises into enforced, deterministic beh… (4 importers; tests: `test/affected-verification.test.mjs`, `test/antigravity-prompt.test.mjs` +17; exports hookCommand, claudeCodeHookSettings, cursorHookSettings, antigravityHookSettings +7)
 
 ## src/installer/
 - `blocks.ts` (3 importers)
@@ -200,7 +200,7 @@
 - `risk-engine.ts` (2 importers)
 
 ## src/routing/
-- `catalog.ts` (7 importers; tests: `test/audit-authority-regression.test.mjs`, `test/skill-routing.test.mjs` +1; exports requestIntent)
+- `catalog.ts` (6 importers; tests: `test/audit-authority-regression.test.mjs`, `test/skill-routing.test.mjs` +1; exports requestIntent)
 
 ## src/runtime/
 - `execution-flow.ts` (3 importers; tests: `test/audit-preservation-regressions.test.mjs`)
