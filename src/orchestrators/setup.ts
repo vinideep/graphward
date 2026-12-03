@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { install, update } from "../installer/index.js";
@@ -136,6 +137,17 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
   } else {
     installOp = await install(root, ides, { dryRun: options.dryRun, force: options.force, packageVersion: options.packageVersion, promptOverwrite: options.promptOverwrite });
     log(`Installed adapters: ${installOp.changed} changed, ${installOp.conflicts} conflict(s).`);
+  }
+  // Every agent gets the recommended configuration (lean instructions, no task gate, Stop-run
+  // affected tests), including adapters that do not seed one themselves (generic, Copilot, Gemini).
+  if (!options.dryRun) {
+    const configPath = path.join(root, ".graphward", "gw.config.json");
+    if (!existsSync(configPath)) {
+      const { defaultConfigFile } = await import("../hooks/index.js");
+      await mkdir(path.dirname(configPath), { recursive: true });
+      await writeFile(configPath, defaultConfigFile(), "utf8");
+      log("Wrote the recommended GraphWard configuration.");
+    }
   }
 
   const result: SetupResult = { ides, installOp, wasUpdate, gitAnalyzed: false, evidenceRecorded: false, logs };

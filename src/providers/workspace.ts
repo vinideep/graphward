@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { copyFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.js";
@@ -105,6 +105,20 @@ export interface ProviderWorkspaceResult {
  * Third-party tools can mutate this mirror without touching the user's source,
  * hooks, MCP configuration, or agent instructions.
  */
+/**
+ * Remove a provider mirror's source copies once the provider has read them, keeping the folder and
+ * its manifest. Mirrors sit inside the project, where test runners (vitest, jest) and `**\/*.ts`
+ * tsconfigs do not skip `.graphward/`, so copies of tests ran twice and stale copies type-checked.
+ */
+export async function pruneProviderWorkspace(workspacePath: string): Promise<void> {
+  const canonical = toCanonicalPath(workspacePath).replace(/\\/g, "/");
+  if (!canonical.includes(`/${PROVIDER_DIR}/`)) throw new Error("Only GraphWard provider mirrors can be pruned.");
+  for (const entry of await readdir(workspacePath)) {
+    if (entry === ".gw-source-manifest.json") continue;
+    await rm(path.join(workspacePath, entry), { recursive: true, force: true });
+  }
+}
+
 export async function syncProviderWorkspace(root: string, workspaceRelative = PROVIDER_WORKSPACE): Promise<ProviderWorkspaceResult> {
   const canonicalRoot = toCanonicalPath(root);
   await ensureProviderCacheIgnored(canonicalRoot);
@@ -120,9 +134,10 @@ export async function syncProviderWorkspace(root: string, workspaceRelative = PR
   let copied = 0;
   for (const entry of entries) {
     const old = prior?.files.find((candidate) => candidate.path === entry.path);
-    if (old?.hash === entry.hash) continue;
     const absolute = path.join(canonicalRoot, entry.path);
     const destination = path.join(workspace, entry.path);
+    // A pruned mirror (see pruneProviderWorkspace) keeps its manifest but not the files.
+    if (old?.hash === entry.hash && existsSync(destination)) continue;
     await mkdir(path.dirname(destination), { recursive: true });
     await copyFile(absolute, destination);
     copied += 1;

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "graphType": "dependency",
-  "generatedAt": "2026-12-03T05:04:07.410Z",
+  "generatedAt": "2026-12-03T05:50:21.603Z",
   "scope": "engineering-intelligence-OS",
   "nodes": [
     {
@@ -235,7 +235,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 3,
+        "churn": 4,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -1542,7 +1542,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 35,
+        "churn": 36,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -1589,7 +1589,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 8,
+        "churn": 9,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -1745,7 +1745,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 24,
+        "churn": 25,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -2017,7 +2017,7 @@
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "6411217fc357c5dd9ca6c7dd81fe815003be3ed14559a16284bc13e5b26f54c9",
+        "sourceHash": "147d95f19998052ee1baa06273d97804c3c351c45d99f00111bff80670702c9e",
         "extraction": "extracted",
         "freshness": "current",
         "trustState": "fresh",
@@ -2050,6 +2050,7 @@
         "src/token-optimizer.ts:17",
         "src/verify/index.ts:216",
         "test/audit-preservation-regressions.test.mjs:10",
+        "test/lean-defaults.test.mjs:137",
         "test/project-files.test.mjs:7",
         "test/stop-loop.test.mjs:18",
         "test/workflow-mode.test.mjs:7",
@@ -2097,26 +2098,6 @@
         "src/aidlc/task-contract.ts:477",
         "src/aidlc/task-contract.ts:511",
         "src/aidlc/task-contract.ts:553",
-        "src/config/index.ts:1",
-        "src/config/index.ts:8",
-        "src/config/index.ts:9",
-        "src/config/index.ts:11",
-        "src/config/index.ts:17",
-        "src/config/index.ts:24",
-        "src/config/index.ts:36",
-        "src/config/index.ts:38",
-        "src/config/index.ts:52",
-        "src/config/index.ts:63",
-        "src/config/index.ts:71",
-        "src/config/index.ts:77",
-        "src/config/index.ts:118",
-        "src/config/index.ts:127",
-        "src/config/index.ts:137",
-        "src/config/index.ts:156",
-        "src/config/index.ts:164",
-        "src/config/index.ts:170",
-        "src/config/index.ts:181",
-        "src/config/index.ts:185",
         "src/orchestrators/health.ts:1",
         "src/orchestrators/health.ts:22",
         "src/orchestrators/health.ts:28",
@@ -2172,10 +2153,7 @@
         "src/providers/types.ts:46",
         "src/providers/types.ts:57",
         "test/project-files.test.mjs:1",
-        "test/project-files.test.mjs:11",
-        "src/config/index.ts:125",
-        "src/config/index.ts:130",
-        "src/config/index.ts:150"
+        "test/project-files.test.mjs:11"
       ]
     },
     {
@@ -2331,27 +2309,12 @@
         "src/providers/project-status.ts:32",
         "src/providers/project-status.ts:54",
         "src/providers/project-status.ts:79",
-        "src/providers/workspace.ts:1",
-        "src/providers/workspace.ts:8",
-        "src/providers/workspace.ts:23",
-        "src/providers/workspace.ts:34",
-        "src/providers/workspace.ts:42",
-        "src/providers/workspace.ts:46",
-        "src/providers/workspace.ts:49",
-        "src/providers/workspace.ts:53",
-        "src/providers/workspace.ts:57",
-        "src/providers/workspace.ts:65",
-        "src/providers/workspace.ts:93",
-        "src/providers/workspace.ts:108",
         "test/cce-relocation.test.mjs:1",
         "test/cce-relocation.test.mjs:17",
         "test/cce-relocation.test.mjs:18",
         "test/cce-relocation.test.mjs:21",
         "test/cce-relocation.test.mjs:24",
         "test/cce-relocation.test.mjs:43",
-        "test/cce.test.mjs:1",
-        "test/cce.test.mjs:11",
-        "test/cce.test.mjs:23",
         "test/graphify-evidence.test.mjs:1",
         "test/graphify-evidence.test.mjs:12",
         "test/graphify-evidence.test.mjs:14",
@@ -2411,7 +2374,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 13,
+        "churn": 14,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -2451,7 +2414,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 20,
+        "churn": 21,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -2970,7 +2933,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 16,
+        "churn": 17,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -3229,7 +3192,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 8
+        "churn": 9
       },
       "evidence": [
         "src/aidlc/scope-suggestion.ts:5",
@@ -3512,7 +3475,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 5,
+        "churn": 6,
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
@@ -3602,7 +3565,8 @@
       "path": "src/brief/module-map.ts",
       "confidence": "verified",
       "metadata": {
-        "resolution": "typescript-compiler"
+        "resolution": "typescript-compiler",
+        "churn": 1
       },
       "evidence": [
         "src/brief/index.ts:5",
@@ -3716,7 +3680,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 1
+        "churn": 2
       },
       "evidence": [
         "src/cli/app.ts",
@@ -3894,6 +3858,7 @@
         "src/orchestrators/setup.ts",
         "src/validation/index.ts:11",
         "test/audit-preservation-regressions.test.mjs:11",
+        "test/lean-defaults.test.mjs:136",
         "test/orchestrators.test.mjs:14"
       ]
     },
@@ -4064,7 +4029,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 10
+        "churn": 11
       },
       "evidence": [
         "src/cli/app.ts:803",
@@ -7947,12 +7912,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 164,
+        "line": 168,
         "sourcePath": "src/config/index.ts",
         "exported": true
       },
       "evidence": [
-        "src/config/index.ts:164"
+        "src/config/index.ts:168"
       ]
     },
     {
@@ -7963,12 +7928,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 170,
+        "line": 174,
         "sourcePath": "src/config/index.ts",
         "exported": true
       },
       "evidence": [
-        "src/config/index.ts:170"
+        "src/config/index.ts:174"
       ]
     },
     {
@@ -7979,12 +7944,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 180,
+        "line": 184,
         "sourcePath": "src/config/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/config/index.ts:180"
+        "src/config/index.ts:184"
       ]
     },
     {
@@ -7995,12 +7960,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 184,
+        "line": 188,
         "sourcePath": "src/config/index.ts",
         "exported": false
       },
       "evidence": [
-        "src/config/index.ts:184"
+        "src/config/index.ts:188"
       ]
     },
     {
@@ -9701,7 +9666,7 @@
       "confidence": "verified",
       "metadata": {
         "resolution": "typescript-compiler",
-        "churn": 11
+        "churn": 12
       },
       "evidence": [
         "src/graph/builders/dependency.ts:6",
@@ -17456,7 +17421,8 @@
       "path": "src/providers/cce-worker.ts",
       "confidence": "verified",
       "metadata": {
-        "resolution": "typescript-compiler"
+        "resolution": "typescript-compiler",
+        "churn": 1
       },
       "evidence": [
         "src/providers/cce-worker.ts",
@@ -18696,12 +18662,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 263,
+        "line": 267,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:263"
+        "src/providers/cce.ts:267"
       ]
     },
     {
@@ -18712,12 +18678,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 269,
+        "line": 273,
         "sourcePath": "src/providers/cce.ts",
         "exported": true
       },
       "evidence": [
-        "src/providers/cce.ts:269"
+        "src/providers/cce.ts:273"
       ]
     },
     {
@@ -18728,12 +18694,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 277,
+        "line": 281,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:277"
+        "src/providers/cce.ts:281"
       ]
     },
     {
@@ -18744,12 +18710,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 298,
+        "line": 302,
         "sourcePath": "src/providers/cce.ts",
         "exported": true
       },
       "evidence": [
-        "src/providers/cce.ts:298"
+        "src/providers/cce.ts:302"
       ]
     },
     {
@@ -18760,12 +18726,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 305,
+        "line": 309,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:305"
+        "src/providers/cce.ts:309"
       ]
     },
     {
@@ -18776,12 +18742,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 347,
+        "line": 351,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:347"
+        "src/providers/cce.ts:351"
       ]
     },
     {
@@ -18792,12 +18758,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 352,
+        "line": 356,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:352"
+        "src/providers/cce.ts:356"
       ]
     },
     {
@@ -18808,12 +18774,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 363,
+        "line": 367,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:363"
+        "src/providers/cce.ts:367"
       ]
     },
     {
@@ -18824,12 +18790,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 389,
+        "line": 393,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:389"
+        "src/providers/cce.ts:393"
       ]
     },
     {
@@ -18840,12 +18806,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 398,
+        "line": 402,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:398"
+        "src/providers/cce.ts:402"
       ]
     },
     {
@@ -18856,12 +18822,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 415,
+        "line": 419,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:415"
+        "src/providers/cce.ts:419"
       ]
     },
     {
@@ -18872,12 +18838,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 420,
+        "line": 424,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:420"
+        "src/providers/cce.ts:424"
       ]
     },
     {
@@ -18888,12 +18854,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 434,
+        "line": 438,
         "sourcePath": "src/providers/cce.ts",
         "exported": true
       },
       "evidence": [
-        "src/providers/cce.ts:434"
+        "src/providers/cce.ts:438"
       ]
     },
     {
@@ -18904,12 +18870,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 485,
+        "line": 489,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:485"
+        "src/providers/cce.ts:489"
       ]
     },
     {
@@ -18920,12 +18886,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 493,
+        "line": 497,
         "sourcePath": "src/providers/cce.ts",
         "exported": false
       },
       "evidence": [
-        "src/providers/cce.ts:493"
+        "src/providers/cce.ts:497"
       ]
     },
     {
@@ -19566,6 +19532,22 @@
       ]
     },
     {
+      "id": "symbol:src/providers/workspace#pruneProviderWorkspace",
+      "kind": "symbol",
+      "label": "pruneProviderWorkspace",
+      "path": "src/providers/workspace",
+      "confidence": "verified",
+      "metadata": {
+        "symbolKind": "function",
+        "line": 113,
+        "sourcePath": "src/providers/workspace.ts",
+        "exported": true
+      },
+      "evidence": [
+        "src/providers/workspace.ts:113"
+      ]
+    },
+    {
       "id": "symbol:src/providers/workspace#syncProviderWorkspace",
       "kind": "symbol",
       "label": "syncProviderWorkspace",
@@ -19573,12 +19555,12 @@
       "confidence": "verified",
       "metadata": {
         "symbolKind": "function",
-        "line": 108,
+        "line": 121,
         "sourcePath": "src/providers/workspace.ts",
-        "exported": true
+        "exported": false
       },
       "evidence": [
-        "src/providers/workspace.ts:108"
+        "src/providers/workspace.ts:121"
       ]
     },
     {
@@ -23541,7 +23523,7 @@
       "confidence": "verified",
       "metadata": {
         "isTest": true,
-        "churn": 22
+        "churn": 23
       },
       "evidence": [
         "test/adapters.test.mjs"
@@ -23555,7 +23537,7 @@
       "confidence": "verified",
       "metadata": {
         "isTest": true,
-        "churn": 4
+        "churn": 5
       },
       "evidence": [
         "test/affected-verification.test.mjs"
@@ -23805,7 +23787,8 @@
       "path": "test/cce-worker.test.mjs",
       "confidence": "verified",
       "metadata": {
-        "isTest": true
+        "isTest": true,
+        "churn": 1
       },
       "evidence": [
         "test/cce-worker.test.mjs"
@@ -25775,7 +25758,8 @@
       },
       "evidence": [
         "test/cce.test.mjs:51",
-        "test/cce.test.mjs:88"
+        "test/cce.test.mjs:88",
+        "test/cce.test.mjs:120"
       ]
     },
     {
@@ -26897,7 +26881,7 @@
       "confidence": "verified",
       "metadata": {
         "isTest": true,
-        "churn": 13
+        "churn": 14
       },
       "evidence": [
         "test/installer.test.mjs"
@@ -26967,7 +26951,7 @@
       "confidence": "verified",
       "metadata": {
         "isTest": true,
-        "churn": 2
+        "churn": 3
       },
       "evidence": [
         "test/lean-defaults.test.mjs"
@@ -27062,7 +27046,8 @@
       "path": "test/module-map.test.mjs",
       "confidence": "verified",
       "metadata": {
-        "isTest": true
+        "isTest": true,
+        "churn": 1
       },
       "evidence": [
         "test/module-map.test.mjs"
@@ -27341,7 +27326,7 @@
       "confidence": "verified",
       "metadata": {
         "isTest": true,
-        "churn": 7
+        "churn": 8
       },
       "evidence": [
         "test/shiplogic-integration.test.mjs"
@@ -33016,7 +33001,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/providers/cce.ts:283"
+        "src/providers/cce.ts:287"
       ]
     },
     {
@@ -33029,7 +33014,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/providers/cce.ts:282"
+        "src/providers/cce.ts:286"
       ]
     },
     {
@@ -33042,7 +33027,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/providers/cce.ts:283"
+        "src/providers/cce.ts:287"
       ]
     },
     {
@@ -33055,7 +33040,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/providers/cce.ts:345"
+        "src/providers/cce.ts:349"
       ]
     },
     {
@@ -33068,7 +33053,7 @@
         "extraction": "typescript-compiler"
       },
       "evidence": [
-        "src/providers/cce.ts:609"
+        "src/providers/cce.ts:613"
       ]
     },
     {
@@ -33598,1849 +33583,6 @@
       },
       "evidence": [
         ".mcp.json:1"
-      ]
-    },
-    {
-      "id": "graphify:package",
-      "kind": "provider-symbol",
-      "label": "package.json",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:1"
-      ]
-    },
-    {
-      "id": "graphify:package_name",
-      "kind": "provider-symbol",
-      "label": "name",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:2"
-      ]
-    },
-    {
-      "id": "graphify:package_version",
-      "kind": "provider-symbol",
-      "label": "version",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:3"
-      ]
-    },
-    {
-      "id": "graphify:package_description",
-      "kind": "provider-symbol",
-      "label": "description",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:4"
-      ]
-    },
-    {
-      "id": "graphify:package_type",
-      "kind": "provider-symbol",
-      "label": "type",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:5"
-      ]
-    },
-    {
-      "id": "graphify:package_homepage",
-      "kind": "provider-symbol",
-      "label": "homepage",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:6"
-      ]
-    },
-    {
-      "id": "graphify:package_repository",
-      "kind": "provider-symbol",
-      "label": "repository",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:7"
-      ]
-    },
-    {
-      "id": "graphify:package_repository_type",
-      "kind": "provider-symbol",
-      "label": "type",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:8"
-      ]
-    },
-    {
-      "id": "graphify:package_repository_url",
-      "kind": "provider-symbol",
-      "label": "url",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:9"
-      ]
-    },
-    {
-      "id": "graphify:package_bugs",
-      "kind": "provider-symbol",
-      "label": "bugs",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:11"
-      ]
-    },
-    {
-      "id": "graphify:package_bugs_url",
-      "kind": "provider-symbol",
-      "label": "url",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:12"
-      ]
-    },
-    {
-      "id": "graphify:package_bin",
-      "kind": "provider-symbol",
-      "label": "bin",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:14"
-      ]
-    },
-    {
-      "id": "graphify:package_bin_graphward",
-      "kind": "provider-symbol",
-      "label": "graphward",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:15"
-      ]
-    },
-    {
-      "id": "graphify:package_bin_gw_mcp",
-      "kind": "provider-symbol",
-      "label": "gw-mcp",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:16"
-      ]
-    },
-    {
-      "id": "graphify:package_bin_gw",
-      "kind": "provider-symbol",
-      "label": "gw",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:17"
-      ]
-    },
-    {
-      "id": "graphify:package_files",
-      "kind": "provider-symbol",
-      "label": "files",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:ref_dist",
-      "kind": "provider-symbol",
-      "label": "dist",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:ref_templates",
-      "kind": "provider-symbol",
-      "label": "templates",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:ref_bench",
-      "kind": "provider-symbol",
-      "label": "bench",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:ref_schemas",
-      "kind": "provider-symbol",
-      "label": "schemas",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:ref_readme_md",
-      "kind": "provider-symbol",
-      "label": "README.md",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:ref_license",
-      "kind": "provider-symbol",
-      "label": "LICENSE",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:ref_scripts_build_mjs",
-      "kind": "provider-symbol",
-      "label": "scripts/build.mjs",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:ref_scripts_finalize_build_mjs",
-      "kind": "provider-symbol",
-      "label": "scripts/finalize-build.mjs",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts",
-      "kind": "provider-symbol",
-      "label": "scripts",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:29"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_build",
-      "kind": "provider-symbol",
-      "label": "build",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:30"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_clean",
-      "kind": "provider-symbol",
-      "label": "clean",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:31"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_test",
-      "kind": "provider-symbol",
-      "label": "test",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:32"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_version",
-      "kind": "provider-symbol",
-      "label": "version",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:33"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_test_integration",
-      "kind": "provider-symbol",
-      "label": "test:integration",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:34"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_test_benchmark",
-      "kind": "provider-symbol",
-      "label": "test:benchmark",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:35"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_test_provider_smoke",
-      "kind": "provider-symbol",
-      "label": "test:provider-smoke",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:36"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_test_graph",
-      "kind": "provider-symbol",
-      "label": "test:graph",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:37"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_test_mcp",
-      "kind": "provider-symbol",
-      "label": "test:mcp",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:38"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_benchmark_gate1",
-      "kind": "provider-symbol",
-      "label": "benchmark:gate1",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:39"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_benchmark_gate2",
-      "kind": "provider-symbol",
-      "label": "benchmark:gate2",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:40"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_benchmark_gate3",
-      "kind": "provider-symbol",
-      "label": "benchmark:gate3",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:41"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_benchmark_gate4",
-      "kind": "provider-symbol",
-      "label": "benchmark:gate4",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:42"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_benchmark_gate5",
-      "kind": "provider-symbol",
-      "label": "benchmark:gate5",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:43"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_benchmark_gate6",
-      "kind": "provider-symbol",
-      "label": "benchmark:gate6",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:44"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_benchmark_all",
-      "kind": "provider-symbol",
-      "label": "benchmark:all",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:45"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_prepack",
-      "kind": "provider-symbol",
-      "label": "prepack",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:46"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_bench",
-      "kind": "provider-symbol",
-      "label": "bench",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:47"
-      ]
-    },
-    {
-      "id": "graphify:package_scripts_prepare",
-      "kind": "provider-symbol",
-      "label": "prepare",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:48"
-      ]
-    },
-    {
-      "id": "graphify:package_keywords",
-      "kind": "provider-symbol",
-      "label": "keywords",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_graphward",
-      "kind": "provider-symbol",
-      "label": "graphward",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_codebase_intelligence",
-      "kind": "provider-symbol",
-      "label": "codebase-intelligence",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_dependency_graph",
-      "kind": "provider-symbol",
-      "label": "dependency-graph",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_mcp",
-      "kind": "provider-symbol",
-      "label": "mcp",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_agent_skills",
-      "kind": "provider-symbol",
-      "label": "agent-skills",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_ai_ide",
-      "kind": "provider-symbol",
-      "label": "ai-ide",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_ai_dlc",
-      "kind": "provider-symbol",
-      "label": "ai-dlc",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_agentic_workflows",
-      "kind": "provider-symbol",
-      "label": "agentic-workflows",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_token_optimization",
-      "kind": "provider-symbol",
-      "label": "token-optimization",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_agile",
-      "kind": "provider-symbol",
-      "label": "agile",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_antigravity",
-      "kind": "provider-symbol",
-      "label": "antigravity",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_cursor",
-      "kind": "provider-symbol",
-      "label": "cursor",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_claude_code",
-      "kind": "provider-symbol",
-      "label": "claude-code",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_copilot",
-      "kind": "provider-symbol",
-      "label": "copilot",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_gemini",
-      "kind": "provider-symbol",
-      "label": "gemini",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_codex",
-      "kind": "provider-symbol",
-      "label": "codex",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_commandcode",
-      "kind": "provider-symbol",
-      "label": "commandcode",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_cline",
-      "kind": "provider-symbol",
-      "label": "cline",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:ref_roo_code",
-      "kind": "provider-symbol",
-      "label": "roo-code",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "id": "graphify:package_license",
-      "kind": "provider-symbol",
-      "label": "license",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:71"
-      ]
-    },
-    {
-      "id": "graphify:package_engines",
-      "kind": "provider-symbol",
-      "label": "engines",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:72"
-      ]
-    },
-    {
-      "id": "graphify:package_engines_node",
-      "kind": "provider-symbol",
-      "label": "node",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:73"
-      ]
-    },
-    {
-      "id": "graphify:package_devdependencies",
-      "kind": "provider-symbol",
-      "label": "devDependencies",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:75"
-      ]
-    },
-    {
-      "id": "graphify:package_devdependencies_types_node",
-      "kind": "provider-symbol",
-      "label": "@types/node",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:76"
-      ]
-    },
-    {
-      "id": "graphify:types_node",
-      "kind": "provider-symbol",
-      "label": "@types/node",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:76"
-      ]
-    },
-    {
-      "id": "graphify:package_dependencies",
-      "kind": "provider-symbol",
-      "label": "dependencies",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:78"
-      ]
-    },
-    {
-      "id": "graphify:package_dependencies_modelcontextprotocol_sdk",
-      "kind": "provider-symbol",
-      "label": "@modelcontextprotocol/sdk",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:79"
-      ]
-    },
-    {
-      "id": "graphify:modelcontextprotocol_sdk",
-      "kind": "provider-symbol",
-      "label": "@modelcontextprotocol/sdk",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:79"
-      ]
-    },
-    {
-      "id": "graphify:package_dependencies_typescript",
-      "kind": "provider-symbol",
-      "label": "typescript",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:80"
-      ]
-    },
-    {
-      "id": "graphify:typescript",
-      "kind": "provider-symbol",
-      "label": "typescript",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:80"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependencies",
-      "kind": "provider-symbol",
-      "label": "peerDependencies",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:82"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependencies_tree_sitter",
-      "kind": "provider-symbol",
-      "label": "tree-sitter",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:83"
-      ]
-    },
-    {
-      "id": "graphify:tree_sitter",
-      "kind": "provider-symbol",
-      "label": "tree-sitter",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:83"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependencies_tree_sitter_go",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-go",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:84"
-      ]
-    },
-    {
-      "id": "graphify:tree_sitter_go",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-go",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:84"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependencies_tree_sitter_python",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-python",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:85"
-      ]
-    },
-    {
-      "id": "graphify:tree_sitter_python",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-python",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:85"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependencies_tree_sitter_rust",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-rust",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:86"
-      ]
-    },
-    {
-      "id": "graphify:tree_sitter_rust",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-rust",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:86"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependencies_tree_sitter_typescript",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-typescript",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:87"
-      ]
-    },
-    {
-      "id": "graphify:tree_sitter_typescript",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-typescript",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:87"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependenciesmeta",
-      "kind": "provider-symbol",
-      "label": "peerDependenciesMeta",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:89"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependenciesmeta_tree_sitter",
-      "kind": "provider-symbol",
-      "label": "tree-sitter",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:90"
-      ]
-    },
-    {
-      "id": "graphify:package_tree_sitter_optional",
-      "kind": "provider-symbol",
-      "label": "optional",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:91"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependenciesmeta_tree_sitter_typescript",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-typescript",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:93"
-      ]
-    },
-    {
-      "id": "graphify:package_tree_sitter_typescript_optional",
-      "kind": "provider-symbol",
-      "label": "optional",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:94"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependenciesmeta_tree_sitter_python",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-python",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:96"
-      ]
-    },
-    {
-      "id": "graphify:package_tree_sitter_python_optional",
-      "kind": "provider-symbol",
-      "label": "optional",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:97"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependenciesmeta_tree_sitter_go",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-go",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:99"
-      ]
-    },
-    {
-      "id": "graphify:package_tree_sitter_go_optional",
-      "kind": "provider-symbol",
-      "label": "optional",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:100"
-      ]
-    },
-    {
-      "id": "graphify:package_peerdependenciesmeta_tree_sitter_rust",
-      "kind": "provider-symbol",
-      "label": "tree-sitter-rust",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:102"
-      ]
-    },
-    {
-      "id": "graphify:package_tree_sitter_rust_optional",
-      "kind": "provider-symbol",
-      "label": "optional",
-      "path": "package.json",
-      "confidence": "unknown",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "freshness": "current",
-        "trustState": "fresh"
-      },
-      "evidence": [
-        "package.json:103"
       ]
     },
     {
@@ -62898,7 +61040,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/config/index.ts:164"
+        "src/config/index.ts:168"
       ]
     },
     {
@@ -62908,7 +61050,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/config/index.ts:170"
+        "src/config/index.ts:174"
       ]
     },
     {
@@ -62918,7 +61060,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/config/index.ts:180"
+        "src/config/index.ts:184"
       ]
     },
     {
@@ -62928,7 +61070,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/config/index.ts:184"
+        "src/config/index.ts:188"
       ]
     },
     {
@@ -72985,19 +71127,7 @@
       "relation": "imports",
       "confidence": "verified",
       "metadata": {
-        "extraction": "extracted",
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "fc14b2a64b77f6675bbea62da31389db2a3d296b21a8a376c3b79f069382fcda",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "fresh",
-        "providers": [
-          "native",
-          "graphify"
-        ],
-        "corroborated": true
+        "extraction": "typescript-ast"
       },
       "evidence": [
         "src/providers/workspace.ts:6"
@@ -74598,7 +72728,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:263"
+        "src/providers/cce.ts:267"
       ]
     },
     {
@@ -74608,7 +72738,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:269"
+        "src/providers/cce.ts:273"
       ]
     },
     {
@@ -74618,7 +72748,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:277"
+        "src/providers/cce.ts:281"
       ]
     },
     {
@@ -74628,7 +72758,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:298"
+        "src/providers/cce.ts:302"
       ]
     },
     {
@@ -74638,7 +72768,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:305"
+        "src/providers/cce.ts:309"
       ]
     },
     {
@@ -74648,7 +72778,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:347"
+        "src/providers/cce.ts:351"
       ]
     },
     {
@@ -74658,7 +72788,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:352"
+        "src/providers/cce.ts:356"
       ]
     },
     {
@@ -74668,7 +72798,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:363"
+        "src/providers/cce.ts:367"
       ]
     },
     {
@@ -74678,7 +72808,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:389"
+        "src/providers/cce.ts:393"
       ]
     },
     {
@@ -74688,7 +72818,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:398"
+        "src/providers/cce.ts:402"
       ]
     },
     {
@@ -74698,7 +72828,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:415"
+        "src/providers/cce.ts:419"
       ]
     },
     {
@@ -74708,7 +72838,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:420"
+        "src/providers/cce.ts:424"
       ]
     },
     {
@@ -74718,7 +72848,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:434"
+        "src/providers/cce.ts:438"
       ]
     },
     {
@@ -74728,7 +72858,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:485"
+        "src/providers/cce.ts:489"
       ]
     },
     {
@@ -74738,7 +72868,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:493"
+        "src/providers/cce.ts:497"
       ]
     },
     {
@@ -74778,7 +72908,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:434"
+        "src/providers/cce.ts:438"
       ]
     },
     {
@@ -74788,7 +72918,7 @@
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:486"
+        "src/providers/cce.ts:490"
       ]
     },
     {
@@ -75218,12 +73348,22 @@
     },
     {
       "from": "module:src/providers/workspace",
+      "to": "symbol:src/providers/workspace#pruneProviderWorkspace",
+      "relation": "defines",
+      "confidence": "verified",
+      "metadata": {},
+      "evidence": [
+        "src/providers/workspace.ts:113"
+      ]
+    },
+    {
+      "from": "module:src/providers/workspace",
       "to": "symbol:src/providers/workspace#syncProviderWorkspace",
       "relation": "defines",
       "confidence": "verified",
       "metadata": {},
       "evidence": [
-        "src/providers/workspace.ts:108"
+        "src/providers/workspace.ts:121"
       ]
     },
     {
@@ -83220,7 +81360,8 @@
       "metadata": {},
       "evidence": [
         "test/cce.test.mjs:51",
-        "test/cce.test.mjs:88"
+        "test/cce.test.mjs:88",
+        "test/cce.test.mjs:120"
       ]
     },
     {
@@ -84345,6 +82486,32 @@
       },
       "evidence": [
         "test/lean-defaults.test.mjs:116"
+      ]
+    },
+    {
+      "from": "module:test/lean-defaults.test",
+      "to": "module:src/orchestrators/setup",
+      "relation": "imports",
+      "confidence": "verified",
+      "metadata": {
+        "extraction": "typescript-ast",
+        "dynamic": true
+      },
+      "evidence": [
+        "test/lean-defaults.test.mjs:136"
+      ]
+    },
+    {
+      "from": "module:test/lean-defaults.test",
+      "to": "module:src/config/index",
+      "relation": "imports",
+      "confidence": "verified",
+      "metadata": {
+        "extraction": "typescript-ast",
+        "dynamic": true
+      },
+      "evidence": [
+        "test/lean-defaults.test.mjs:137"
       ]
     },
     {
@@ -87218,7 +85385,7 @@
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:619"
+        "src/providers/cce.ts:623"
       ]
     },
     {
@@ -87228,7 +85395,7 @@
       "confidence": "inferred",
       "metadata": {},
       "evidence": [
-        "src/providers/cce.ts:619"
+        "src/providers/cce.ts:623"
       ]
     },
     {
@@ -97187,7 +95354,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/config/index.ts:165"
+        "src/config/index.ts:169"
       ]
     },
     {
@@ -97201,7 +95368,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/config/index.ts:172"
+        "src/config/index.ts:176"
       ]
     },
     {
@@ -97215,7 +95382,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/config/index.ts:182"
+        "src/config/index.ts:186"
       ]
     },
     {
@@ -97229,7 +95396,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/config/index.ts:186"
+        "src/config/index.ts:190"
       ]
     },
     {
@@ -113690,8 +111857,8 @@
         "src/providers/cce.ts:157",
         "src/providers/cce.ts:160",
         "src/providers/cce.ts:216",
-        "src/providers/cce.ts:242",
-        "src/providers/cce.ts:244"
+        "src/providers/cce.ts:246",
+        "src/providers/cce.ts:248"
       ]
     },
     {
@@ -113706,7 +111873,7 @@
       },
       "evidence": [
         "src/providers/cce.ts:151",
-        "src/providers/cce.ts:230"
+        "src/providers/cce.ts:234"
       ]
     },
     {
@@ -113811,6 +111978,20 @@
     },
     {
       "from": "symbol:src/providers/cce#runCceIndex",
+      "to": "symbol:src/providers/workspace#pruneProviderWorkspace",
+      "relation": "calls",
+      "confidence": "verified",
+      "metadata": {
+        "resolution": "typescript-compiler",
+        "compilerResolved": true,
+        "empiricalCalibration": "unmeasured"
+      },
+      "evidence": [
+        "src/providers/cce.ts:229"
+      ]
+    },
+    {
+      "from": "symbol:src/providers/cce#runCceIndex",
       "to": "symbol:src/providers/cce#writeAtomic",
       "relation": "calls",
       "confidence": "verified",
@@ -113820,8 +112001,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:233",
-        "src/providers/cce.ts:248"
+        "src/providers/cce.ts:237",
+        "src/providers/cce.ts:252"
       ]
     },
     {
@@ -113835,7 +112016,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:241"
+        "src/providers/cce.ts:245"
       ]
     },
     {
@@ -113849,7 +112030,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:246"
+        "src/providers/cce.ts:250"
       ]
     },
     {
@@ -113863,7 +112044,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:273"
+        "src/providers/cce.ts:277"
       ]
     },
     {
@@ -113877,7 +112058,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:279"
+        "src/providers/cce.ts:283"
       ]
     },
     {
@@ -113891,7 +112072,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:280"
+        "src/providers/cce.ts:284"
       ]
     },
     {
@@ -113905,7 +112086,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:286"
+        "src/providers/cce.ts:290"
       ]
     },
     {
@@ -113919,7 +112100,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:288"
+        "src/providers/cce.ts:292"
       ]
     },
     {
@@ -113933,7 +112114,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:291"
+        "src/providers/cce.ts:295"
       ]
     },
     {
@@ -113947,7 +112128,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:294"
+        "src/providers/cce.ts:298"
       ]
     },
     {
@@ -113961,7 +112142,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:300"
+        "src/providers/cce.ts:304"
       ]
     },
     {
@@ -113975,9 +112156,9 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:325",
-        "src/providers/cce.ts:326",
-        "src/providers/cce.ts:327"
+        "src/providers/cce.ts:329",
+        "src/providers/cce.ts:330",
+        "src/providers/cce.ts:331"
       ]
     },
     {
@@ -113991,7 +112172,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:349"
+        "src/providers/cce.ts:353"
       ]
     },
     {
@@ -114005,7 +112186,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:349"
+        "src/providers/cce.ts:353"
       ]
     },
     {
@@ -114019,7 +112200,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:355"
+        "src/providers/cce.ts:359"
       ]
     },
     {
@@ -114033,8 +112214,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:355",
-        "src/providers/cce.ts:358"
+        "src/providers/cce.ts:359",
+        "src/providers/cce.ts:362"
       ]
     },
     {
@@ -114048,7 +112229,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:358"
+        "src/providers/cce.ts:362"
       ]
     },
     {
@@ -114062,7 +112243,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:406"
+        "src/providers/cce.ts:410"
       ]
     },
     {
@@ -114076,7 +112257,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:435"
+        "src/providers/cce.ts:439"
       ]
     },
     {
@@ -114090,7 +112271,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:436"
+        "src/providers/cce.ts:440"
       ]
     },
     {
@@ -114104,7 +112285,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:437"
+        "src/providers/cce.ts:441"
       ]
     },
     {
@@ -114118,7 +112299,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:439"
+        "src/providers/cce.ts:443"
       ]
     },
     {
@@ -114132,7 +112313,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:439"
+        "src/providers/cce.ts:443"
       ]
     },
     {
@@ -114146,7 +112327,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:480"
+        "src/providers/cce.ts:484"
       ]
     },
     {
@@ -114160,7 +112341,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:490"
+        "src/providers/cce.ts:494"
       ]
     },
     {
@@ -114174,7 +112355,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:497"
+        "src/providers/cce.ts:501"
       ]
     },
     {
@@ -114188,8 +112369,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:499",
-        "src/providers/cce.ts:503"
+        "src/providers/cce.ts:503",
+        "src/providers/cce.ts:507"
       ]
     },
     {
@@ -114203,7 +112384,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:506"
+        "src/providers/cce.ts:510"
       ]
     },
     {
@@ -114217,7 +112398,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:507"
+        "src/providers/cce.ts:511"
       ]
     },
     {
@@ -114231,7 +112412,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:509"
+        "src/providers/cce.ts:513"
       ]
     },
     {
@@ -114245,7 +112426,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:515"
+        "src/providers/cce.ts:519"
       ]
     },
     {
@@ -114259,10 +112440,10 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:522",
-        "src/providers/cce.ts:523",
-        "src/providers/cce.ts:524",
-        "src/providers/cce.ts:556"
+        "src/providers/cce.ts:526",
+        "src/providers/cce.ts:527",
+        "src/providers/cce.ts:528",
+        "src/providers/cce.ts:560"
       ]
     },
     {
@@ -114276,7 +112457,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:528"
+        "src/providers/cce.ts:532"
       ]
     },
     {
@@ -114290,8 +112471,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:534",
-        "src/providers/cce.ts:591"
+        "src/providers/cce.ts:538",
+        "src/providers/cce.ts:595"
       ]
     },
     {
@@ -114305,7 +112486,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:535"
+        "src/providers/cce.ts:539"
       ]
     },
     {
@@ -114319,7 +112500,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:542"
+        "src/providers/cce.ts:546"
       ]
     },
     {
@@ -114333,7 +112514,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:542"
+        "src/providers/cce.ts:546"
       ]
     },
     {
@@ -114347,7 +112528,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:544"
+        "src/providers/cce.ts:548"
       ]
     },
     {
@@ -114361,8 +112542,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:552",
-        "src/providers/cce.ts:569"
+        "src/providers/cce.ts:556",
+        "src/providers/cce.ts:573"
       ]
     },
     {
@@ -114376,7 +112557,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:562"
+        "src/providers/cce.ts:566"
       ]
     },
     {
@@ -114390,7 +112571,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:565"
+        "src/providers/cce.ts:569"
       ]
     },
     {
@@ -114404,7 +112585,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:577"
+        "src/providers/cce.ts:581"
       ]
     },
     {
@@ -114418,7 +112599,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:582"
+        "src/providers/cce.ts:586"
       ]
     },
     {
@@ -114432,7 +112613,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:585"
+        "src/providers/cce.ts:589"
       ]
     },
     {
@@ -114446,7 +112627,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:587"
+        "src/providers/cce.ts:591"
       ]
     },
     {
@@ -114460,7 +112641,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:588"
+        "src/providers/cce.ts:592"
       ]
     },
     {
@@ -114474,7 +112655,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:595"
+        "src/providers/cce.ts:599"
       ]
     },
     {
@@ -114488,7 +112669,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/cce.ts:614"
+        "src/providers/cce.ts:618"
       ]
     },
     {
@@ -115302,6 +113483,20 @@
       ]
     },
     {
+      "from": "symbol:src/providers/workspace#pruneProviderWorkspace",
+      "to": "symbol:src/providers/workspace#toCanonicalPath",
+      "relation": "calls",
+      "confidence": "verified",
+      "metadata": {
+        "resolution": "typescript-compiler",
+        "compilerResolved": true,
+        "empiricalCalibration": "unmeasured"
+      },
+      "evidence": [
+        "src/providers/workspace.ts:114"
+      ]
+    },
+    {
       "from": "symbol:src/providers/workspace#syncProviderWorkspace",
       "to": "symbol:src/providers/workspace#toCanonicalPath",
       "relation": "calls",
@@ -115312,8 +113507,8 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/workspace.ts:109",
-        "src/providers/workspace.ts:115"
+        "src/providers/workspace.ts:123",
+        "src/providers/workspace.ts:129"
       ]
     },
     {
@@ -115327,7 +113522,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/workspace.ts:110"
+        "src/providers/workspace.ts:124"
       ]
     },
     {
@@ -115341,7 +113536,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/workspace.ts:117"
+        "src/providers/workspace.ts:131"
       ]
     },
     {
@@ -115355,7 +113550,7 @@
         "empiricalCalibration": "unmeasured"
       },
       "evidence": [
-        "src/providers/workspace.ts:118"
+        "src/providers/workspace.ts:132"
       ]
     },
     {
@@ -119860,1926 +118055,6 @@
       },
       "evidence": [
         "mass_rename_phase2.cjs:2"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_bin",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:14"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_bugs",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:11"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_dependencies",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:78"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_description",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:4"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_devdependencies",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:75"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_engines",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:72"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_files",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_homepage",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:6"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_keywords",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_license",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:71"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_name",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:2"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_peerdependencies",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:82"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_peerdependenciesmeta",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:89"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_repository",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:7"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_scripts",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:29"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_type",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:5"
-      ]
-    },
-    {
-      "from": "graphify:package",
-      "to": "graphify:package_version",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:3"
-      ]
-    },
-    {
-      "from": "graphify:package_repository",
-      "to": "graphify:package_repository_type",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:8"
-      ]
-    },
-    {
-      "from": "graphify:package_repository",
-      "to": "graphify:package_repository_url",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:9"
-      ]
-    },
-    {
-      "from": "graphify:package_bugs",
-      "to": "graphify:package_bugs_url",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:12"
-      ]
-    },
-    {
-      "from": "graphify:package_bin",
-      "to": "graphify:package_bin_graphward",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:15"
-      ]
-    },
-    {
-      "from": "graphify:package_bin",
-      "to": "graphify:package_bin_gw",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:17"
-      ]
-    },
-    {
-      "from": "graphify:package_bin",
-      "to": "graphify:package_bin_gw_mcp",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:16"
-      ]
-    },
-    {
-      "from": "graphify:package_files",
-      "to": "graphify:ref_bench",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package_files",
-      "to": "graphify:ref_dist",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package_files",
-      "to": "graphify:ref_license",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package_files",
-      "to": "graphify:ref_readme_md",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package_files",
-      "to": "graphify:ref_schemas",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package_files",
-      "to": "graphify:ref_scripts_build_mjs",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package_files",
-      "to": "graphify:ref_scripts_finalize_build_mjs",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package_files",
-      "to": "graphify:ref_templates",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:19"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_bench",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:47"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_benchmark_all",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:45"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_benchmark_gate1",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:39"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_benchmark_gate2",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:40"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_benchmark_gate3",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:41"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_benchmark_gate4",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:42"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_benchmark_gate5",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:43"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_benchmark_gate6",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:44"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_build",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:30"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_clean",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:31"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_prepack",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:46"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_prepare",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:48"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_test",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:32"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_test_benchmark",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:35"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_test_graph",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:37"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_test_integration",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:34"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_test_mcp",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:38"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_test_provider_smoke",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:36"
-      ]
-    },
-    {
-      "from": "graphify:package_scripts",
-      "to": "graphify:package_scripts_version",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:33"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_agent_skills",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_agentic_workflows",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_agile",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_ai_dlc",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_ai_ide",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_antigravity",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_claude_code",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_cline",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_codebase_intelligence",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_codex",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_commandcode",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_copilot",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_cursor",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_dependency_graph",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_gemini",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_graphward",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_mcp",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_roo_code",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_keywords",
-      "to": "graphify:ref_token_optimization",
-      "relation": "extends",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:50"
-      ]
-    },
-    {
-      "from": "graphify:package_engines",
-      "to": "graphify:package_engines_node",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:73"
-      ]
-    },
-    {
-      "from": "graphify:package_devdependencies",
-      "to": "graphify:package_devdependencies_types_node",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:76"
-      ]
-    },
-    {
-      "from": "graphify:package_devdependencies_types_node",
-      "to": "graphify:types_node",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:76"
-      ]
-    },
-    {
-      "from": "graphify:package_dependencies",
-      "to": "graphify:package_dependencies_modelcontextprotocol_sdk",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:79"
-      ]
-    },
-    {
-      "from": "graphify:package_dependencies",
-      "to": "graphify:package_dependencies_typescript",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:80"
-      ]
-    },
-    {
-      "from": "graphify:package_dependencies_modelcontextprotocol_sdk",
-      "to": "graphify:modelcontextprotocol_sdk",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:79"
-      ]
-    },
-    {
-      "from": "graphify:package_dependencies_typescript",
-      "to": "graphify:typescript",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:80"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies",
-      "to": "graphify:package_peerdependencies_tree_sitter",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:83"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies",
-      "to": "graphify:package_peerdependencies_tree_sitter_go",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:84"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies",
-      "to": "graphify:package_peerdependencies_tree_sitter_python",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:85"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies",
-      "to": "graphify:package_peerdependencies_tree_sitter_rust",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:86"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies",
-      "to": "graphify:package_peerdependencies_tree_sitter_typescript",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:87"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies_tree_sitter",
-      "to": "graphify:tree_sitter",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:83"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies_tree_sitter_go",
-      "to": "graphify:tree_sitter_go",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:84"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies_tree_sitter_python",
-      "to": "graphify:tree_sitter_python",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:85"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies_tree_sitter_rust",
-      "to": "graphify:tree_sitter_rust",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:86"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependencies_tree_sitter_typescript",
-      "to": "graphify:tree_sitter_typescript",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:87"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta",
-      "to": "graphify:package_peerdependenciesmeta_tree_sitter",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:90"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta",
-      "to": "graphify:package_peerdependenciesmeta_tree_sitter_go",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:99"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta",
-      "to": "graphify:package_peerdependenciesmeta_tree_sitter_python",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:96"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta",
-      "to": "graphify:package_peerdependenciesmeta_tree_sitter_rust",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:102"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta",
-      "to": "graphify:package_peerdependenciesmeta_tree_sitter_typescript",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:93"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta_tree_sitter",
-      "to": "graphify:package_tree_sitter_optional",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:91"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta_tree_sitter_typescript",
-      "to": "graphify:package_tree_sitter_typescript_optional",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:94"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta_tree_sitter_python",
-      "to": "graphify:package_tree_sitter_python_optional",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:97"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta_tree_sitter_go",
-      "to": "graphify:package_tree_sitter_go_optional",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:100"
-      ]
-    },
-    {
-      "from": "graphify:package_peerdependenciesmeta_tree_sitter_rust",
-      "to": "graphify:package_tree_sitter_rust_optional",
-      "relation": "defines",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "0e70d1a47c7cee55be1aff9bfd2a73edaa5a4ff2ab08e91a2dc45e07c5671e0a",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "package.json:103"
       ]
     },
     {
@@ -147810,26 +144085,6 @@
     },
     {
       "from": "module:src/adapters/capabilities",
-      "to": "module:src/providers/workspace",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "a96cc07cd70bdfbb8bc54976ce7c2a4f2aa7b2d61437280a1629b4d77e4d175b",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/adapters/qualification.ts:5"
-      ]
-    },
-    {
-      "from": "module:src/adapters/capabilities",
       "to": "module:src/runtime/invocation",
       "relation": "imports",
       "confidence": "inferred",
@@ -147866,26 +144121,6 @@
       },
       "evidence": [
         "src/mcp/consolidated.ts:27"
-      ]
-    },
-    {
-      "from": "module:src/adapters/capabilities",
-      "to": "module:src/providers/workspace",
-      "relation": "calls",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "a96cc07cd70bdfbb8bc54976ce7c2a4f2aa7b2d61437280a1629b4d77e4d175b",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/adapters/qualification.ts:12"
       ]
     },
     {
@@ -148874,25 +145109,6 @@
         "src/aidlc/task-contract.ts:41",
         "src/aidlc/task-contract.ts:12",
         "src/aidlc/task-contract.ts:201",
-        "src/config/index.ts:170",
-        "src/config/index.ts:38",
-        "src/config/index.ts:127",
-        "src/config/index.ts:36",
-        "src/config/index.ts:24",
-        "src/config/index.ts:118",
-        "src/config/index.ts:137",
-        "src/config/index.ts:77",
-        "src/config/index.ts:63",
-        "src/config/index.ts:11",
-        "src/config/index.ts:8",
-        "src/config/index.ts:17",
-        "src/config/index.ts:52",
-        "src/config/index.ts:156",
-        "src/config/index.ts:181",
-        "src/config/index.ts:71",
-        "src/config/index.ts:164",
-        "src/config/index.ts:185",
-        "src/config/index.ts:9",
         "src/orchestrators/health.ts:22",
         "src/orchestrators/health.ts:28",
         "src/project-files/index.ts:268",
@@ -148963,34 +145179,6 @@
     },
     {
       "from": "module:src/config/index",
-      "to": "module:src/config/index",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "f709a9431c8464b3c870bdc7658a7ca31127f7d71d69b9971b5c4b58da2de1f1",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/aidlc/task-contract.ts:9",
-        "src/orchestrators/health.ts:9",
-        "src/project-files/index.ts:3",
-        "src/providers/manager.ts:5",
-        "src/providers/types.ts:1",
-        "src/orchestrators/health.ts:10",
-        "src/orchestrators/health.ts:11",
-        "src/orchestrators/health.ts:12",
-        "src/providers/manager.ts:9"
-      ]
-    },
-    {
-      "from": "module:src/config/index",
       "to": "module:src/graph/schema",
       "relation": "imports",
       "confidence": "inferred",
@@ -149051,28 +145239,6 @@
       ]
     },
     {
-      "from": "module:src/config/index",
-      "to": "module:src/providers/workspace",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "f709a9431c8464b3c870bdc7658a7ca31127f7d71d69b9971b5c4b58da2de1f1",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/aidlc/task-contract.ts:5",
-        "src/orchestrators/health.ts:13",
-        "src/providers/manager.ts:8"
-      ]
-    },
-    {
       "from": "module:src/graph/schema",
       "to": "module:src/config/index",
       "relation": "imports",
@@ -149091,9 +145257,6 @@
       "evidence": [
         "src/mcp/consolidated.ts:26",
         "src/mcp/consolidated.ts:60",
-        "src/context/orchestrator.ts:19",
-        "src/mcp/consolidated.ts:3",
-        "src/mcp/index.ts:13",
         "src/context/orchestrator.ts:8",
         "src/context/orchestrator.ts:9",
         "src/graph/parsers/manifest.ts:4",
@@ -149147,7 +145310,6 @@
         "src/aidlc/task-contract.ts:342",
         "src/aidlc/task-contract.ts:354",
         "src/aidlc/task-contract.ts:132",
-        "src/aidlc/task-contract.ts:67",
         "src/aidlc/task-contract.ts:532",
         "src/aidlc/task-contract.ts:384",
         "src/aidlc/task-contract.ts:257",
@@ -149194,22 +145356,7 @@
         "src/aidlc/task-contract.ts:540",
         "src/aidlc/task-contract.ts:420",
         "src/aidlc/task-contract.ts:398",
-        "src/aidlc/task-contract.ts:411",
         "src/aidlc/task-contract.ts:463",
-        "src/config/index.ts:120",
-        "src/config/index.ts:139",
-        "src/config/index.ts:101",
-        "src/config/index.ts:105",
-        "src/config/index.ts:128",
-        "src/config/index.ts:123",
-        "src/config/index.ts:140",
-        "src/config/index.ts:172",
-        "src/config/index.ts:165",
-        "src/config/index.ts:186",
-        "src/orchestrators/health.ts:170",
-        "src/project-files/index.ts:148",
-        "src/providers/manager.ts:290",
-        "src/config/index.ts:182",
         "src/orchestrators/health.ts:56",
         "src/orchestrators/health.ts:173",
         "src/project-files/index.ts:65",
@@ -149275,10 +145422,6 @@
         "src/mcp/consolidated.ts:81",
         "src/mcp/consolidated.ts:88",
         "src/mcp/consolidated.ts:87",
-        "src/context/orchestrator.ts:524",
-        "src/mcp/consolidated.ts:152",
-        "src/mcp/index.ts:34",
-        "src/mcp/index.ts:414",
         "src/context/orchestrator.ts:309",
         "src/context/orchestrator.ts:541",
         "src/context/orchestrator.ts:536",
@@ -149350,45 +145493,11 @@
       },
       "evidence": [
         "src/aidlc/task-contract.ts:491",
-        "src/providers/types.ts:47",
-        "src/providers/types.ts:60",
-        "src/providers/types.ts:36",
-        "src/project-files/index.ts:136",
         "src/project-files/index.ts:293",
         "src/project-files/index.ts:191",
         "src/project-files/index.ts:186",
         "src/project-files/index.ts:58",
         "src/providers/manager.ts:195"
-      ]
-    },
-    {
-      "from": "module:src/config/index",
-      "to": "module:src/providers/workspace",
-      "relation": "calls",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "f709a9431c8464b3c870bdc7658a7ca31127f7d71d69b9971b5c4b58da2de1f1",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/aidlc/task-contract.ts:233",
-        "src/aidlc/task-contract.ts:239",
-        "src/aidlc/task-contract.ts:330",
-        "src/aidlc/task-contract.ts:331",
-        "src/aidlc/task-contract.ts:410",
-        "src/aidlc/task-contract.ts:396",
-        "src/aidlc/task-contract.ts:449",
-        "src/aidlc/task-contract.ts:519",
-        "src/aidlc/task-contract.ts:555",
-        "src/orchestrators/health.ts:174",
-        "src/providers/manager.ts:289"
       ]
     },
     {
@@ -149665,24 +145774,11 @@
         "src/providers/project-status.ts:9",
         "src/providers/project-status.ts:11",
         "src/providers/project-status.ts:20",
-        "src/providers/workspace.ts:65",
-        "src/providers/workspace.ts:23",
-        "src/providers/workspace.ts:49",
-        "src/providers/workspace.ts:57",
-        "src/providers/workspace.ts:93",
-        "src/providers/workspace.ts:53",
-        "src/providers/workspace.ts:34",
-        "src/providers/workspace.ts:46",
-        "src/providers/workspace.ts:108",
-        "src/providers/workspace.ts:42",
-        "src/providers/workspace.ts:8",
         "test/cce-relocation.test.mjs:24",
         "test/cce-relocation.test.mjs:43",
         "test/cce-relocation.test.mjs:17",
         "test/cce-relocation.test.mjs:18",
         "test/cce-relocation.test.mjs:21",
-        "test/cce.test.mjs:11",
-        "test/cce.test.mjs:23",
         "test/graphify-evidence.test.mjs:12",
         "test/graphify-evidence.test.mjs:24",
         "test/graphify-evidence.test.mjs:14",
@@ -149733,30 +145829,6 @@
       },
       "evidence": [
         "src/claims/derive.ts:28"
-      ]
-    },
-    {
-      "from": "module:src/providers/workspace",
-      "to": "module:src/providers/workspace",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "f73081411b4460facbcf6983dac075515ae586476c932246025b9d47316873c7",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/claims/derive.ts:24",
-        "src/providers/graphify.ts:7",
-        "src/providers/project-status.ts:5",
-        "src/providers/graphify.ts:73",
-        "src/providers/project-status.ts:6"
       ]
     },
     {
@@ -149845,23 +145917,12 @@
         "src/providers/graphify.ts:111",
         "src/providers/graphify.ts:151",
         "src/providers/graphify.ts:169",
-        "src/providers/graphify.ts:74",
-        "src/providers/graphify.ts:84",
-        "src/providers/graphify.ts:168",
         "src/providers/project-status.ts:47",
         "src/providers/project-status.ts:43",
-        "src/providers/project-status.ts:25",
-        "src/providers/project-status.ts:38",
         "src/providers/project-status.ts:84",
-        "src/providers/project-status.ts:83",
-        "src/providers/workspace.ts:109",
-        "src/providers/workspace.ts:110",
-        "src/providers/workspace.ts:117",
-        "src/providers/workspace.ts:118",
         "test/cce-relocation.test.mjs:18",
         "test/cce-relocation.test.mjs:29",
         "test/cce-relocation.test.mjs:45",
-        "test/cce.test.mjs:41",
         "test/graphify-evidence.test.mjs:40",
         "test/graphify-evidence.test.mjs:19",
         "test/graphify-evidence.test.mjs:35",
@@ -150854,32 +146915,6 @@
     },
     {
       "from": "module:src/types",
-      "to": "module:src/config/index",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "598c9934cf2fb4d2fb501cfd0f8799149c3190a237fdf07bdfbfb5485941a38e",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/cli/setup-flow.ts:124",
-        "src/cli/setup-flow.ts:155",
-        "src/orchestrators/initialize.ts:5",
-        "src/orchestrators/setup.ts:125",
-        "src/orchestrators/initialize.ts:8",
-        "src/orchestrators/initialize.ts:9",
-        "src/orchestrators/initialize.ts:13"
-      ]
-    },
-    {
-      "from": "module:src/types",
       "to": "module:src/graph/index",
       "relation": "imports",
       "confidence": "inferred",
@@ -150896,6 +146931,29 @@
       },
       "evidence": [
         "src/cli/setup-flow.ts:138"
+      ]
+    },
+    {
+      "from": "module:src/types",
+      "to": "module:src/config/index",
+      "relation": "imports",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "598c9934cf2fb4d2fb501cfd0f8799149c3190a237fdf07bdfbfb5485941a38e",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "unverifiable",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/cli/setup-flow.ts:155",
+        "src/orchestrators/initialize.ts:8",
+        "src/orchestrators/initialize.ts:9",
+        "src/orchestrators/initialize.ts:13"
       ]
     },
     {
@@ -151177,138 +147235,6 @@
       },
       "evidence": [
         "test/mcp.test.mjs:46"
-      ]
-    },
-    {
-      "from": "module:src/runtime/invocation",
-      "to": "module:src/config/index",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "ae0d4d97723e4508e3f762a4d1683468caf6e371626486c7dd7c370e991a9e66",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/context/preparation.ts:4",
-        "src/context/preparation.ts:10",
-        "src/gates/review-evidence.ts:4"
-      ]
-    },
-    {
-      "from": "module:src/templates",
-      "to": "module:src/config/index",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "f3b2036434cd8dfa5a82d6c7245f54d3e2b2c7dd1d9c0aa487c23e926328a181",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/token-optimizer.ts:17",
-        "src/visualizer/index.ts:4"
-      ]
-    },
-    {
-      "from": "module:src/types",
-      "to": "module:src/config/index",
-      "relation": "references",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "004253c8ffc182fa23bcbca7626923fd84c9fdd43817f56f70300df565584a93",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/orchestrators/initialize.ts:22",
-        "src/orchestrators/initialize.ts:45",
-        "src/orchestrators/initialize.ts:57"
-      ]
-    },
-    {
-      "from": "symbol:src/project-files/index#ProjectFilePolicy",
-      "to": "module:src/config/index",
-      "relation": "references",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "48f9559bfd9ad69bc2a808448ac8c0a6e33346b07314699ccfd7a47d2c7ec4a5",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/project-files/index.ts:131"
-      ]
-    },
-    {
-      "from": "module:src/runtime/invocation",
-      "to": "module:src/config/index",
-      "relation": "calls",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "ae0d4d97723e4508e3f762a4d1683468caf6e371626486c7dd7c370e991a9e66",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/context/preparation.ts:89",
-        "src/context/preparation.ts:112",
-        "src/gates/review-evidence.ts:22"
-      ]
-    },
-    {
-      "from": "module:src/types",
-      "to": "module:src/config/index",
-      "relation": "calls",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "004253c8ffc182fa23bcbca7626923fd84c9fdd43817f56f70300df565584a93",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/orchestrators/initialize.ts:270",
-        "src/orchestrators/initialize.ts:198",
-        "src/orchestrators/initialize.ts:207",
-        "src/orchestrators/initialize.ts:145",
-        "src/orchestrators/initialize.ts:144",
-        "src/orchestrators/initialize.ts:211"
       ]
     },
     {
@@ -151727,13 +147653,9 @@
       },
       "evidence": [
         "src/context/orchestrator.ts:11",
-        "src/context/orchestrator.ts:20",
         "src/graph/provider-evidence.ts:4",
-        "src/graph/provider-evidence.ts:5",
         "src/mcp/consolidated.ts:12",
-        "src/mcp/consolidated.ts:15",
-        "src/mcp/consolidated.ts:25",
-        "src/mcp/index.ts:672"
+        "src/mcp/consolidated.ts:15"
       ]
     },
     {
@@ -151885,15 +147807,9 @@
       },
       "evidence": [
         "src/context/orchestrator.ts:537",
-        "src/context/orchestrator.ts:525",
-        "src/context/orchestrator.ts:523",
-        "src/graph/provider-evidence.ts:94",
         "src/graph/provider-evidence.ts:125",
         "src/graph/provider-evidence.ts:193",
-        "src/graph/provider-evidence.ts:192",
-        "src/mcp/consolidated.ts:37",
-        "src/mcp/consolidated.ts:156",
-        "src/mcp/index.ts:438"
+        "src/mcp/consolidated.ts:156"
       ]
     },
     {
@@ -151989,8 +147905,28 @@
       },
       "evidence": [
         "src/context/preparation.ts:11",
-        "src/context/preparation.ts:9",
-        "src/context/preparation.ts:8"
+        "src/context/preparation.ts:9"
+      ]
+    },
+    {
+      "from": "module:src/runtime/invocation",
+      "to": "module:src/config/index",
+      "relation": "imports",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "ae0d4d97723e4508e3f762a4d1683468caf6e371626486c7dd7c370e991a9e66",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "unverifiable",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/context/preparation.ts:10",
+        "src/gates/review-evidence.ts:4"
       ]
     },
     {
@@ -152146,6 +148082,27 @@
     },
     {
       "from": "module:src/runtime/invocation",
+      "to": "module:src/config/index",
+      "relation": "calls",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "ae0d4d97723e4508e3f762a4d1683468caf6e371626486c7dd7c370e991a9e66",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "contested",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/context/preparation.ts:112",
+        "src/gates/review-evidence.ts:22"
+      ]
+    },
+    {
+      "from": "module:src/runtime/invocation",
       "to": "module:src/providers/workspace",
       "relation": "calls",
       "confidence": "inferred",
@@ -152161,9 +148118,7 @@
         "corroborated": false
       },
       "evidence": [
-        "src/context/preparation.ts:93",
-        "src/context/preparation.ts:91",
-        "src/context/preparation.ts:86"
+        "src/context/preparation.ts:93"
       ]
     },
     {
@@ -155709,6 +151664,29 @@
     },
     {
       "from": "module:src/config/index",
+      "to": "module:src/config/index",
+      "relation": "imports",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "4e03c8361e53558db7a08e6c4690882b0726a23efc67fbb0c9e9026e17812cdc",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "contested",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/orchestrators/health.ts:10",
+        "src/orchestrators/health.ts:11",
+        "src/orchestrators/health.ts:12",
+        "src/providers/manager.ts:9"
+      ]
+    },
+    {
+      "from": "module:src/config/index",
       "to": "symbol:src/project-files/index#ProjectFilePolicy",
       "relation": "imports",
       "confidence": "inferred",
@@ -155729,6 +151707,26 @@
     },
     {
       "from": "module:src/config/index",
+      "to": "module:src/providers/workspace",
+      "relation": "imports",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "4e03c8361e53558db7a08e6c4690882b0726a23efc67fbb0c9e9026e17812cdc",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "unverifiable",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/orchestrators/health.ts:13"
+      ]
+    },
+    {
+      "from": "module:src/config/index",
       "to": "module:src/types",
       "relation": "imports",
       "confidence": "inferred",
@@ -155745,6 +151743,26 @@
       },
       "evidence": [
         "src/orchestrators/health.ts:3"
+      ]
+    },
+    {
+      "from": "module:src/config/index",
+      "to": "module:src/providers/workspace",
+      "relation": "calls",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "4e03c8361e53558db7a08e6c4690882b0726a23efc67fbb0c9e9026e17812cdc",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "contested",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/orchestrators/health.ts:174"
       ]
     },
     {
@@ -155850,6 +151868,27 @@
     },
     {
       "from": "module:src/types",
+      "to": "module:src/config/index",
+      "relation": "references",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "004253c8ffc182fa23bcbca7626923fd84c9fdd43817f56f70300df565584a93",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "contested",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/orchestrators/initialize.ts:45",
+        "src/orchestrators/initialize.ts:57"
+      ]
+    },
+    {
+      "from": "module:src/types",
       "to": "module:src/providers/workspace",
       "relation": "references",
       "confidence": "inferred",
@@ -155866,6 +151905,28 @@
       },
       "evidence": [
         "src/orchestrators/initialize.ts:58"
+      ]
+    },
+    {
+      "from": "module:src/types",
+      "to": "module:src/config/index",
+      "relation": "calls",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "004253c8ffc182fa23bcbca7626923fd84c9fdd43817f56f70300df565584a93",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "contested",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/orchestrators/initialize.ts:145",
+        "src/orchestrators/initialize.ts:144",
+        "src/orchestrators/initialize.ts:211"
       ]
     },
     {
@@ -155989,29 +152050,6 @@
       ]
     },
     {
-      "from": "module:src/providers/workspace",
-      "to": "module:src/config/index",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "fc14b2a64b77f6675bbea62da31389db2a3d296b21a8a376c3b79f069382fcda",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/providers/workspace.ts:5",
-        "src/providers/graphify.ts:5",
-        "src/providers/graphify.ts:8",
-        "src/providers/project-status.ts:7"
-      ]
-    },
-    {
       "from": "module:src/graph/symbol-identity",
       "to": "module:src/config/index",
       "relation": "imports",
@@ -156029,6 +152067,26 @@
       },
       "evidence": [
         "src/simulation/change-simulator.ts:6"
+      ]
+    },
+    {
+      "from": "module:src/templates",
+      "to": "module:src/config/index",
+      "relation": "imports",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "e0c0f39196deb4738090568afbcb18ef5c2929a1ac70e1d69686d660aec62811",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "unverifiable",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/visualizer/index.ts:4"
       ]
     },
     {
@@ -156044,7 +152102,7 @@
         "extraction": "extracted",
         "confidenceScore": 1,
         "freshness": "current",
-        "trustState": "contested",
+        "trustState": "unverifiable",
         "corroborated": false
       },
       "evidence": [
@@ -156054,26 +152112,6 @@
         "src/project-files/index.ts:223",
         "src/project-files/index.ts:239",
         "src/project-files/index.ts:144"
-      ]
-    },
-    {
-      "from": "module:src/providers/workspace",
-      "to": "symbol:src/project-files/index#ProjectFilePolicy",
-      "relation": "imports",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "fc14b2a64b77f6675bbea62da31389db2a3d296b21a8a376c3b79f069382fcda",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "unverifiable",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/providers/workspace.ts:5"
       ]
     },
     {
@@ -156094,28 +152132,6 @@
       },
       "evidence": [
         "src/simulation/change-simulator.ts:6"
-      ]
-    },
-    {
-      "from": "module:src/providers/workspace",
-      "to": "module:src/config/index",
-      "relation": "calls",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "fc14b2a64b77f6675bbea62da31389db2a3d296b21a8a376c3b79f069382fcda",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/providers/workspace.ts:66",
-        "src/providers/workspace.ts:67",
-        "src/providers/graphify.ts:67"
       ]
     },
     {
@@ -156348,14 +152364,14 @@
     },
     {
       "from": "module:src/providers/workspace",
-      "to": "symbol:src/providers/file-hash-cache#FileHashCache",
+      "to": "module:src/config/index",
       "relation": "imports",
       "confidence": "inferred",
       "metadata": {
         "provider": "graphify",
         "providerVersion": "0.9.29",
         "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "fc14b2a64b77f6675bbea62da31389db2a3d296b21a8a376c3b79f069382fcda",
+        "sourceHash": "ce2c0a1e80c1a22f2045bd398f74cc13f6effb2b1d5b50bfd9e73e00412af872",
         "extraction": "extracted",
         "confidenceScore": 1,
         "freshness": "current",
@@ -156363,27 +152379,9 @@
         "corroborated": false
       },
       "evidence": [
-        "src/providers/workspace.ts:6"
-      ]
-    },
-    {
-      "from": "module:src/providers/workspace",
-      "to": "module:src/providers/file-hash-cache",
-      "relation": "calls",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "fc14b2a64b77f6675bbea62da31389db2a3d296b21a8a376c3b79f069382fcda",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/providers/workspace.ts:73"
+        "src/providers/graphify.ts:5",
+        "src/providers/graphify.ts:8",
+        "src/providers/project-status.ts:7"
       ]
     },
     {
@@ -156404,8 +152402,28 @@
       },
       "evidence": [
         "src/providers/index.ts:5",
-        "src/providers/index.ts:7",
-        "src/providers/index.ts:4"
+        "src/providers/index.ts:7"
+      ]
+    },
+    {
+      "from": "module:src/providers/workspace",
+      "to": "module:src/providers/workspace",
+      "relation": "imports",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "95d6e9f8b1255b42930a8ec9c7170944463476e6f7abb0246cb8e739c8274c2d",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "contested",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/providers/project-status.ts:5",
+        "src/providers/graphify.ts:73"
       ]
     },
     {
@@ -156432,6 +152450,26 @@
     {
       "from": "module:src/providers/workspace",
       "to": "module:src/config/index",
+      "relation": "calls",
+      "confidence": "inferred",
+      "metadata": {
+        "provider": "graphify",
+        "providerVersion": "0.9.29",
+        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
+        "sourceHash": "ce2c0a1e80c1a22f2045bd398f74cc13f6effb2b1d5b50bfd9e73e00412af872",
+        "extraction": "extracted",
+        "confidenceScore": 1,
+        "freshness": "current",
+        "trustState": "contested",
+        "corroborated": false
+      },
+      "evidence": [
+        "src/providers/graphify.ts:67"
+      ]
+    },
+    {
+      "from": "module:src/providers/workspace",
+      "to": "module:src/config/index",
       "relation": "re_exports",
       "confidence": "inferred",
       "metadata": {
@@ -156448,26 +152486,6 @@
       "evidence": [
         "src/providers/index.ts:3",
         "src/providers/index.ts:1"
-      ]
-    },
-    {
-      "from": "module:src/providers/workspace",
-      "to": "module:src/providers/workspace",
-      "relation": "references",
-      "confidence": "inferred",
-      "metadata": {
-        "provider": "graphify",
-        "providerVersion": "0.9.29",
-        "sourceCommit": "93f72bdaa1072099b1e34bd1af023bf284e77dfe",
-        "sourceHash": "fc14b2a64b77f6675bbea62da31389db2a3d296b21a8a376c3b79f069382fcda",
-        "extraction": "extracted",
-        "confidenceScore": 1,
-        "freshness": "current",
-        "trustState": "contested",
-        "corroborated": false
-      },
-      "evidence": [
-        "src/providers/workspace.ts:68"
       ]
     },
     {
@@ -159484,11 +155502,12 @@
     "Import target excluded by project policy at test/efficiency-evaluation.test.mjs:7: scripts/evaluate-efficiency-runs.mjs (excluded by .gwignore)",
     "Import target excluded by project policy at test/evaluation-honesty.test.mjs:3: scripts/evaluate-agent-runs.mjs (excluded by .gwignore)",
     "Import target excluded by project policy at test/evaluation-honesty.test.mjs:11: scripts/native-trace.mjs (excluded by .gwignore)",
-    "Graphify evidence excluded as stale: 1808 item(s).",
-    "Graphify evidence marked contested: 232 relationship(s); these cannot support claims.",
-    "Graphify relationships quarantined: 1443; audit: .graphward/reports/provider-evidence-quarantine.json."
+    "Graphify evidence excluded as stale: 2105 item(s).",
+    "Graphify evidence rejected as malformed or out of scope: 96 item(s).",
+    "Graphify evidence marked contested: 228 relationship(s); these cannot support claims.",
+    "Graphify relationships quarantined: 1701; audit: .graphward/reports/provider-evidence-quarantine.json."
   ],
   "builder": 2,
-  "commit": "331d4a48128b7b1a5879506a1991e8f747f7e6e5",
-  "workspaceHash": "8aacac68369dbc7caa7bffcc9d5e3efa0016c3574d44a8af53cbef7fbe68cd39"
+  "commit": "5b3d85e733f5a767616f63d0e748bf7bfcb01bd7",
+  "workspaceHash": "8aab006f3dca2d46d608bba936f331e019129c72dc6a92e03d8a568fb5b10e63"
 }

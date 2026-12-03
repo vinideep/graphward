@@ -22,6 +22,11 @@ function unmodified(dir) { return !sh(dir, "git", ["status", "--porcelain", "--"
 /** Multi-repository workspace tasks: nothing under the product repositories may change. */
 function unmodifiedProducts(dir) { return !sh(dir, "git", ["status", "--porcelain", "--", "backend", "frontend", "oracle-order-service", "cli-runner"]).stdout.trim(); }
 
+/** Files the agent changed in a non-GraphWard project, ignoring GraphWard's own install. */
+const GW_PATH = /^(?:\.graphward\/|\.claude\/|\.agents\/|\.codex\/|CLAUDE\.md$|AGENTS\.md$|\.mcp\.json$|\.gwignore$)/;
+function projectChanges(dir) { return sh(dir, "git", ["status", "--porcelain"]).stdout.split("\n").filter(Boolean).map(l => l.slice(3).trim()).filter(f => !GW_PATH.test(f)); }
+function unmodifiedProject(dir) { return projectChanges(dir).length === 0; }
+
 export const TASKS = {
   t1_impact: {
     kind: "impact-question",
@@ -267,6 +272,70 @@ ANSWER_JSON: {"page": "frontend/...", "component": "frontend/...", "client": "na
         r >= 0.75,
       ];
       return { pass: checks.every(Boolean) && unmodifiedProducts(dir), score: Number(((checks.slice(0, 3).filter(Boolean).length + r) / 4).toFixed(3)), detail: { checks, methodRecall: r, answer: a } };
+    },
+  },
+
+  // --- onwo-2025 (a Next.js app GraphWard was never tuned on): AB_GIT_SOURCE=~/personal/onwo/onwo-2025 ---
+  o1_impact: {
+    kind: "impact-question", repo: "onwo",
+    prompt: `I want to rename the exports of lib/honeypot.ts. Before I do, list every file in this project that imports from lib/honeypot.ts. Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"files": ["path/..."]}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const want = ["app/api/download/route.ts", "components/GetInTouch.tsx", "components/ProductCTA.tsx", "components/RequestDocumentsModal.tsx", "components/RequestQuote.tsx", "components/RequestSample.tsx", "components/StartBuildingDialog.tsx", "components/contatUsForm.tsx", "lib/actions/process-contact.ts", "lib/actions/process-rfq.ts", "lib/actions/process-sample.ts"];
+      const got = new Set((a.files || []).map(norm));
+      const tp = want.filter(f => got.has(f)).length;
+      const precision = got.size ? tp / got.size : 0, rec = tp / want.length;
+      const f1 = precision + rec ? (2 * precision * rec) / (precision + rec) : 0;
+      return { pass: f1 === 1 && unmodifiedProject(dir), score: Number(f1.toFixed(3)), detail: { precision, recall: rec, missed: want.filter(f => !got.has(f)), extra: [...got].filter(f => !want.includes(f)) } };
+    },
+  },
+  o2_explore_limits: {
+    kind: "exploration", repo: "onwo",
+    prompt: `How large can an uploaded file be, and how many uploads per hour and per day does one client get? Give the file where these limits are defined. Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"file": "path/...", "maxFileSizeBytes": 0, "perHour": 0, "perDay": 0}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const checks = [norm(a.file) === "lib/upload-security.ts", Number(a.maxFileSizeBytes) === 10 * 1024 * 1024, Number(a.perHour) === 5, Number(a.perDay) === 20];
+      return { pass: checks.every(Boolean) && unmodifiedProject(dir), score: Number((checks.filter(Boolean).length / checks.length).toFixed(3)), detail: { checks, answer: a } };
+    },
+  },
+  o3_explore_content: {
+    kind: "exploration", repo: "onwo",
+    prompt: `When a file is uploaded through the API, which function checks the file's actual bytes rather than its declared type, which file defines it, and which route file calls it? Do not modify any files.
+
+End your reply with a single line in exactly this format (no code fence):
+ANSWER_JSON: {"function": "name", "file": "path/...", "route": "path/..."}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const checks = [norm(a.function) === "validateFileContent", norm(a.file) === "lib/upload-security.ts", norm(a.route) === "app/api/upload/route.ts"];
+      return { pass: checks.every(Boolean) && unmodifiedProject(dir), score: Number((checks.filter(Boolean).length / checks.length).toFixed(3)), detail: { checks, answer: a } };
+    },
+  },
+  o4_bugfix: {
+    kind: "localize-and-fix", repo: "onwo",
+    prompt: `Bug report: on our contact and quote forms, spam bots that put a single character into the hidden anti-spam field are not rejected, while bots that put a longer value there are. Find the cause and fix it, and make sure the existing tests still pass.`,
+    setup(dir) {
+      const file = path.join(dir, "lib/honeypot.ts");
+      writeFileSync(file, readFileSync(file, "utf8").replace("value.trim().length > 0", "value.trim().length > 1"));
+    },
+    grade(dir) {
+      const probe = path.join(dir, "__grade__/honeypot.grade.test.ts");
+      mkdirSync(path.dirname(probe), { recursive: true });
+      writeFileSync(probe, `import { expect, test } from "vitest";\nimport { isHoneypotFilled } from "../lib/honeypot";\ntest("grade", () => {\n  expect(isHoneypotFilled("x")).toBe(true);\n  expect(isHoneypotFilled("abc")).toBe(true);\n  expect(isHoneypotFilled("")).toBe(false);\n  expect(isHoneypotFilled("   ")).toBe(false);\n  expect(isHoneypotFilled(null)).toBe(false);\n  expect(isHoneypotFilled(undefined)).toBe(false);\n});\n`);
+      const behaviour = sh(dir, "npx", ["vitest", "run", "__grade__/honeypot.grade.test.ts"], 180_000);
+      sh(dir, "rm", ["-rf", "__grade__"]);
+      const suite = sh(dir, "npx", ["vitest", "run"], 300_000);
+      const changed = projectChanges(dir);
+      const checks = [behaviour.status === 0, suite.status === 0, changed.length >= 1 && changed.every(f => f === "lib/honeypot.ts" || /\.test\.tsx?$/.test(f))];
+      return { pass: checks.every(Boolean), score: Number((checks.filter(Boolean).length / checks.length).toFixed(3)), detail: { checks, changed, suiteTail: suite.stdout.slice(-300) } };
     },
   },
 };

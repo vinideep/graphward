@@ -8,7 +8,7 @@ import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.j
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
 import { defaultProviderHome, providerStatus } from "./manager.js";
-import { computeProviderSourceSnapshot, PROVIDER_DIR, syncProviderWorkspace, toCanonicalPath } from "./workspace.js";
+import { computeProviderSourceSnapshot, PROVIDER_DIR, pruneProviderWorkspace, syncProviderWorkspace, toCanonicalPath } from "./workspace.js";
 import type { ProviderStatus } from "./types.js";
 import { loadGwConfig } from "../config/index.js";
 
@@ -223,6 +223,10 @@ export async function runCceIndex(
     });
   } finally {
     clearInterval(ticker);
+    // The mirror is read only while indexing; search reads the project's own files. Left in place,
+    // its copies of *.test.* and *.ts files are run twice by vitest/jest and type-checked by a
+    // `**/*.ts` tsconfig. The manifest stays, so the next sync recopies only what it needs.
+    await pruneProviderWorkspace(workspace.path).catch(() => undefined);
   }
   if (index.exitCode !== 0) {
     return { ok: false, degraded: true, status: { ...status, health: "error", message: `CCE indexing failed: ${(index.stderr || index.error || "unknown error").trim().slice(-1000)}` }, workspaceHash: workspace.workspaceHash, message: "CCE index was not refreshed; GraphWard native scoped retrieval remains active." };

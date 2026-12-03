@@ -24,7 +24,12 @@ const worker = async () => {
     await new Promise((res) => {
       const c = spawn(process.execPath, [path.join(here, "run.mjs"), "one", scratch, arm, task, rep], { stdio: ["ignore", "pipe", "pipe"] });
       let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
-      c.on("close", (code) => { console.log(code === 0 ? out.trim().split("\n").pop() : `FAIL ${arm} ${task} ${rep}: ${out.slice(-300)}`); res(); });
+      c.on("close", (code) => {
+        console.log(code === 0 ? out.trim().split("\n").pop() : `FAIL ${arm} ${task} ${rep}: ${out.slice(-300)}`);
+        // Exit 3 = account usage/rate limit: every later job would hit it too.
+        if (code === 3) { jobs.length = 0; console.log("STOPPED: usage limit reached; rerun the matrix later to resume."); }
+        res();
+      });
     });
   }
 };

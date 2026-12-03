@@ -131,3 +131,32 @@ test('installs only the core workflows and no agents unless the project sets aid
   for (const name of WORKFLOW_NAMES) assert.ok(full.has(`.claude/commands/${name}.md`), name);
   for (const name of AGENT_NAMES) assert.ok(full.has(`.claude/agents/${name}.md`), name);
 });
+
+test('a fresh setup writes the recommended config, not the bare migration default', async t => {
+  const { runSetup } = await import('../dist/orchestrators/setup.js');
+  const { migrateGwConfig } = await import('../dist/config/index.js');
+  const { readFile } = await import('node:fs/promises');
+  const root = await temp(t, 'gw-fresh-setup-');
+  await writeFile(path.join(root, 'package.json'), '{"name":"fresh","type":"module"}\n');
+  // Nothing to migrate yet: migration must not create the file (it ran before the installer's seed).
+  assert.equal((await migrateGwConfig(root)).changed, false);
+  await runSetup(root, { ides: ['claude-code'], deferIntelligenceBuild: true });
+  const config = JSON.parse(await readFile(path.join(root, '.graphward/gw.config.json'), 'utf8'));
+  assert.equal(config.instructions, 'lean');
+  assert.equal(config.hooks.taskGate, 'off');
+  assert.equal(config.hooks.verifyScope, 'affected');
+  assert.equal(config.hooks.stopVerify, 'auto');
+  assert.equal(config.hooks.promptContext, 'auto');
+});
+
+test('adapters that do not seed a config still get the recommended one', async t => {
+  const { runSetup } = await import('../dist/orchestrators/setup.js');
+  const { readFile } = await import('node:fs/promises');
+  for (const ide of ['generic', 'github-copilot', 'gemini-cli']) {
+    const root = await temp(t, `gw-fresh-${ide}-`);
+    await runSetup(root, { ides: [ide], deferIntelligenceBuild: true });
+    const config = JSON.parse(await readFile(path.join(root, '.graphward/gw.config.json'), 'utf8'));
+    assert.equal(config.hooks.taskGate, 'off', ide);
+    assert.equal(config.hooks.stopVerify, 'auto', ide);
+  }
+});

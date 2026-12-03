@@ -2,7 +2,7 @@
 
 <!-- Generated from the dependency graph with every graph build; do not edit. -->
 (evidence: .graphward/graph/dependency-graph.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=a9b0d8c2315db7a20f111c0b8abb8d67b677e285ee8488dc84f470f99b840417 -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=18aca00c59dd4862665cbac91ea3ae081aa195c5f620adaef8f93da21259aadd -->
 
 149 source modules. Purpose is the first sentence of each file's leading comment; importers exclude tests.
 
@@ -61,7 +61,7 @@
 - `ui.ts` (3 importers; tests: `test/cli-ui.test.mjs`; exports PromptCancelled.constructor)
 
 ## src/config/
-- `index.ts` (32 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/project-files.test.mjs` +2; exports migrateGwConfig, unsetRecommendedHookSettings, chooseRecommendedHookSettings)
+- `index.ts` (32 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/lean-defaults.test.mjs` +3; exports migrateGwConfig, unsetRecommendedHookSettings, chooseRecommendedHookSettings)
 
 ## src/context/
 - `evidence-policy.ts` (2 importers; tests: `test/retrieval-engine.test.mjs`; exports evaluateEvidencePolicy)
@@ -168,7 +168,7 @@
 - `change.ts` (3 importers; tests: `test/task-contract-reliability.test.mjs`)
 - `health.ts` (2 importers; tests: `test/orchestrators.test.mjs`)
 - `initialize.ts` (2 importers; tests: `test/initialize.test.mjs`)
-- `setup.ts` (4 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/orchestrators.test.mjs`; exports detectAllIdes, mcpRegistrationHint)
+- `setup.ts` (4 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/lean-defaults.test.mjs` +1; exports detectAllIdes, mcpRegistrationHint)
 
 ## src/process/
 - `index.ts` (29 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/launcher-reliability.test.mjs`; exports runProcessSync)
@@ -186,7 +186,7 @@
 - `manager.ts` (9 importers; tests: `test/audit-preservation-regressions.test.mjs`)
 - `project-status.ts` (7 importers; tests: `test/cce-relocation.test.mjs`, `test/provider-context-reliability.test.mjs`; exports inspectProjectProviderRuns)
 - `types.ts` (12 importers)
-- `workspace.ts` (21 importers; tests: `test/audit-graph-repairs.test.mjs`, `test/cce-relocation.test.mjs` +6; exports computeProviderSourceSnapshot, syncProviderWorkspace)
+- `workspace.ts` (20 importers; tests: `test/audit-graph-repairs.test.mjs`, `test/cce-relocation.test.mjs` +6; exports computeProviderSourceSnapshot, pruneProviderWorkspace)
 
 ## src/retrieval/
 - `embedding-provider.ts` (3 importers; exports cosineSimilarity, CodeRankEmbedProvider)

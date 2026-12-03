@@ -32,6 +32,21 @@ function prepare(scratch) {
     return;
   }
   mkdirSync(base, { recursive: true });
+  // AB_GIT_SOURCE: benchmark another git project that has no GraphWard yet. Only tracked files at
+  // HEAD are copied (ignored files such as .env never reach the sandbox), node_modules is linked,
+  // and GraphWard is installed for Claude Code once, so every run reuses the same graph and index.
+  if (process.env.AB_GIT_SOURCE) {
+    const src = path.resolve(process.env.AB_GIT_SOURCE);
+    const tar = path.join(scratch, "source.tar");
+    run(src, "git", ["archive", "--format=tar", "-o", tar, "HEAD"]);
+    run(base, "tar", ["-xf", tar]);
+    rmSync(tar, { force: true });
+    if (existsSync(path.join(src, "node_modules"))) symlinkSync(path.join(src, "node_modules"), path.join(base, "node_modules"));
+    run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "--yes", "--ide", "claude-code"]);
+    writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ source: src, head: run(src, "git", ["rev-parse", "HEAD"]).trim(), graphward: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
+    console.log("prepared", base);
+    return;
+  }
   const tar = path.join(scratch, "head.tar");
   // AB_WORKTREE=1: benchmark the uncommitted working tree (tracked and new, non-ignored files), via
   // a throwaway index so the repository's own index is untouched.
@@ -132,7 +147,7 @@ async function one(scratch, arm, taskId, rep) {
   if (reuse && arm !== "baseline" && existsSync(cceCache)) cpSync(cceCache, path.join(dir, ".graphward/providers/cce"), { recursive: true });
   const graphCache = path.join(cacheRoot, "graph-cache");
   if (reuse && arm !== "baseline" && existsSync(graphCache)) cpSync(graphCache, path.join(dir, ".graphward/graph"), { recursive: true });
-  if (task.setup) { task.setup(dir); run(dir, process.execPath, ["scripts/build.mjs"]); }
+  if (task.setup) { task.setup(dir); if (existsSync(path.join(dir, "scripts/build.mjs"))) run(dir, process.execPath, ["scripts/build.mjs"]); }
   run(dir, "git", ["init", "-q"]);
   run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
   run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", "snapshot"]);
@@ -146,7 +161,7 @@ async function one(scratch, arm, taskId, rep) {
   if (!persist) common.push("--no-session-persistence");
   if (mcpPath) common.push("--mcp-config", mcpPath);
   const invoke = (args) => new Promise((resolve) => {
-    const child = spawn(CLAUDE, args, { cwd: dir, env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "ab-bench" } });
+    const child = spawn(CLAUDE, args, { cwd: dir, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "ab-bench" } });
     let out = "", err = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { err += d; });
@@ -188,10 +203,13 @@ async function one(scratch, arm, taskId, rep) {
     if (e.type === "user") for (const c of e.message?.content || []) if (c.type === "tool_result" && c.is_error && /hook|GraphWard|task contract/i.test(JSON.stringify(c.content))) hookBlocks.push(String(typeof c.content === "string" ? c.content : JSON.stringify(c.content)).slice(0, 200));
   }
   const toolCounts = toolUses.reduce((a, n) => ({ ...a, [n]: (a[n] || 0) + 1 }), {});
+  // An account usage/rate limit says nothing about the arm: record it as infrastructure, ungraded.
+  const infra = /hit your .{0,20}limit|usage limit|rate limit|overloaded/i.test(String(result.result || "")) && (result.is_error || !result.num_turns || result.num_turns <= 1);
   let grade;
-  try { grade = task.grade(dir, result.result || ""); } catch (e) { grade = { pass: false, score: 0, detail: `grader error: ${e.message}` }; }
+  if (infra) grade = { pass: false, score: 0, detail: "infra: usage or rate limit" };
+  else try { grade = task.grade(dir, result.result || ""); } catch (e) { grade = { pass: false, score: 0, detail: `grader error: ${e.message}` }; }
   const record = {
-    id, arm, task: taskId, rep: Number(rep), model: MODEL, exitCode: stream.code, prompts,
+    id, arm, task: taskId, rep: Number(rep), model: MODEL, exitCode: stream.code, prompts, infra,
     subtype: result.subtype ?? null, isError: result.is_error ?? null,
     numTurns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null,
     durationMs: result.duration_ms ?? null, wallMs, usage: result.usage ?? null,
@@ -200,9 +218,11 @@ async function one(scratch, arm, taskId, rep) {
     hookBlocks: hookBlocks.length, hookBlockSamples: hookBlocks.slice(0, 3),
     grade, finalTextTail: String(result.result || "").slice(-600), stderrTail: stream.err.slice(-400),
   };
-  writeFileSync(path.join(outDir, `${id}.json`), JSON.stringify(record, null, 2));
+  // Infrastructure failures are not kept as results, so a later matrix run retries them.
+  writeFileSync(path.join(outDir, infra ? `${id}.infra.txt` : `${id}.json`), JSON.stringify(record, null, 2));
   // Each run copy (repo snapshot + CCE index + graph) is hundreds of MB; keep it only on request.
   if (!process.env.AB_KEEP_RUNS) rmSync(dir, { recursive: true, force: true });
+  if (infra) { console.log(`INFRA ${id}: ${String(result.result || "").slice(0, 120)}`); process.exit(3); }
   console.log(JSON.stringify({ id, prompts, pass: grade.pass, score: grade.score, turns: record.numTurns, cost: record.costUsd, tools: record.toolCalls, mcp: record.mcpCalls, hookBlocks: record.hookBlocks }));
 }
 

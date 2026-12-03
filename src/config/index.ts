@@ -138,6 +138,10 @@ export async function migrateGwConfig(root: string): Promise<{ changed: boolean;
   const configPath = path.join(root, GW_CONFIG_PATH);
   const [raw, legacy] = await Promise.all([readJson(configPath), readJson(path.join(root, LEGACY_CONFIG_PATH))]);
   const config = normalizeConfig(raw ?? DEFAULT_CONFIG, legacy);
+  // Nothing to migrate: leave the file to the installer, which seeds the recommended defaults
+  // (lean instructions, no task gate, Stop-run affected tests). Writing the bare default here ran
+  // before the installer, so its seed saw an existing file and every new install came up strict.
+  if (!raw && !legacy) return { changed: false, path: GW_CONFIG_PATH, config };
   const current = raw ? `${JSON.stringify(raw, null, 2)}\n` : undefined;
   const desired = `${JSON.stringify(config, null, 2)}\n`;
   if (current === desired) return { changed: false, path: GW_CONFIG_PATH, config };
