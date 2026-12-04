@@ -55,6 +55,8 @@ const VAGUE_TERMS = /\b(?:improve|improvements?|better|enhance|optimi[sz]e|clean
 /** The grounded question loop, shared by the spec and clarify lanes. */
 /** The request adds a new command, endpoint, page or similar surface, which carries many decisions of its own. */
 const NEW_SURFACE = /\b(?:add|create|build|implement|introduce|ship)\s+(?:(?:a|an|the|new|some)\s+)*(?:`[^`]+`\s+|[\w.-]+\s+){0,3}?(?:command|subcommand|endpoint|route|page|screen|view|api|tool|integration|report|dashboard|export|import|workflow|service|feature)s?\b/i;
+/** A request for a new capability: "add a way to…", "let me filter…", "make it possible to…", "…so I can…". */
+const CAPABILITY = /\b(?:add|build|create|introduce|provide|give me)\s+(?:a\s+|an\s+|some\s+)?(?:new\s+)?(?:way|option|ability|means|mode|support)\b|\bmake it possible\b|^(?:let|allow) (?:me|us|users?|people)\b(?! know\b)|\bso (?:that )?(?:i|we|users?) can\b/i;
 const WISH_FOR_SURFACE = /^(?:i'?d like|i would like|i'?d love|i want|we want|we'?d like|it would be (?:nice|great|good|useful|helpful))\b/i;
 
 /**
@@ -143,7 +145,7 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   const classification = classifyRequest(text);
   const kind: Triage["kind"] = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug" ? "refactor"
     : classification.kind === "bug" ? "fix"
-    : classification.kind === "simple" ? "chore"
+    : classification.kind === "simple" && !CAPABILITY.test(text) ? "chore"
     : "feature";
   const ungated = options.gateOff ? { ungated: true } : {};
   if (kind === "fix" || kind === "chore") {
@@ -153,9 +155,14 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   const concrete = concreteChangeKind(text) !== undefined;
   // A new feature with no concrete target or stated behaviour leaves its real decisions open
   // (who, limits, failure handling, compatibility). Without a task gate nothing else asks them.
-  const openSurface = (NEW_SURFACE.test(text) || WISH_FOR_SURFACE.test(text)) && behaviourDetail(text) < 3;
+  // A bare "I want…" counts only when it names a command or flag ("I'd like `gw verify --history`…");
+  // "I want to bump the version in package.json to 2.0.0" is a chore.
+  const namesSurface = /`[^`]+`|(?:^|\s)--[a-z][\w-]*/i.test(text);
+  const openSurface = (NEW_SURFACE.test(text) || CAPABILITY.test(text) || (WISH_FOR_SURFACE.test(text) && namesSurface)) && behaviourDetail(text) < 3;
   // Only without a gate: under hooks.taskGate = "auto" the user chose "my request approves it".
-  if (kind === "feature" && (!concrete || openSurface) && options.gateOff) {
+  // "Update the version in package.json to 2.0.0": a named file and the value it should end up with.
+  const settledValue = targets.length > 0 && /\b(?:to|=)\s*(?:`[^`]+`|"[^"]+"|'[^']+'|v?\d[\w.-]*)/i.test(text);
+  if (kind === "feature" && ((!concrete && !settledValue) || openSurface) && options.gateOff) {
     reasons.push(openSurface && concrete ? "new command or surface whose behaviour the request does not describe" : "new feature that the request does not fully specify");
     return { ...base, lane: "spec", kind, reasons, concrete };
   }

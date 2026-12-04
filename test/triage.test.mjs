@@ -55,6 +55,16 @@ test('without a gate, a new command whose behaviour is not described gets a spec
   assert.equal(ungated("I'd like to know how the Stop hook decides to block"), 'answer');
 });
 
+test('without a gate, a capability asked for in other words also gets a spec session', () => {
+  // Held-out spec benchmark prompts (s4–s6): no "command" noun, or a wish that names no command.
+  const ungated = prompt => triageRequest(prompt, [], { gateOff: true, autoApproveAll: true }).lane;
+  for (const prompt of ['Let me filter `gw claims list` so I only see the claims I care about.', 'I want to export my claims as Markdown so I can paste them into a PR description.', 'Add a way to fix a typo in a claim without deleting and re-adding it.', 'Make it possible to pause the sync job']) assert.equal(ungated(prompt), 'spec', prompt);
+  // A named file and the value it should end up with is a chore, however it is phrased.
+  for (const prompt of ['Update the version in package.json to 2.0.0', 'I want to bump the version in package.json to 2.0.0']) assert.notEqual(ungated(prompt), 'spec', prompt);
+  assert.equal(ungated('Let me know what you find in src/a.ts'), 'answer');
+  assert.equal(ungated('I want to understand how the cache works'), 'answer');
+});
+
 test('concrete fixes and chores go direct; a chore naming its file is trivial', () => {
   const bug = triageRequest('Bug report: running `gw freshness` on a project whose only problem is an uncited document reports "Block implementation". Please find the cause and fix it.');
   assert.equal(bug.lane, 'direct');

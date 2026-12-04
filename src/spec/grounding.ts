@@ -70,7 +70,78 @@ export async function groundRequest(root: string, request: string, candidatePath
     }
   }
   result.suggested.push(...glossaryConflicts(graph, request));
+  result.suggested.push(...await contractQuestions(root, request, files));
   return result;
+}
+
+const SURFACE = /\b(?:command|subcommand|cli|flag|option|endpoint|route|api)\b|`[a-z][\w-]*(?: [\w-]+){1,3}`|(?:^|\s)--[a-z][\w-]+/i;
+const REMOVAL = /\b(?:remove|delete|drop|purge|archive|prune|undo)\b/i;
+const LISTING = /\b(?:list|history|log|show|recent|report|audit)\b/i;
+
+/** First line in the candidate files that matches, as evidence for a convention the code already has. */
+async function firstMatch(root: string, files: string[], pattern: RegExp): Promise<Evidence | undefined> {
+  for (const file of files) {
+    let text: string;
+    try { text = await readFile(path.join(root, file), "utf8"); } catch { continue; }
+    const index = text.split("\n").findIndex(line => pattern.test(line));
+    if (index >= 0) return { path: file, line: index + 1, note: text.split("\n")[index].trim().slice(0, 80) };
+  }
+  return undefined;
+}
+
+/**
+ * Contracts a request for a new command or endpoint leaves open, which scripts and tests depend on
+ * and which an agent otherwise guesses: the exact output (and --json shape), exit codes for bad
+ * input, whether removed IDs come back, all-or-nothing for several items, and ordering and limits
+ * for lists. Where the touched code already has a convention, it is cited as evidence.
+ */
+async function contractQuestions(root: string, request: string, files: string[]): Promise<CandidateQuestion[]> {
+  if (!SURFACE.test(request)) return [];
+  const questions: CandidateQuestion[] = [];
+  const json = await firstMatch(root, files, /--json|\bjson\b.*(?:flag|option)|JSON\.stringify/);
+  questions.push({
+    category: "interfaces", kind: "decision",
+    question: "What exactly does it print on success, and what does --json return?",
+    why: "Scripts and tests depend on the exact text and JSON shape; an unstated format gets guessed.",
+    options: ["One line per item (e.g. \"Removed X\"), and --json prints one object whose keys the spec names", "Human-readable text only, no --json", "JSON only"],
+    recommended: 0,
+    evidence: json ? [json] : [],
+  });
+  const usage = await firstMatch(root, files, /exit(?:Code)?\s*[=(]\s*2\b|process\.exit\(2\)|usage/i);
+  questions.push({
+    category: "failure", kind: "decision",
+    question: "What happens on bad input: a missing argument, or a name or ID that does not exist?",
+    why: "Exit codes and messages are part of the interface.",
+    options: ["Missing argument: usage and exit 2; unknown name or ID: a message naming it and exit 1", "Exit 1 with a message for both", "Print a warning and exit 0"],
+    recommended: 0,
+    evidence: usage ? [usage] : [],
+  });
+  if (REMOVAL.test(request)) {
+    questions.push({
+      category: "data", kind: "decision",
+      question: "After an item is removed, may its ID be given to a new item later?",
+      why: "Reused IDs make old references (logs, links, commits) point at the wrong item.",
+      options: ["Never: new IDs keep counting up from the highest ever used", "Yes: a freed ID can be reused"],
+      recommended: 0,
+    });
+    questions.push({
+      category: "failure", kind: "decision",
+      question: "When several items are given and one cannot be removed (unknown, or not allowed), what happens to the others?",
+      why: "Partial changes are hard to undo.",
+      options: ["Nothing is removed (all or nothing), and the problem items are named", "The others are removed and the failures are reported"],
+      recommended: 0,
+    });
+  }
+  if (LISTING.test(request)) {
+    questions.push({
+      category: "behaviour", kind: "decision",
+      question: "In what order, and how many entries by default?",
+      why: "Order and limits decide what a user sees first and what tests assert.",
+      options: ["Newest first, a default limit with a --limit flag", "Oldest first, everything", "Newest first, everything"],
+      recommended: 0,
+    });
+  }
+  return questions;
 }
 
 /** A word in the request that names two or more different exported symbols ("Order" the model and "Order" the UI type). */

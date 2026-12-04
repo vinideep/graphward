@@ -16,6 +16,19 @@ Requirements have one of two sources:
 - `user`: only the user knows it.
 - `code`: the repository settles it, so a grounded agent reads it.
 
+## Scenarios
+
+| Scenario | Request | Requirements |
+|---|---|---|
+| `s1_claims_remove` | Add a `gw claims remove` command | 8 (7 user, 1 code) |
+| `s2_verify_history` | `gw verify --history` | 8 (user) |
+| `s3_config_check` | Add `gw config check` | 9 (user) |
+| `s4_claims_list_filter` | Filter `gw claims list` | 8 (7 user, 1 code) |
+| `s5_claims_export` | Export claims as Markdown | 8 (7 user, 1 code) |
+| `s6_claims_edit` | "Add a way to fix a typo in a claim" (no command named) | 8 (7 user, 1 code) |
+
+s4–s6 are held out: they were written after the contract questions in `src/spec/grounding.ts`, which were prompted by what s1 missed.
+
 ## Metrics (per run)
 
 | Metric | Meaning |

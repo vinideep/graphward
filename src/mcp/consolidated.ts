@@ -279,14 +279,14 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
 
   registry.register({
     name: "spec_session",
-    description: "Grounded question session for a feature or vague request: a decision tree saved under docs/specs/<slug>/. Facts are answered from the repository (with checked file:line evidence), never asked; decisions are asked in rounds of up to four, recommended answer first, until every coverage category is settled. Actions: start, add, resolve, answer, skip, next, confirm, ground, check, tickets. start also returns grounding from the code graph: facts (importers, covering tests) to use instead of asking, and suggested questions (blast radius, untested code, terms that name two things).",
+    description: "Grounded question session for a feature or vague request: a decision tree saved under docs/specs/<slug>/. Facts are answered from the repository (with checked file:line evidence), never asked; decisions are asked in rounds of up to four, recommended answer first, until every coverage category is settled. Actions: start, add, resolve, answer, skip, next, confirm, ground, check, tickets. Batch to save round trips: one call may add questions (facts with answer + evidence are settled at once), record answers and skip categories together. start also returns grounding from the code graph: facts (importers, covering tests) to use instead of asking, and suggested questions (blast radius, untested code, terms that name two things).",
     inputSchema: {
       type: "object",
       required: ["action"],
       additionalProperties: false,
       properties: {
         root: rootProperty,
-        action: { type: "string", enum: ["start", "add", "resolve", "answer", "skip", "next", "confirm", "ground", "check", "tickets"], description: "start {request, slug?} · add {slug, questions} · resolve {slug, id, answer, evidence} · answer {slug, answers} · skip {slug, id|category|categories, status, reason} · next {slug} · confirm {slug} · ground {slug, query?}: graph facts and suggested questions for the request (or query) · check {slug}: validate docs/specs/<slug>/spec.md against the decisions and the code · tickets {slug, tickets}: write traceable tickets for the spec. Every action returns the next step." },
+        action: { type: "string", enum: ["start", "add", "resolve", "answer", "skip", "next", "confirm", "ground", "check", "tickets"], description: "start {request, slug?, questions?} · add {slug, questions, answers?, categories?+reason} · resolve {slug, id, answer, evidence} · answer {slug, answers} · skip {slug, id|category|categories, status, reason} · next {slug} · confirm {slug} · ground {slug, query?}: graph facts and suggested questions for the request (or query) · check {slug}: validate docs/specs/<slug>/spec.md against the decisions and the code · tickets {slug, tickets}: write traceable tickets for the spec. Every action returns the next step." },
         query: { type: "string", description: "ground: what to look up instead of the request (e.g. a sub-feature)." },
         tickets: {
           type: "array",
@@ -316,6 +316,8 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
               dependsOn: { type: "array", items: { type: "string" } },
               options: { type: "array", items: { type: "string" } },
               recommended: { type: "number" },
+              answer: { type: "string", description: "Facts only: the answer from the code; settles the fact now (needs evidence)." },
+              evidence: { type: "array", items: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, line: { type: "number" }, note: { type: "string" } } } },
             },
           },
         },
@@ -355,10 +357,7 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
           session = await spec.startSession(root, args.request, slug);
           if (!session.nodes.length) grounding = await ground(session.request).catch(() => undefined);
           break;
-        case "add": session = (await spec.addQuestions(root, need(), (args.questions ?? []) as never, findEvidence)).session; break;
-        case "resolve": session = await spec.resolveFromRepo(root, need(), String(args.id ?? ""), String(args.answer ?? ""), (args.evidence ?? []) as never); break;
-        case "answer": session = await spec.recordAnswers(root, need(), (args.answers ?? []) as never); break;
-        case "skip": session = await spec.skip(root, need(), { id: args.id as string | undefined, category: args.category as string | undefined, categories: args.categories as string[] | undefined }, (args.status ?? "not-applicable") as "not-applicable" | "deferred", String(args.reason ?? "")); break;
+        case "add": case "resolve": case "answer": case "skip": session = await spec.loadSession(root, need()); break;
         case "next": session = await spec.loadSession(root, need()); break;
         case "confirm": session = await spec.confirmSession(root, need()); break;
         case "check": {
@@ -374,9 +373,19 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
         }
         default: throw new Error(`Unknown action "${String(args.action)}".`);
       }
+      // One call may carry several updates, applied in this order: add questions (facts with an
+      // answer and evidence are settled at once), resolve a fact, record answers, skip categories.
+      if (["start", "add", "resolve", "answer", "skip"].includes(String(args.action)) && !session.confirmedAt) {
+        const id = session.slug;
+        if (Array.isArray(args.questions) && args.questions.length) session = (await spec.addQuestions(root, id, args.questions as never, findEvidence)).session;
+        if (typeof args.id === "string" && typeof args.answer === "string" && args.action !== "skip") session = await spec.resolveFromRepo(root, id, args.id, args.answer, (args.evidence ?? []) as never);
+        if (Array.isArray(args.answers) && args.answers.length) session = await spec.recordAnswers(root, id, args.answers as never);
+        const skipping = args.action === "skip" || args.category !== undefined || (Array.isArray(args.categories) && args.categories.length > 0);
+        if (skipping) session = await spec.skip(root, id, { id: args.action === "skip" ? args.id as string | undefined : undefined, category: args.category as string | undefined, categories: args.categories as string[] | undefined }, (args.status ?? "not-applicable") as "not-applicable" | "deferred", String(args.reason ?? ""));
+      }
       return {
         ...spec.nextStep(session), path: `${spec.SPEC_DIR}/${session.slug}/decisions.md`,
-        ...(args.action === "start" && !session.nodes.length ? { categories: spec.CATEGORIES } : {}),
+        ...(grounding && args.action === "start" ? { categories: spec.CATEGORIES } : {}),
         ...(grounding ? { grounding: { ...grounding, use: "facts are already known from the code graph: use them, do not ask them. Add the suggested questions that apply to this request (action add, as given or adjusted); ignore the rest." } } : {}),
       };
     },

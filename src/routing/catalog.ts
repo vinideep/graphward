@@ -102,6 +102,10 @@ export type RequestIntent = "read" | "discuss" | "plan" | "mutate" | "ambiguous"
 
 /** Advisory routing only. Tool effects and native task authorization remain authoritative. */
 export function requestIntent(prompt: string): RequestIntent {
+  const raw = prompt.trim();
+  // A wish is read before the prefixes below are stripped: "I want to export my claims" would
+  // otherwise become "export my claims", which no change verb matches.
+  if (WISH.test(raw) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(raw)) return asksForPlan(raw) ? "plan" : "mutate";
   const text = prompt.trim().replace(/^(?:please\s+|(?:can|could|would) you\s+|help me\s+|i (?:want|need) (?:you )?to\s+|we need to\s+|let'?s\s+)+/i, "");
   const mutation = /^(?:implement|fix|add|build|create|change|modify|edit|update|upgrade|refactor|remove|delete|rename|rotate|migrate|patch|replace|deploy|deliver|scaffold)\b/i;
   const coordinatedMutation = /(?:\band\b|\bthen\b|\balso\b|[;.!?])\s*(?:please\s+)?(?:implement|fix|add|build|create|change|modify|edit|update|refactor|remove|delete|rotate|migrate|patch|deploy)\b/i.test(text);
@@ -127,7 +131,7 @@ export function requestIntent(prompt: string): RequestIntent {
 }
 
 /** "I'd like…", "I want…", "it would be nice if…": the user describes something they want to exist. */
-const WISH = /^(?:i'?d like|i would like|i'?d love|i want|i need|we want|we'?d like|it would be (?:nice|great|good|useful|helpful))\b/i;
+const WISH = /^(?:i'?d like|i would like|i'?d love|i want|i need|we want|we'?d like|it would be (?:nice|great|good|useful|helpful)|(?:let|allow) (?:me|us|users?|people)\b(?! know\b)(?: to)? \w+|make it possible)\b/i;
 
 /** The deliverable is a plan or proposal rather than a change to the code. */
 function asksForPlan(text: string): boolean {

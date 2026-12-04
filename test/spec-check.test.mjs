@@ -143,3 +143,34 @@ test('the spec_session tool grounds a request, checks the spec and writes ticket
   assert.ok(ticketed.tickets[0].files.length > 0, 'files found by retrieval when not given');
   assert.deepEqual((await call({ action: 'check', slug })).trace.map(row => row.tickets), [['T1']]);
 });
+
+test('grounding: a new command raises its output, bad-input, ID-reuse and partial-failure contracts', async t => {
+  const root = await project(t);
+  await writeFile(path.join(root, 'src/cli.ts'), 'export function main(argv: string[]) {\n  if (argv.includes("--json")) return JSON.stringify({});\n  process.exitCode = 2;\n}\n');
+  const grounding = await groundRequest(root, 'Add a `tool orders remove` command to delete orders', ['src/cli.ts', 'src/store.ts']);
+  const byCategory = category => grounding.suggested.filter(question => question.category === category).map(question => question.question).join('\n');
+  assert.match(byCategory('interfaces'), /--json return/);
+  assert.match(byCategory('failure'), /bad input/);
+  assert.match(byCategory('failure'), /what happens to the others/);
+  assert.match(byCategory('data'), /may its ID be given to a new item/);
+  const output = grounding.suggested.find(question => /--json return/.test(question.question));
+  assert.deepEqual(output.evidence[0], { path: 'src/cli.ts', line: 2, note: 'if (argv.includes("--json")) return JSON.stringify({});' }, 'the existing --json convention is cited');
+  assert.equal((await groundRequest(root, 'Speed up saveOrder', ['src/store.ts'])).suggested.filter(question => question.category === 'data').length, 0, 'no contract questions without a new surface');
+});
+
+test('spec_session batches: facts answered while added, answers and skips in one call', async t => {
+  const root = await project(t);
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' } }));
+  const registry = await createConsolidatedRegistry(root);
+  const call = args => registry.execute('spec_session', { root, ...args });
+  const started = await call({ action: 'start', request: 'Let orders be exported as CSV', questions: [
+    { id: 'f1', category: 'data', kind: 'fact', question: 'Where are orders saved?', answer: 'saveOrder in src/store.ts', evidence: [{ path: 'src/store.ts', line: 1 }] },
+    { id: 'q1', category: 'interfaces', kind: 'decision', question: 'Which format?', options: ['CSV with a header row', 'JSON lines'], recommended: 0 },
+  ] });
+  assert.deepEqual(started.factsToResolve, [], 'the fact was settled as it was added');
+  assert.equal(started.ask.length, 1);
+  await assert.rejects(call({ action: 'add', slug: started.slug, questions: [{ category: 'data', kind: 'fact', question: 'Is there a cache?', answer: 'no', evidence: [{ path: 'src/missing.ts' }] }] }), /Evidence file not found/);
+  const others = Object.keys(CATEGORIES).filter(id => !['interfaces', 'data'].includes(id));
+  const after = await call({ action: 'answer', slug: started.slug, answers: [{ id: 'q1', answer: 'CSV with a header row' }], categories: others, reason: 'small export' });
+  assert.equal(after.readyToConfirm, true, after.instruction);
+});

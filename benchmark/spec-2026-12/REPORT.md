@@ -48,8 +48,61 @@ Over all nine runs per arm (runs 1–3):
   - full sessions make 6–11 `spec_session` calls;
   - Stop's 60 s budget ran out on this repository's affected tests, so agents ran the whole suite themselves.
 
+## Round 2: held-out scenarios (n=3 per cell)
+
+The round 1 follow-ups:
+- `spec_session` takes several updates per call (add questions, settle facts with evidence, record answers, skip categories).
+- Grounding now suggests contract questions for a new command or endpoint:
+  - the exact output and `--json` shape;
+  - exit codes for bad input;
+  - whether a removed ID can be reused;
+  - what happens to the others when one of several items fails;
+  - order and default limit for a list.
+
+Three new scenarios were written **after** these questions, so they test whether the questions generalise:
+- s4: filter `claims list`;
+- s5: export claims as Markdown;
+- s6: edit a claim. Its request, "Add a way to fix a typo…", names no command.
+
+**The first attempt exposed a triage gap.** None of the three new requests reached the spec lane:
+- "Let me filter…" was not read as a change.
+- "I want to export…" lost its "I want to" before the wish was seen.
+- "Add a way to…" was classed as a chore.
+
+Capability phrasing now counts as a feature request. The results below are from after that fix.
+
+Six sessions ran in parallel alongside the full test suite, and the machine ran out of memory: some session commands were killed (exit 137), and those sessions hit their time limits. The affected runs (12 GraphWard, 2 plain) were discarded and re-run three at a time.
+
+| Scenario | Arm | Hidden tests | Requirements drawn out | Questions | Code-answerable asked | `spec_session` used | Cost | Minutes |
+|---|---|---|---|---|---|---|---|---|
+| s4 filter `claims list` | plain | 0.46 | 0.00 | 0.0 | 0 | — | $0.60 | 12.3 |
+| s4 filter `claims list` | GraphWard | **0.88** | 0.81 | 3.3 | 0.7 | 2 of 3 | $0.54 | 8.0 |
+| s5 export claims as Markdown | plain | 0.08 | 0.00 | 0.0 | 0 | — | $0.38 | 6.0 |
+| s5 export claims as Markdown | GraphWard | **0.58** | 0.48 | 3.7 | 0 | 1 of 3 | $0.31 | 4.3 |
+| s6 "a way to fix a typo in a claim" | plain | 0.54 | 0.00 | 0.0 | 0 | — | $0.33 | 3.0 |
+| s6 "a way to fix a typo in a claim" | GraphWard | **0.75** | 0.43 | 3.0 | 0 | 2 of 3 | $0.26 | 3.3 |
+| s1 `claims remove` (runs 7–9) | GraphWard | 0.71 | 0.52 | 2.0 | 0 | 0 of 3 | $0.21 | 2.0 |
+
+Held out (s4–s6, nine runs per arm):
+
+| | Plain Claude Code | GraphWard |
+|---|---|---|
+| Hidden tests passed | 36% | **74%** |
+| Requirements drawn out | 0% | 57% |
+| Questions per run | 0 | 3.3 |
+| Code-answerable questions | 0 | 2 in 9 runs |
+| Mean cost | $0.44 | $0.37 (−16%) |
+
+What this round shows:
+- **The gain holds on requests written after the changes.** Plain Claude Code asked nothing in 9 runs and guessed: it invented its own export format (two runs scored 0), and in one edit run it chose a different command shape (0.13).
+- **GraphWard was cheaper this round.** Earlier answers stop the agent rebuilding things it guessed wrong.
+- **Two code-answerable questions were asked** (s4: which kind rules to use), against none in round 1.
+- **`spec_session` was used in only 5 of 12 GraphWard runs.** In the others the agent asked its own questions directly with AskUserQuestion, so the grounding and contract questions never reached it. Those runs drew out fewer requirements (0.43–0.57 vs 0.71–1.0 with a session). The s1 re-runs (0.71, against 0.79 for runs 4–6) all took this path, so they don't test the contract questions.
+- **Still missed:**
+  - details only the user would think of: `--out` refusing to overwrite without `--force` (s5), `N of M claim(s)` (s4), the exact success line (s6);
+  - never reusing a removed ID (s1), in every run, because no session asked it.
+
 ## Next
 
-- Fewer `spec_session` round trips, for example accepting add and resolve in one call.
-- Questions that reach output formats and identifier lifecycles, which is where the claims misses were.
-- 6–8 scenarios, and the grilling-skill arm.
+- Make the session the path agents take, not one option among several. For example, the first-edit reminder could also fire when AskUserQuestion was used but no session was started, or the triage note could carry the grounding questions itself.
+- The grilling-skill arm, which needs a local copy of that skill.

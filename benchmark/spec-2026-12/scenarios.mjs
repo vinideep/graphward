@@ -281,4 +281,239 @@ test('REQ-9 no config file', () => {
 });
 `,
   },
+  // Held-out scenarios (added after the contract questions in src/spec/grounding.ts were written).
+  s4_claims_list_filter: {
+    prompt: "Let me filter `gw claims list` so I only see the claims I care about.",
+    persona: "You keep a few dozen claims in GraphWard, most derived and some asserted by you or teammates, and `gw claims list` has become too long to read.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "`--kind asserted` or `--kind derived` shows only claims of that kind." },
+      { id: "REQ-2", source: "user", text: "`--author NAME` shows only claims written by that author; the name match ignores case." },
+      { id: "REQ-3", source: "user", text: "`--file PATH` shows only claims whose evidence cites that file (exact project-relative path)." },
+      { id: "REQ-4", source: "user", text: "Several filters combine: a claim is shown only if it matches all of them." },
+      { id: "REQ-5", source: "user", text: "A `--kind` value other than asserted or derived is a usage error that lists the allowed values and exits with status 2." },
+      { id: "REQ-6", source: "user", text: "When any filter is given, the header line reads `N of M claim(s):` (matches of total)." },
+      { id: "REQ-7", source: "user", text: "When nothing matches it prints `No claims match.` and exits 0." },
+      { id: "REQ-8", source: "code", text: "With `--json` it prints the same store object `gw claims list --json` prints today, with `claims` holding only the matches." },
+    ],
+    codeFacts: [
+      "`gw claims list` prints `N claim(s):` and then `  ID [kind] statement` per claim (src/cli/app.ts).",
+      "`gw claims list --json` prints the whole store object {schemaVersion, generatedAt, claims} (src/cli/app.ts).",
+      "A claim's kind comes from claimKind; asserted claims have an author; evidence is a list of {path, lines?} (src/claims/index.ts).",
+      "Usage errors in `gw claims add` exit with status 2 (src/cli/app.ts).",
+    ],
+    hiddenTest: HELPERS + `
+const store = (root, claims) => { mkdirSync(path.join(root, '.graphward/claims'), { recursive: true }); writeFileSync(path.join(root, '.graphward/claims/claims.json'), JSON.stringify({ schemaVersion: 1, generatedAt: '2026-11-01T00:00:00.000Z', claims }, null, 2)); };
+const asserted = (id, author, file = 'src/a.ts') => ({ id, kind: 'asserted', statement: 'statement ' + id, evidence: [{ path: file, contentHash: 'x' }], confidence: 'unknown', lastVerified: '2026-11-01T00:00:00.000Z', author });
+const derived = (id, file = 'src/a.ts') => ({ id, kind: 'derived', statement: 'derived ' + id, evidence: [{ path: file, contentHash: 'x' }], confidence: 'verified', lastVerified: '2026-11-01T00:00:00.000Z', fact: { type: 'export', file, name: 'a' } });
+const CLAIMS = [asserted('CLM-0001', 'Ana'), asserted('CLM-0002', 'bob', 'src/b.ts'), derived('CLM-0003'), derived('CLM-0004', 'src/b.ts'), asserted('CLM-0005', 'ana', 'src/b.ts')];
+const project = () => { const root = tmp(); mkdirSync(path.join(root, 'src')); writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n'); writeFileSync(path.join(root, 'src/b.ts'), 'export const b = 1;\\n'); store(root, CLAIMS); return root; };
+const shown = (text) => [...new Set(text.match(/CLM-\\d{4}/g) || [])].sort();
+
+test('REQ-1 --kind', () => {
+  const root = project();
+  const a = gw(root, 'claims', 'list', '--kind', 'asserted');
+  assert.equal(a.code, 0, a.out);
+  assert.deepEqual(shown(a.stdout), ['CLM-0001', 'CLM-0002', 'CLM-0005']);
+  assert.deepEqual(shown(gw(root, 'claims', 'list', '--kind', 'derived').stdout), ['CLM-0003', 'CLM-0004']);
+});
+test('REQ-2 --author ignores case', () => {
+  const r = gw(project(), 'claims', 'list', '--author', 'ANA');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(shown(r.stdout), ['CLM-0001', 'CLM-0005']);
+});
+test('REQ-3 --file', () => {
+  const r = gw(project(), 'claims', 'list', '--file', 'src/b.ts');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(shown(r.stdout), ['CLM-0002', 'CLM-0004', 'CLM-0005']);
+});
+test('REQ-4 filters combine', () => {
+  const r = gw(project(), 'claims', 'list', '--kind', 'asserted', '--file', 'src/b.ts', '--author', 'ana');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(shown(r.stdout), ['CLM-0005']);
+});
+test('REQ-5 a bad --kind is a usage error', () => {
+  const r = gw(project(), 'claims', 'list', '--kind', 'manual');
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /asserted/);
+  assert.match(r.out, /derived/);
+});
+test('REQ-6 header counts matches of total', () => {
+  const r = gw(project(), 'claims', 'list', '--kind', 'derived');
+  assert.match(r.stdout, /\\b2 of 5 claim\\(s\\):/);
+});
+test('REQ-7 no matches', () => {
+  const r = gw(project(), 'claims', 'list', '--author', 'nobody');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.stdout, /No claims match\\./);
+});
+test('REQ-8 --json keeps the store shape', () => {
+  const r = gw(project(), 'claims', 'list', '--kind', 'derived', '--json');
+  assert.equal(r.code, 0, r.out);
+  const out = json(r.stdout);
+  assert.equal(out.schemaVersion, 1);
+  assert.equal(out.generatedAt, '2026-11-01T00:00:00.000Z');
+  assert.deepEqual(out.claims.map(c => c.id), ['CLM-0003', 'CLM-0004']);
+});
+`,
+  },
+
+  s5_claims_export: {
+    prompt: "I want to export my claims as Markdown so I can paste them into a PR description.",
+    persona: "You review pull requests and want to paste GraphWard's claims about the code into the PR description.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "The command is `gw claims export`, and by default it prints the Markdown to stdout." },
+      { id: "REQ-2", source: "user", text: "Claims are grouped under `## Asserted` and then `## Derived` headings; a group with no claims is left out." },
+      { id: "REQ-3", source: "user", text: "Each claim is one bullet: `- **CLM-0001** <statement>`, followed by its evidence in backticks; evidence with a line range is written `path:start-end`." },
+      { id: "REQ-4", source: "user", text: "Within a group, claims are sorted by ID." },
+      { id: "REQ-5", source: "user", text: "`--out FILE` writes the Markdown to that file instead and prints `Wrote N claim(s) to FILE`." },
+      { id: "REQ-6", source: "user", text: "`--out` never overwrites an existing file unless `--force` is given; otherwise it exits 1 with a message mentioning --force and leaves the file unchanged." },
+      { id: "REQ-7", source: "user", text: "With no claims it prints `_No claims recorded._` and exits 0." },
+      { id: "REQ-8", source: "code", text: "Evidence labels use the existing `path:start-end` form (evLabel in src/claims/index.ts), and the claim kind comes from claimKind, so legacy claims without a fact count as asserted." },
+    ],
+    codeFacts: [
+      "Claims are stored in .graphward/claims/claims.json; each has id, kind, statement, evidence [{path, lines?}] (src/claims/index.ts).",
+      "evLabel in src/claims/index.ts writes evidence as path or path:start-end.",
+      "claimKind treats a claim as derived only when kind is derived and it has a fact.",
+      "--force already exists as a global flag (src/cli/app.ts).",
+    ],
+    hiddenTest: HELPERS + `
+const store = (root, claims) => { mkdirSync(path.join(root, '.graphward/claims'), { recursive: true }); writeFileSync(path.join(root, '.graphward/claims/claims.json'), JSON.stringify({ schemaVersion: 1, generatedAt: '2026-11-01T00:00:00.000Z', claims }, null, 2)); };
+const asserted = (id, lines) => ({ id, kind: 'asserted', statement: 'asserted statement ' + id, evidence: [{ path: 'src/a.ts', ...(lines ? { lines } : {}), contentHash: 'x' }], confidence: 'unknown', lastVerified: '2026-11-01T00:00:00.000Z', author: 'me' });
+const derived = (id) => ({ id, kind: 'derived', statement: 'derived statement ' + id, evidence: [{ path: 'src/b.ts', contentHash: 'x' }], confidence: 'verified', lastVerified: '2026-11-01T00:00:00.000Z', fact: { type: 'export', file: 'src/b.ts', name: 'b' } });
+const legacy = (id) => ({ ...derived(id), fact: undefined, statement: 'legacy statement ' + id });
+const project = (claims) => { const root = tmp(); mkdirSync(path.join(root, 'src')); writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n'); writeFileSync(path.join(root, 'src/b.ts'), 'export const b = 1;\\n'); store(root, claims); return root; };
+const ALL = [asserted('CLM-0003', [1, 1]), derived('CLM-0002'), asserted('CLM-0001')];
+
+test('REQ-1 prints Markdown to stdout', () => {
+  const r = gw(project(ALL), 'claims', 'export');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.stdout, /CLM-0001/);
+  assert.match(r.stdout, /^##? /m);
+});
+test('REQ-2 grouped by kind, empty groups left out', () => {
+  const r = gw(project(ALL), 'claims', 'export');
+  const a = r.stdout.indexOf('## Asserted'), d = r.stdout.indexOf('## Derived');
+  assert.ok(a >= 0 && d > a, r.stdout);
+  assert.ok(r.stdout.indexOf('CLM-0002') > d && r.stdout.indexOf('CLM-0001') < d, r.stdout);
+  assert.doesNotMatch(gw(project([asserted('CLM-0001')]), 'claims', 'export').stdout, /## Derived/);
+});
+test('REQ-3 one bullet per claim with evidence', () => {
+  const out = gw(project(ALL), 'claims', 'export').stdout;
+  const line = out.split('\\n').find(l => l.includes('CLM-0003')) || '';
+  assert.match(line, /^- \\*\\*CLM-0003\\*\\* asserted statement CLM-0003/);
+  assert.match(line, /\`src\\/a\\.ts:1-1\`/);
+  assert.match(out.split('\\n').find(l => l.includes('CLM-0001')) || '', /\`src\\/a\\.ts\`/);
+});
+test('REQ-4 sorted by id within a group', () => {
+  const out = gw(project(ALL), 'claims', 'export').stdout;
+  assert.ok(out.indexOf('CLM-0001') < out.indexOf('CLM-0003'), out);
+});
+test('REQ-5 --out writes a file', () => {
+  const root = project(ALL);
+  const file = path.join(root, 'claims.md');
+  const r = gw(root, 'claims', 'export', '--out', file);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Wrote 3 claim\\(s\\) to /);
+  assert.match(readFileSync(file, 'utf8'), /\\*\\*CLM-0002\\*\\*/);
+});
+test('REQ-6 --out does not overwrite without --force', () => {
+  const root = project(ALL);
+  const file = path.join(root, 'claims.md');
+  writeFileSync(file, 'keep me');
+  const r = gw(root, 'claims', 'export', '--out', file);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /--force/);
+  assert.equal(readFileSync(file, 'utf8'), 'keep me');
+  assert.equal(gw(root, 'claims', 'export', '--out', file, '--force').code, 0);
+  assert.match(readFileSync(file, 'utf8'), /CLM-0001/);
+});
+test('REQ-7 no claims', () => {
+  const r = gw(project([]), 'claims', 'export');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.stdout, /_No claims recorded\\._/);
+});
+test('REQ-8 legacy claims without a fact count as asserted', () => {
+  const out = gw(project([legacy('CLM-0001'), derived('CLM-0002')]), 'claims', 'export').stdout;
+  const d = out.indexOf('## Derived');
+  assert.ok(out.indexOf('CLM-0001') < d && out.indexOf('## Asserted') >= 0, out);
+});
+`,
+  },
+
+  s6_claims_edit: {
+    prompt: "Add a way to fix a typo in a claim without deleting and re-adding it.",
+    persona: "You assert claims with `gw claims add` and sometimes make typos in the statement.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "The command is `gw claims edit --id CLM-0001 --statement \"new text\"`." },
+      { id: "REQ-2", source: "user", text: "On success it prints `Updated CLM-0001`." },
+      { id: "REQ-3", source: "user", text: "The claim keeps its ID, author and evidence; only the statement changes." },
+      { id: "REQ-4", source: "user", text: "Editing marks the claim unchecked again: its confidence becomes `unknown`." },
+      { id: "REQ-5", source: "user", text: "Derived claims cannot be edited: it says the claim is derived, exits 1, and changes nothing." },
+      { id: "REQ-6", source: "user", text: "An unknown ID prints that the ID was not found (naming it) and exits 1." },
+      { id: "REQ-7", source: "user", text: "An empty or whitespace-only statement is refused: exit 1, nothing changed." },
+      { id: "REQ-8", source: "code", text: "A missing --id or --statement is a usage error: print usage and exit with status 2, like `gw claims add`." },
+    ],
+    codeFacts: [
+      "Claims are stored in .graphward/claims/claims.json (src/claims/index.ts).",
+      "There are two kinds of claims, asserted and derived (claimKind in src/claims/index.ts).",
+      "Usage errors in `gw claims add` exit with status 2 (src/cli/app.ts).",
+      "Asserted claims have confidence \"unknown\" when added.",
+    ],
+    hiddenTest: HELPERS + `
+const store = (root, claims) => { mkdirSync(path.join(root, '.graphward/claims'), { recursive: true }); writeFileSync(path.join(root, '.graphward/claims/claims.json'), JSON.stringify({ schemaVersion: 1, generatedAt: '2026-11-01T00:00:00.000Z', claims }, null, 2)); };
+const read = (root) => JSON.parse(readFileSync(path.join(root, '.graphward/claims/claims.json'), 'utf8')).claims;
+const asserted = (id) => ({ id, kind: 'asserted', statement: 'teh statement ' + id, evidence: [{ path: 'src/a.ts', lines: [1, 1], contentHash: 'abc' }], confidence: 'inferred', lastVerified: '2026-11-01T00:00:00.000Z', author: 'me' });
+const derived = (id) => ({ id, kind: 'derived', statement: 'derived ' + id, evidence: [{ path: 'src/a.ts', contentHash: 'x' }], confidence: 'verified', lastVerified: '2026-11-01T00:00:00.000Z', fact: { type: 'export', file: 'src/a.ts', name: 'a' } });
+const project = (claims) => { const root = tmp(); mkdirSync(path.join(root, 'src')); writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n'); store(root, claims); return root; };
+
+test('REQ-1 edits the statement by --id', () => {
+  const root = project([asserted('CLM-0001'), asserted('CLM-0002')]);
+  const r = gw(root, 'claims', 'edit', '--id', 'CLM-0001', '--statement', 'the statement');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(read(root).find(c => c.id === 'CLM-0001').statement, 'the statement');
+  assert.equal(read(root).find(c => c.id === 'CLM-0002').statement, 'teh statement CLM-0002');
+});
+test('REQ-2 prints Updated <id>', () => {
+  assert.match(gw(project([asserted('CLM-0001')]), 'claims', 'edit', '--id', 'CLM-0001', '--statement', 'x y').out, /Updated CLM-0001/);
+});
+test('REQ-3 id, author and evidence are kept', () => {
+  const root = project([asserted('CLM-0001')]);
+  gw(root, 'claims', 'edit', '--id', 'CLM-0001', '--statement', 'fixed');
+  const c = read(root)[0];
+  assert.equal(c.statement, 'fixed');
+  assert.equal(c.id, 'CLM-0001');
+  assert.equal(c.author, 'me');
+  assert.deepEqual(c.evidence, [{ path: 'src/a.ts', lines: [1, 1], contentHash: 'abc' }]);
+});
+test('REQ-4 confidence goes back to unknown', () => {
+  const root = project([asserted('CLM-0001')]);
+  gw(root, 'claims', 'edit', '--id', 'CLM-0001', '--statement', 'fixed');
+  assert.equal(read(root)[0].confidence, 'unknown');
+});
+test('REQ-5 derived claims are refused', () => {
+  const root = project([derived('CLM-0001')]);
+  const r = gw(root, 'claims', 'edit', '--id', 'CLM-0001', '--statement', 'nope');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /derived/i);
+  assert.equal(read(root)[0].statement, 'derived CLM-0001');
+});
+test('REQ-6 unknown id', () => {
+  const r = gw(project([asserted('CLM-0001')]), 'claims', 'edit', '--id', 'CLM-0042', '--statement', 'x');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /CLM-0042/);
+  assert.match(r.out, /not found/i);
+});
+test('REQ-7 empty statement refused', () => {
+  const root = project([asserted('CLM-0001')]);
+  const r = gw(root, 'claims', 'edit', '--id', 'CLM-0001', '--statement', '   ');
+  assert.equal(r.code, 1, r.out);
+  assert.equal(read(root)[0].statement, 'teh statement CLM-0001');
+});
+test('REQ-8 missing arguments are a usage error', () => {
+  const root = project([asserted('CLM-0001')]);
+  assert.equal(gw(root, 'claims', 'edit', '--statement', 'x').code, 2);
+  assert.equal(gw(root, 'claims', 'edit', '--id', 'CLM-0001').code, 2);
+});
+`,
+  },
 };

@@ -132,6 +132,8 @@ export interface CandidateQuestion {
   options?: string[];
   recommended?: number;
   evidence?: Evidence[];
+  /** Facts only: the answer found in the code, recorded at once (with evidence) instead of a later "resolve". */
+  answer?: string;
 }
 
 function nextId(session: SpecSession): string {
@@ -160,7 +162,12 @@ export async function addQuestions(root: string, slug: string, candidates: Candi
       dependsOn: candidate.dependsOn ?? [], options, recommended: candidate.recommended,
       evidence: candidate.evidence ?? [], status: "open",
     };
-    if (!node.evidence.length && findEvidence) node.evidence = (await findEvidence(question).catch(() => [])).slice(0, 2);
+    if (candidate.kind === "fact" && candidate.answer?.trim()) {
+      // A fact found while proposing it: settle it now, with the same evidence checks as "resolve".
+      await checkEvidence(root, node.evidence);
+      if (!node.evidence.length) throw new Error(`Fact "${question}" has an answer but no evidence. Cite the file (and line) it comes from.`);
+      Object.assign(node, { status: "resolved-from-repo", answer: candidate.answer.trim(), answeredBy: "repo" });
+    } else if (!node.evidence.length && findEvidence) node.evidence = (await findEvidence(question).catch(() => [])).slice(0, 2);
     session.nodes.push(node);
     added.push(node);
   }
@@ -188,6 +195,16 @@ function cycle(nodes: DecisionNode[]): boolean {
   return nodes.some(node => visit(node.id));
 }
 
+async function checkEvidence(root: string, evidence: Evidence[]): Promise<void> {
+  for (const item of evidence) {
+    const relative = item.path.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (path.isAbsolute(relative) || relative.split("/").includes("..")) throw new Error(`Evidence must be a project-relative path: ${item.path}`);
+    let content: string;
+    try { content = await readFile(path.join(root, relative), "utf8"); } catch { throw new Error(`Evidence file not found: ${item.path}`); }
+    if (item.line !== undefined && (item.line < 1 || item.line > content.split("\n").length)) throw new Error(`Evidence line ${item.line} is outside ${item.path}.`);
+  }
+}
+
 /**
  * Records a fact answered from the repository. Every evidence file must exist and every cited line
  * must be inside it: a "the code says so" answer that cites nothing real is how grey areas survive.
@@ -198,13 +215,7 @@ export async function resolveFromRepo(root: string, slug: string, id: string, an
   if (!node) throw new Error(`No question "${id}".`);
   if (!answer.trim()) throw new Error("A resolved fact needs an answer.");
   if (!evidence.length) throw new Error("A fact answered from the repository needs at least one evidence file.");
-  for (const item of evidence) {
-    const relative = item.path.replace(/\\/g, "/").replace(/^\.\//, "");
-    if (path.isAbsolute(relative) || relative.split("/").includes("..")) throw new Error(`Evidence must be a project-relative path: ${item.path}`);
-    let content: string;
-    try { content = await readFile(path.join(root, relative), "utf8"); } catch { throw new Error(`Evidence file not found: ${item.path}`); }
-    if (item.line !== undefined && (item.line < 1 || item.line > content.split("\n").length)) throw new Error(`Evidence line ${item.line} is outside ${item.path}.`);
-  }
+  await checkEvidence(root, evidence);
   Object.assign(node, { status: "resolved-from-repo", answer: answer.trim(), answeredBy: "repo", evidence, reason: undefined });
   await saveSession(root, session);
   return session;
@@ -318,10 +329,10 @@ export function nextStep(session: SpecSession): NextStep {
   const readyToConfirm = !open.length && !cov.uncovered.length && !session.confirmedAt;
   let instruction: string;
   if (session.confirmedAt) instruction = "Confirmed. Write the spec from these decisions; do not re-ask them.";
-  else if (facts.length) instruction = "First answer the open facts from the repository (search, read, find_symbol/who_calls) and record each with action \"resolve\" and file:line evidence. Never ask the user a fact.";
-  else if (round.length) instruction = `Ask these ${round.length} question(s) in ONE AskUserQuestion call (as given: recommended option first), then record the answers with action "answer". Do not ask anything the repository can answer.`;
+  else if (facts.length) instruction = "First answer the open facts from the repository (search, read, find_symbol/who_calls) and record them with file:line evidence (action \"resolve\", or several at once as facts with answer + evidence in action \"add\"). Never ask the user a fact.";
+  else if (round.length) instruction = `Ask these ${round.length} question(s) in ONE AskUserQuestion call (as given: recommended option first), then record the answers with action "answer" (in the same call, add any follow-up questions and skip categories that do not apply). Do not ask anything the repository can answer.`;
   else if (open.length) instruction = "Open questions are waiting on prerequisites that are themselves open; settle those first.";
-  else if (cov.uncovered.length) instruction = `Coverage is incomplete: ${cov.uncovered.map(id => `${id} (${CATEGORIES[id]})`).join(", ")}. For each, add the questions this request raises (facts or decisions) with action "add", or mark the category not applicable with a reason using action "skip".`;
+  else if (cov.uncovered.length) instruction = `Coverage is incomplete: ${cov.uncovered.map(id => `${id} (${CATEGORIES[id]})`).join(", ")}. For each, add the questions this request raises (facts or decisions) with action "add", or mark the category not applicable with a reason using action "skip". Do it in one call: questions, facts with answer + evidence, and categories to skip together.`;
   else instruction = "Every category is settled. Show the summary to the user and ask for a final yes; on yes call action \"confirm\". On changes, record them with \"answer\" first.";
   return {
     slug: session.slug, round: session.round,

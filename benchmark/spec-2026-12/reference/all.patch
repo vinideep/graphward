@@ -48,7 +48,7 @@ index 88cf5ec..d50dbf7 100644
  // Verification
  // ---------------------------------------------------------------------------
 diff --git a/src/cli/app.ts b/src/cli/app.ts
-index 63aa1b8..f0fde5c 100644
+index 63aa1b8..731e899 100644
 --- a/src/cli/app.ts
 +++ b/src/cli/app.ts
 @@ -15,9 +15,9 @@ export { createPromptOverwrite };
@@ -63,25 +63,31 @@ index 63aa1b8..f0fde5c 100644
  
  interface Options {
    command: Command;
-@@ -40,6 +40,8 @@ interface Options {
+@@ -40,6 +40,11 @@ interface Options {
    positionals: string[];
    intent?: string;
    id?: string;
 +  history?: boolean;
 +  limit?: string;
++  kind?: string;
++  file?: string;
++  out?: string;
    full?: boolean;
    impactOnly?: boolean;
    transitive?: boolean;
-@@ -196,6 +198,8 @@ function parseArgs(args: string[]): Options {
+@@ -196,6 +201,11 @@ function parseArgs(args: string[]): Options {
    const positionals: string[] = [];
    let intent: string | undefined;
    let id: string | undefined;
 +  let history = false;
 +  let limit: string | undefined;
++  let kind: string | undefined;
++  let file: string | undefined;
++  let out: string | undefined;
    let full = false;
    let impactOnly = false;
    let transitive = false;
-@@ -266,6 +270,10 @@ function parseArgs(args: string[]): Options {
+@@ -266,6 +276,16 @@ function parseArgs(args: string[]): Options {
        intent = remaining[++index];
      } else if (arg.startsWith("--intent=")) {
        intent = arg.slice("--intent=".length);
@@ -89,10 +95,16 @@ index 63aa1b8..f0fde5c 100644
 +      history = true;
 +    } else if (arg === "--limit") {
 +      limit = remaining[++index];
++    } else if (arg === "--kind") {
++      kind = remaining[++index];
++    } else if (arg === "--file") {
++      file = remaining[++index];
++    } else if (arg === "--out") {
++      out = remaining[++index];
      } else if (arg === "--id") {
        id = remaining[++index];
      } else if (arg.startsWith("--id=")) {
-@@ -400,7 +408,7 @@ function parseArgs(args: string[]): Options {
+@@ -400,7 +420,7 @@ function parseArgs(args: string[]): Options {
        hookEvent = arg;
      } else if (command === "gate" && gateName === undefined) {
        gateName = arg;
@@ -101,16 +113,19 @@ index 63aa1b8..f0fde5c 100644
        positional = arg;
      } else if (command === "providers" && providerAction === undefined) {
        if (!["status", "install", "repair", "upgrade", "expose", "hide", "purge", "index"].includes(arg)) throw new Error(`Unknown providers action "${arg}".`);
-@@ -444,6 +452,8 @@ function parseArgs(args: string[]): Options {
+@@ -444,6 +464,11 @@ function parseArgs(args: string[]): Options {
      impactOnly,
      transitive,
      statement,
 +    history,
 +    limit,
++    kind,
++    file,
++    out,
      evidence,
      confidence,
      author,
-@@ -818,6 +828,22 @@ export async function main(): Promise<void> {
+@@ -818,6 +843,22 @@ export async function main(): Promise<void> {
      return;
    }
  
@@ -133,7 +148,7 @@ index 63aa1b8..f0fde5c 100644
    if (options.command === "verify") {
      const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV, VERIFY_ORIGIN_ENV } = await import("../verify/index.js");
      const { loadHookConfig } = await import("../hooks/index.js");
-@@ -934,6 +960,18 @@ export async function main(): Promise<void> {
+@@ -934,6 +975,18 @@ export async function main(): Promise<void> {
      return;
    }
  
@@ -152,7 +167,7 @@ index 63aa1b8..f0fde5c 100644
    if (options.command === "claims") {
      const claims = await import("../claims/index.js");
      const action = options.positional ?? "verify";
-@@ -957,6 +995,20 @@ export async function main(): Promise<void> {
+@@ -957,12 +1010,72 @@ export async function main(): Promise<void> {
          output.write(`${error instanceof Error ? error.message : String(error)}\n`);
          process.exitCode = 1;
        }
@@ -172,7 +187,62 @@ index 63aa1b8..f0fde5c 100644
 +      }
      } else if (action === "list") {
        const store = await claims.loadClaims(options.root);
-       if (options.json) output.write(`${JSON.stringify(store, null, 2)}\n`);
+-      if (options.json) output.write(`${JSON.stringify(store, null, 2)}\n`);
++      if (options.kind !== undefined && options.kind !== "asserted" && options.kind !== "derived") {
++        output.write(`--kind must be asserted or derived (got "${options.kind}").\n`);
++        process.exitCode = 2;
++        if (readline) readline.close();
++        return;
++      }
++      const filtered = options.kind !== undefined || options.author !== undefined || options.file !== undefined;
++      const matches = store.claims.filter((c) => (options.kind === undefined || claims.claimKind(c) === options.kind)
++        && (options.author === undefined || (c.author ?? "").toLowerCase() === options.author.toLowerCase())
++        && (options.file === undefined || c.evidence.some((e) => e.path === options.file)));
++      if (options.json) output.write(`${JSON.stringify({ ...store, claims: matches }, null, 2)}\n`);
++      else if (filtered && !matches.length) output.write("No claims match.\n");
+       else {
+-        output.write(`${store.claims.length} claim(s):\n`);
+-        for (const c of store.claims) output.write(`  ${c.id} [${c.kind ?? "asserted"}] ${c.statement}\n`);
++        output.write(filtered ? `${matches.length} of ${store.claims.length} claim(s):\n` : `${store.claims.length} claim(s):\n`);
++        for (const c of matches) output.write(`  ${c.id} [${c.kind ?? "asserted"}] ${c.statement}\n`);
++      }
++    } else if (action === "export") {
++      const store = await claims.loadClaims(options.root);
++      const label = (e: { path: string; lines?: [number, number] }) => e.lines ? `${e.path}:${e.lines[0]}-${e.lines[1]}` : e.path;
++      const groups: Array<[string, typeof store.claims]> = [["Asserted", store.claims.filter((c) => claims.claimKind(c) === "asserted")], ["Derived", store.claims.filter((c) => claims.claimKind(c) === "derived")]];
++      const lines = ["# Claims", ""];
++      if (!store.claims.length) lines.push("_No claims recorded._");
++      for (const [title, list] of groups) {
++        if (!list.length) continue;
++        lines.push(`## ${title}`, "");
++        for (const c of [...list].sort((a, b) => a.id.localeCompare(b.id))) lines.push(`- **${c.id}** ${c.statement} (${c.evidence.map((e) => `\`${label(e)}\``).join(", ")})`);
++        lines.push("");
++      }
++      const markdown = `${lines.join("\n").trimEnd()}\n`;
++      if (options.out) {
++        const { existsSync, writeFileSync } = await import("node:fs");
++        if (existsSync(options.out) && !options.force) { output.write(`${options.out} already exists; pass --force to overwrite it.\n`); process.exitCode = 1; }
++        else { writeFileSync(options.out, markdown); output.write(`Wrote ${store.claims.length} claim(s) to ${options.out}\n`); }
++      } else output.write(markdown);
++    } else if (action === "edit") {
++      if (!options.id || options.statement === undefined) {
++        output.write('claims edit requires --id CLM-0001 --statement "...".\n');
++        process.exitCode = 2;
++      } else {
++        const store = await claims.loadClaims(options.root);
++        const claim = store.claims.find((c) => c.id === options.id);
++        if (!claim) { output.write(`Claim ${options.id} not found.\n`); process.exitCode = 1; }
++        else if (claims.claimKind(claim) === "derived") { output.write(`Claim ${claim.id} is derived; it is regenerated by \`gw claims derive\` and cannot be edited.\n`); process.exitCode = 1; }
++        else if (!options.statement.trim()) { output.write("The statement cannot be empty.\n"); process.exitCode = 1; }
++        else {
++          claim.statement = options.statement.trim();
++          claim.confidence = "unknown";
++          await claims.writeClaims(options.root, store);
++          output.write(`Updated ${claim.id}\n`);
++        }
+       }
+     } else if (action === "derive") {
+       const { added, removed, total } = await claims.deriveClaims(options.root);
 diff --git a/src/config/check.ts b/src/config/check.ts
 new file mode 100644
 index 0000000..6659436
