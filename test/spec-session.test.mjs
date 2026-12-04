@@ -75,7 +75,7 @@ test('a session confirms only at full coverage; skipping needs a reason; decisio
   for (const category of Object.keys(CATEGORIES).filter(id => id !== 'scope')) await skip(root, slug, { category }, 'not-applicable', 'a rename has no such concern');
   step = nextStep(await loadSession(root, slug));
   assert.equal(step.readyToConfirm, true);
-  assert.match(step.summary, /Keep the old name as an alias\? → Yes, for one release \[you\]/);
+  assert.match(step.summary, /Keep the old name as an alias\? → Yes, for one release \[you, unverified\]/, 'no hook log here, so the answer is marked unverified');
   const confirmed = await confirmSession(root, slug);
   assert.ok(confirmed.confirmedAt);
   await assert.rejects(addQuestions(root, slug, [decision('scope', 'Another?', ['A', 'B'])]), /confirmed/);
@@ -108,4 +108,64 @@ test('the spec_session MCP tool runs a session end to end and attaches code evid
   assert.equal(answered.round, 1);
   assert.equal(answered.path, `docs/specs/${started.slug}/decisions.md`);
   await assert.rejects(call({ action: 'next' }), /needs the session slug/);
+});
+
+test('answers must come from the user: AskUserQuestion responses or quoted messages, never the agent', async t => {
+  const root = await project(t);
+  const { recordAskResponse, recordUserPrompt } = await import('../dist/spec/answers.js');
+  await recordUserPrompt(root, 's', 'Add a CSV export endpoint for quote requests'); // the log exists from the first prompt
+  const { slug } = await startSession(root, 'Add a CSV export endpoint for quote requests');
+  await addQuestions(root, slug, [decision('actors', 'Who may download the export?', ['Admins only', 'Any signed-in user'])]);
+  const asked = nextStep(await loadSession(root, slug)).ask[0];
+  // The agent picks the recommendation itself: rejected.
+  await assert.rejects(recordAnswers(root, slug, [{ id: asked.id, answer: 'Admins only' }]), /No answer from the user found/);
+  // The user picks an option through AskUserQuestion; the hook records it.
+  await recordAskResponse(root, 's', [asked], { answers: { [asked.question]: 'Any signed-in user' } });
+  let session = await recordAnswers(root, slug, [{ id: asked.id, answer: 'Admins only' }]);
+  let node = session.nodes.find(item => item.id === asked.id);
+  assert.equal(node.answer, 'Any signed-in user', "the user's pick wins over what the agent wrote");
+  assert.equal(node.verified, true);
+  // A plain-text answer is accepted only with a quote that appears in one of the user's messages.
+  await addQuestions(root, slug, [decision('data', 'Which columns go in the CSV?', ['All fields', 'A fixed subset'])]);
+  const columns = (await loadSession(root, slug)).nodes.at(-1).id;
+  await assert.rejects(recordAnswers(root, slug, [{ id: columns, answer: 'All fields', quote: 'all fields please' }]), /No answer from the user/);
+  await recordUserPrompt(root, 's', 'For the columns: all fields please, in table order.');
+  session = await recordAnswers(root, slug, [{ id: columns, answer: 'All fields, in table order', quote: 'all fields please' }]);
+  node = session.nodes.find(item => item.id === columns);
+  assert.equal(node.userSaid, 'all fields please');
+  // The final yes must also be the user's.
+  await skip(root, slug, { categories: Object.keys(CATEGORIES).filter(c => !['actors', 'data'].includes(c)) }, 'not-applicable', 'small export');
+  assert.equal(nextStep(await loadSession(root, slug)).readyToConfirm, true);
+  await assert.rejects(confirmSession(root, slug), /has not approved the summary/);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await recordUserPrompt(root, 's', 'Yes, looks right.');
+  assert.ok((await confirmSession(root, slug)).confirmedAt);
+});
+
+test('without a recorded log (a host without these hooks) answers are kept but marked unverified', async t => {
+  const root = await project(t);
+  const { slug } = await startSession(root, 'Add a CSV export endpoint');
+  await addQuestions(root, slug, [decision('actors', 'Who may download it?', ['Admins', 'Anyone'])]);
+  const session = await recordAnswers(root, slug, [{ id: 'q1', answer: 'Admins' }]);
+  assert.equal(session.nodes[0].verified, false);
+  assert.match((await import('../dist/spec/session.js')).summarize(session), /unverified/);
+});
+
+test('hooks record the user words and remind the first edit once when the questions were skipped', async t => {
+  const root = await project(t);
+  const { runHook } = await import('../dist/hooks/index.js');
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, 'src/claims.ts'), 'export const claims = [];\n');
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptTriage: 'auto', promptContext: 'off', taskGate: 'off' } }));
+  const prompt = await runHook('user-prompt-submit', root, { session_id: 's9', prompt: 'Add a `gw claims remove` command so I can delete claims I added by mistake.', cwd: root }, 'claude-code');
+  assert.match(JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext, /do not edit files yet/);
+  const { readUserWords } = await import('../dist/spec/answers.js');
+  assert.equal((await readUserWords(root)).at(-1).kind, 'prompt');
+  await runHook('post-tool-use', root, { session_id: 's9', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Remove by id?', options: [{ label: 'Yes' }] }] }, tool_response: { answers: { 'Remove by id?': 'Yes' } } }, 'claude-code');
+  assert.deepEqual((await readUserWords(root)).at(-1), { ...(await readUserWords(root)).at(-1), kind: 'ask', question: 'Remove by id?', answer: 'Yes' });
+  const edit = () => runHook('pre-tool-use', root, { session_id: 's9', tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/claims.ts') } }, 'claude-code');
+  const first = await edit();
+  assert.match(first.stdout, /no spec_session has been started/);
+  assert.doesNotMatch((await edit()).stdout ?? '', /no spec_session/, 'only once');
 });

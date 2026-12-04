@@ -1,6 +1,6 @@
 # Plan: accurate specs and tickets through grounded questioning
 
-Status: proposal, 2026-12-04. Nothing here is implemented yet.
+Status: implemented 2026-12-04 (Phases 1–6). See "Implementation status" at the end.
 
 ## Why this matters
 
@@ -179,3 +179,14 @@ Phase 5 (routing) was done first: planning and research requests are no longer r
 - [BMAD method concepts](https://www.mintlify.com/bmad-code-org/BMAD-METHOD/concepts)
 - [Taskmaster README](https://app.unpkg.com/task-master-ai@0.20.0/files/README-task-master.md)
 - [AskUserQuestion for spec-based development](https://www.atcyrus.com/stories/claude-code-ask-user-question-tool-guide)
+
+## Implementation status (2026-12-04)
+
+| Phase | Status |
+|---|---|
+| 5, routing | Done. Plan and research requests and follow-ups are routed correctly. New surfaces with no described behaviour, and "I'd like…" wishes, go to the spec lane. |
+| 1, grilling engine | Done: `spec_session` (start, add, resolve, answer, skip, next, confirm), `docs/specs/<slug>/decisions.json` and `.md`. Answers must match what the user said (AskUserQuestion responses or quoted messages, recorded by the hooks). Not done: deleting the overlapping question skills and the keyword patterns in `assessPromptClarity`. |
+| 2, coverage and graph questions | Done: 11 coverage categories, plus grounding on `start` and `ground` (importers and covering tests as facts; blast-radius, untested-code and glossary-conflict suggestions). Not done: detecting two conventions side by side. |
+| 3, spec and check | Done: `check` (EARS, vague words, TBD, decisions reflected, `file:line` citations, unmentioned consumers, required sections). Not done: offering ADRs. |
+| 4, tickets | Done: `tickets` (requirement ids, blocking links, likely files and tests from the graph, complexity, order, parallel-safe flag, traceability matrix checked by `check`). Not done: Stop reporting which requirements have passing tests, and GitHub issue sync. |
+| 6, measurement | Done: `benchmark/spec-2026-12/` with a simulated user, hidden briefs and hidden acceptance tests (3 scenarios, `selfcheck`). Not done: 6–8 scenarios, and the grilling-skill arm, which needs a local copy of that skill. |

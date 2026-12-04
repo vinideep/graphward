@@ -110,6 +110,9 @@ export function requestIntent(prompt: string): RequestIntent {
   // how…"), unless the same prompt also asks for the change itself. Checked before the leading
   // verb, which made "Build a plan for X" a code change.
   if (asksForPlan(text) && !coordinatedMutation) return "plan";
+  // "I'd like `gw verify --history` to show me past runs": a wish for new behaviour is a change
+  // request, even though "show me" alone would read as a question. "I'd like to know…" is not.
+  if (WISH.test(text) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(text)) return "mutate";
   // In an explicit implementation request, "read-only" can describe the product
   // (a read-only API/connection). A separate no-edit instruction is a conflict.
   if (mutation.test(text)) return forbidsEdits ? "ambiguous" : "mutate";
@@ -122,6 +125,9 @@ export function requestIntent(prompt: string): RequestIntent {
   if (/\b(?:let me know|get back to me|report back)\b[^.?!]*\b(?:how|what|which|whether|if|why)\b|\brecommend(?:ation)?s?\b[^.?!]*\b(?:approach|option|way|tool|design)s?\b/i.test(text)) return "read";
   return "ambiguous";
 }
+
+/** "I'd like…", "I want…", "it would be nice if…": the user describes something they want to exist. */
+const WISH = /^(?:i'?d like|i would like|i'?d love|i want|i need|we want|we'?d like|it would be (?:nice|great|good|useful|helpful))\b/i;
 
 /** The deliverable is a plan or proposal rather than a change to the code. */
 function asksForPlan(text: string): boolean {

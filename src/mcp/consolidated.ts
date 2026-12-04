@@ -279,14 +279,25 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
 
   registry.register({
     name: "spec_session",
-    description: "Grounded question session for a feature or vague request: a decision tree saved under docs/specs/<slug>/. Facts are answered from the repository (with checked file:line evidence), never asked; decisions are asked in rounds of up to four, recommended answer first, until every coverage category is settled. Actions: start, add, resolve, answer, skip, next, confirm.",
+    description: "Grounded question session for a feature or vague request: a decision tree saved under docs/specs/<slug>/. Facts are answered from the repository (with checked file:line evidence), never asked; decisions are asked in rounds of up to four, recommended answer first, until every coverage category is settled. Actions: start, add, resolve, answer, skip, next, confirm, ground, check, tickets. start also returns grounding from the code graph: facts (importers, covering tests) to use instead of asking, and suggested questions (blast radius, untested code, terms that name two things).",
     inputSchema: {
       type: "object",
       required: ["action"],
       additionalProperties: false,
       properties: {
         root: rootProperty,
-        action: { type: "string", enum: ["start", "add", "resolve", "answer", "skip", "next", "confirm"], description: "start {request, slug?} · add {slug, questions} · resolve {slug, id, answer, evidence} · answer {slug, answers} · skip {slug, id|category|categories, status, reason} · next {slug} · confirm {slug}. Every action returns the next step." },
+        action: { type: "string", enum: ["start", "add", "resolve", "answer", "skip", "next", "confirm", "ground", "check", "tickets"], description: "start {request, slug?} · add {slug, questions} · resolve {slug, id, answer, evidence} · answer {slug, answers} · skip {slug, id|category|categories, status, reason} · next {slug} · confirm {slug} · ground {slug, query?}: graph facts and suggested questions for the request (or query) · check {slug}: validate docs/specs/<slug>/spec.md against the decisions and the code · tickets {slug, tickets}: write traceable tickets for the spec. Every action returns the next step." },
+        query: { type: "string", description: "ground: what to look up instead of the request (e.g. a sub-feature)." },
+        tickets: {
+          type: "array",
+          description: "tickets: tracer-bullet slices of the spec, preparatory refactors first. Each names the REQ ids it delivers; GraphWard adds likely files, covering tests, complexity, order and a parallel-safe flag.",
+          items: { type: "object", required: ["title"], additionalProperties: false, properties: {
+            id: { type: "string" }, title: { type: "string" }, description: { type: "string" },
+            requirements: { type: "array", items: { type: "string" } }, blockedBy: { type: "array", items: { type: "string" } },
+            files: { type: "array", items: { type: "string" }, description: "Files it will touch, if known; otherwise found by retrieval." },
+            kind: { type: "string", enum: ["slice", "refactor"] },
+          } },
+        },
         slug: { type: "string", description: "Session id returned by start." },
         request: { type: "string", description: "start: the user's request, verbatim." },
         questions: {
@@ -311,7 +322,7 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
         id: { type: "string", description: "resolve/skip: question id." },
         answer: { type: "string", description: "resolve: the fact as found in the code." },
         evidence: { type: "array", description: "resolve: [{path, line?, note?}] project-relative; checked to exist.", items: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, line: { type: "number" }, note: { type: "string" } } } },
-        answers: { type: "array", description: "answer: [{id, answer}] with the user's full answer text, not an option letter.", items: { type: "object", required: ["id", "answer"], additionalProperties: false, properties: { id: { type: "string" }, answer: { type: "string" } } } },
+        answers: { type: "array", description: "answer: [{id, answer, quote?}] with the user's full answer text, not an option letter. Answers given through AskUserQuestion are matched to the user's response; for an answer the user wrote in chat, set quote to their exact words. Answers the user did not give are rejected.", items: { type: "object", required: ["id", "answer"], additionalProperties: false, properties: { id: { type: "string" }, answer: { type: "string" }, quote: { type: "string" } } } },
         category: { type: "string", description: "skip: mark a whole category not applicable." },
         categories: { type: "array", items: { type: "string" }, description: "skip: several categories at once, with one reason." },
         status: { type: "string", enum: ["not-applicable", "deferred"], description: "skip: deferred applies to a question only." },
@@ -326,11 +337,23 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
       // Evidence for a new decision: the two best retrieval hits, so the question can cite what the code does today.
       const findEvidence = async (question: string) => (await searchCodeContext(root, question, [], { topK: 2 })).chunks
         .map(chunk => ({ path: chunk.path, line: chunk.startLine, note: chunk.content.split("\n").find(line => line.trim())?.trim().slice(0, 80) }));
+      // Phase 2: the files retrieval finds for the request, then what the graph knows about them.
+      const ground = async (text: string) => {
+        const { groundRequest } = await import("../spec/grounding.js");
+        const chunks = (await searchCodeContext(root, text, [], { topK: 8 })).chunks;
+        return groundRequest(root, text, chunks.map(chunk => chunk.path));
+      };
       let session;
+      let grounding: Awaited<ReturnType<typeof ground>> | undefined;
       switch (args.action) {
+        case "ground":
+          session = await spec.loadSession(root, need());
+          grounding = await ground(typeof args.query === "string" && args.query.trim() ? args.query : session.request);
+          break;
         case "start":
           if (typeof args.request !== "string" || !args.request.trim()) throw new Error("start needs the user's request.");
           session = await spec.startSession(root, args.request, slug);
+          if (!session.nodes.length) grounding = await ground(session.request).catch(() => undefined);
           break;
         case "add": session = (await spec.addQuestions(root, need(), (args.questions ?? []) as never, findEvidence)).session; break;
         case "resolve": session = await spec.resolveFromRepo(root, need(), String(args.id ?? ""), String(args.answer ?? ""), (args.evidence ?? []) as never); break;
@@ -338,9 +361,24 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
         case "skip": session = await spec.skip(root, need(), { id: args.id as string | undefined, category: args.category as string | undefined, categories: args.categories as string[] | undefined }, (args.status ?? "not-applicable") as "not-applicable" | "deferred", String(args.reason ?? "")); break;
         case "next": session = await spec.loadSession(root, need()); break;
         case "confirm": session = await spec.confirmSession(root, need()); break;
+        case "check": {
+          const { checkSpec } = await import("../spec/check.js");
+          const report = await checkSpec(root, need());
+          return { slug, ...report, instruction: report.ok ? (report.trace ? "The spec and tickets agree. Deliver the tickets in order; parallel-safe ones can run side by side." : "The spec passes. For larger work, write tickets with action \"tickets\"; otherwise implement it.") : "Fix every error in spec.md (or settle it in the session), then run check again. Never weaken a requirement just to pass." };
+        }
+        case "tickets": {
+          const { writeTickets } = await import("../spec/tickets.js");
+          const findFiles = async (text: string) => (await searchCodeContext(root, text, [], { topK: 6 })).chunks.map(chunk => chunk.path);
+          const result = await writeTickets(root, need(), (args.tickets ?? []) as never, findFiles);
+          return { slug, path: `${spec.SPEC_DIR}/${slug}/tickets.md`, ...result, instruction: "Run action \"check\" to confirm every requirement maps to a ticket and a test, then deliver the tickets in order." };
+        }
         default: throw new Error(`Unknown action "${String(args.action)}".`);
       }
-      return { ...spec.nextStep(session), path: `${spec.SPEC_DIR}/${session.slug}/decisions.md`, ...(args.action === "start" && !session.nodes.length ? { categories: spec.CATEGORIES } : {}) };
+      return {
+        ...spec.nextStep(session), path: `${spec.SPEC_DIR}/${session.slug}/decisions.md`,
+        ...(args.action === "start" && !session.nodes.length ? { categories: spec.CATEGORIES } : {}),
+        ...(grounding ? { grounding: { ...grounding, use: "facts are already known from the code graph: use them, do not ask them. Add the suggested questions that apply to this request (action add, as given or adjusted); ignore the rest." } } : {}),
+      };
     },
   });
 

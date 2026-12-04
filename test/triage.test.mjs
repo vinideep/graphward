@@ -44,6 +44,17 @@ test('a follow-up that points back at the conversation is not sent to the clarif
   assert.equal(lane('Clean up the hooks code'), 'clarify', 'a fresh vague request is still clarified');
 });
 
+test('without a gate, a new command whose behaviour is not described gets a spec session', () => {
+  // Spec benchmark prompts (2026-12): naming the command and a file is not describing behaviour.
+  const ungated = prompt => triageRequest(prompt, [], { gateOff: true, autoApproveAll: true }).lane;
+  for (const prompt of ['Add a `gw claims remove` command so I can delete claims I added by mistake.', "I'd like `gw verify --history` to show me past verification runs.", "Add a `gw config check` command that tells me what's wrong with my gw.config.json."]) assert.equal(ungated(prompt), 'spec', prompt);
+  // A described flag or a detailed request still goes straight to work; a wish to know is a question.
+  assert.equal(ungated('Add a --fail-on-stale flag to the freshness command so it exits with status 2'), 'direct');
+  assert.equal(ungated('Add a --verbose flag to gw map that prints the node count'), 'direct');
+  assert.equal(ungated('Add a `gw prune --dry-run` command that lists the records it would delete, exits 0 when nothing would be deleted, and never deletes anything'), 'direct');
+  assert.equal(ungated("I'd like to know how the Stop hook decides to block"), 'answer');
+});
+
 test('concrete fixes and chores go direct; a chore naming its file is trivial', () => {
   const bug = triageRequest('Bug report: running `gw freshness` on a project whose only problem is an uncited document reports "Block implementation". Please find the cause and fix it.');
   assert.equal(bug.lane, 'direct');

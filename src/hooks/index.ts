@@ -836,6 +836,8 @@ interface SessionState {
   stopBlock?: string;
   /** Hosts without a prompt-submit event: digest of the last prompt already observed from a tool event. */
   observedPrompt?: string;
+  /** Set when triage sent the latest prompt to the spec/clarify lane; the first edit is reminded once. */
+  specPending?: { at: string; lane: string };
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
@@ -975,10 +977,33 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       unavailableValidation: parsed.unavailableValidation,
       stopBlock: typeof parsed.stopBlock === "string" ? parsed.stopBlock : undefined,
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
+      specPending: parsed.specPending && typeof parsed.specPending.at === "string" ? parsed.specPending : undefined,
     };
   } catch {
     return { changedFiles: [], validationCommands: [] };
   }
+}
+
+/**
+ * Once per request: the first source edit after a prompt triaged as an underspecified feature, when
+ * no spec session was started or updated since. A note, never a block (no approval gate).
+ */
+async function specReminder(root: string, input: HookInput): Promise<string | undefined> {
+  if (!input.session_id) return undefined;
+  const state = await readState(root, input);
+  const pending = state.specPending;
+  if (!pending) return undefined;
+  await writeState(root, input, { ...state, specPending: undefined });
+  const { SPEC_DIR } = await import("../spec/session.js");
+  const { readdir } = await import("node:fs/promises");
+  let started = false;
+  try {
+    for (const slug of await readdir(path.join(root, SPEC_DIR))) {
+      try { if ((await stat(path.join(root, SPEC_DIR, slug, "decisions.json"))).mtime.toISOString() >= pending.at) { started = true; break; } } catch { /* not a session */ }
+    }
+  } catch { /* no specs yet */ }
+  if (started) return undefined;
+  return `GraphWard: this is the first edit for a request triaged as ${pending.lane === "spec" ? "a feature it does not fully specify" : "underspecified"}, and no spec_session has been started. Unless the user said to proceed without questions, stop editing and settle the open decisions with the user first (spec_session start → add → next → AskUserQuestion), then continue.`;
 }
 
 async function writeState(root: string, input: HookInput, state: SessionState): Promise<void> {
@@ -1174,10 +1199,12 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   // Per-edit "documentation is stale" notes repeated five lines on every edit and the agent
   // learned to ignore them. Only strict mode (blockStaleEdits) still checks freshness here.
   if (!config.blockStaleEdits) {
-    if (config.editContext === "off") return ALLOW;
+    const reminder = await specReminder(root, input).catch(() => undefined);
+    if (config.editContext === "off") return reminder ? context(reminder) : ALLOW;
     const { editContextFor } = await import("./edit-context.js");
     const note = await editContextFor(root, rel, sessionId(input)).catch(() => undefined);
-    return note ? context(note) : ALLOW;
+    const message = [reminder, note].filter(Boolean).join("\n\n");
+    return message ? context(message) : ALLOW;
   }
 
   // Non-strict mode only reports documents describing this file, so only score those;
@@ -1585,6 +1612,10 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           const identity = await unavailableIdentity(root, input, config, host);
           if (identity) { const state = await readState(root, input); state.unavailableValidation = {identity, quote:input.prompt,host,recordedAt:new Date().toISOString()}; await writeState(root, input, state); }
         }
+        if (host === "claude-code" && typeof input.prompt === "string") {
+          const { recordUserPrompt } = await import("../spec/answers.js");
+          await recordUserPrompt(root, input.session_id, input.prompt).catch(() => undefined);
+        }
         const confirmedNote = observed.confirmed ? `GraphWard scope confirmed for task ${"taskId" in observed ? observed.taskId : ""}. Prepare current context before implementation.` : "";
         const promptText = typeof input.prompt === "string" ? input.prompt : "";
         const pack = config.promptContext === "auto" && promptText ? await promptContextFor(root, promptText, config) : undefined;
@@ -1598,6 +1629,12 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             const gate = await taskGateMode(root);
             const triage = triageRequest(promptText, pack?.pointers ?? [], { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" });
             guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
+            // Remembered so the first edit can point out that the questions were skipped.
+            if (input.session_id) {
+              const state = await readState(root, input);
+              const pending = triage.lane === "spec" || triage.lane === "clarify" ? { at: new Date().toISOString(), lane: triage.lane } : undefined;
+              if (pending || state.specPending) await writeState(root, input, { ...state, specPending: pending });
+            }
             if (triage.trivial) packText = undefined; // the request already names its target
           }
         }
@@ -1620,6 +1657,10 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         decision = await onPreToolUse(root, input, config, host); break;
       }
       case "post-tool-use": {
+        if (input.tool_name === 'AskUserQuestion' && host === 'claude-code') {
+          const { recordAskResponse } = await import("../spec/answers.js");
+          await recordAskResponse(root, input.session_id, input.tool_input?.questions, input.tool_response, input.tool_input).catch(() => 0);
+        }
         const confirmation = input.tool_name === 'AskUserQuestion' ? await observeNativeQuestionResponse(root, host, input.session_id ?? '', input.tool_input?.questions, input.tool_response) : { confirmed: false };
         decision = confirmation.confirmed ? context('GraphWard requirements confirmed by native user response. Prepare current implementation context.') : await onPostToolUse(root, input, host); break;
       }

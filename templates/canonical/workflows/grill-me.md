@@ -9,7 +9,7 @@ Interview the user about a plan until nothing is left to assumption. Use the `sp
 
 ## Procedure
 
-1. **Start.** Call `spec_session` with `action: "start"` and the plan or request verbatim. If a session with that slug exists, it resumes.
+1. **Start.** Call `spec_session` with `action: "start"` and the plan or request verbatim. If a session with that slug exists, it resumes. A new session comes with `grounding` from the code graph: facts (who imports the code, which tests cover it) to use instead of asking, and suggested questions (blast radius, untested code, terms that name two things). Add the suggestions that apply.
 2. **Explore before asking.** Read the plan, then the code it touches: `get_engineering_context`, `who_calls`, `find_symbol` and reading files. You are looking for what the code already decides.
 3. **Propose candidate questions** with `action: "add"`, covering the areas the plan raises: scope, actors, behaviour, data, interfaces, failure, quality, integrations, operations, terminology, done. For each, consider edge cases, failure and rollback, blast radius (callers, API consumers), non-functional limits, and whether a simpler version gives most of the value.
    - `kind: "fact"` when the code can answer it. Answer it yourself and record it with `action: "resolve"` and `file:line` evidence. **Never ask the user a fact.**

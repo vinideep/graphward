@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { matchUserAnswer, readUserWords } from "./answers.js";
 
 /**
  * Grounded question sessions (docs/plans/2026-12-specs-and-clarification.md).
@@ -56,6 +57,11 @@ export interface DecisionNode {
   status: NodeStatus;
   answer?: string;
   answeredBy?: "user" | "repo";
+  /** The user's own words this answer rests on (an AskUserQuestion pick or a quoted message). */
+  userSaid?: string;
+  /** False when the host records no user responses, so the answer could not be checked. */
+  verified?: boolean;
+  answeredAt?: string;
   reason?: string;
   round?: number;
 }
@@ -204,16 +210,31 @@ export async function resolveFromRepo(root: string, slug: string, id: string, an
   return session;
 }
 
-/** Records the user's answers from one round of questions. */
-export async function recordAnswers(root: string, slug: string, answers: Array<{ id: string; answer: string }>): Promise<SpecSession> {
+/**
+ * Records the user's answers from one round of questions. Where the hooks record what the user
+ * said (Claude Code), each answer must match an AskUserQuestion response to that question or quote
+ * the user's own message: the agent cannot answer for the user.
+ */
+export async function recordAnswers(root: string, slug: string, answers: Array<{ id: string; answer: string; quote?: string }>): Promise<SpecSession> {
   const session = await loadSession(root, slug);
-  session.round += 1;
-  for (const { id, answer } of answers) {
+  const words = await readUserWords(root, session.createdAt);
+  const now = new Date().toISOString();
+  const unmatched: string[] = [];
+  const updates: Array<[DecisionNode, Partial<DecisionNode>]> = [];
+  for (const { id, answer, quote } of answers) {
     const node = session.nodes.find(item => item.id === id);
     if (!node) throw new Error(`No question "${id}".`);
-    if (!answer?.trim()) throw new Error(`Empty answer for "${id}".`);
-    Object.assign(node, { status: "answered", answer: answer.trim(), answeredBy: "user", round: session.round, reason: undefined });
+    if (!answer?.trim() && !quote?.trim()) throw new Error(`Empty answer for "${id}".`);
+    if (!words) { updates.push([node, { answer: answer.trim(), verified: false }]); continue; }
+    const checked = matchUserAnswer(words, node.question, answer ?? "", quote);
+    if (!checked) { unmatched.push(id); continue; }
+    updates.push([node, { answer: checked.answer, userSaid: checked.userSaid, verified: true }]);
   }
+  if (unmatched.length) {
+    throw new Error(`No answer from the user found for ${unmatched.join(", ")}. Ask through AskUserQuestion (the question text as "next" returns it), or pass quote with the user's exact words from their message. Never answer for the user; if they said to use your judgement, record that with their words as the quote.`);
+  }
+  session.round += 1;
+  for (const [node, update] of updates) Object.assign(node, { status: "answered", answeredBy: "user", round: session.round, answeredAt: now, reason: undefined, ...update });
   await saveSession(root, session);
   return session;
 }
@@ -318,6 +339,10 @@ export async function confirmSession(root: string, slug: string): Promise<SpecSe
   const step = nextStep(session);
   if (session.confirmedAt) return session;
   if (!step.readyToConfirm) throw new Error(`Not ready to confirm: ${step.instruction}`);
+  // The final yes must come from the user too: some response of theirs after the last answer.
+  const words = await readUserWords(root, session.createdAt);
+  const lastAnswer = session.nodes.map(node => node.answeredAt ?? "").sort().at(-1) || session.createdAt;
+  if (words && !words.some(entry => entry.at > lastAnswer)) throw new Error("The user has not approved the summary yet. Show it and ask for a final yes (AskUserQuestion or in chat); confirm after they reply.");
   session.confirmedAt = new Date().toISOString();
   await saveSession(root, session);
   return session;
@@ -331,7 +356,7 @@ export function summarize(session: SpecSession): string {
     const nodes = session.nodes.filter(node => node.category === category);
     if (state.status === "not-applicable") { lines.push(`${CATEGORIES[category]}: not applicable (${state.reason})`); continue; }
     for (const node of nodes) {
-      const by = node.answeredBy === "repo" ? ` [from code: ${node.evidence.map(item => `${item.path}${item.line ? `:${item.line}` : ""}`).join(", ")}]` : node.answeredBy === "user" ? " [you]" : "";
+      const by = node.answeredBy === "repo" ? ` [from code: ${node.evidence.map(item => `${item.path}${item.line ? `:${item.line}` : ""}`).join(", ")}]` : node.answeredBy === "user" ? (node.verified === false ? " [you, unverified]" : " [you]") : "";
       const value = node.answer ?? `${node.status} (${node.reason ?? "no reason"})`;
       lines.push(`${CATEGORIES[category]}: ${node.question} → ${value}${by}`);
     }

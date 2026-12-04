@@ -53,7 +53,24 @@ const ANCHORS: Array<[RegExp, string]> = [
 const TARGET_ANCHORS = new Set(["file path", "code span", "quoted text", "CLI flag", "identifier"]);
 const VAGUE_TERMS = /\b(?:improve|improvements?|better|enhance|optimi[sz]e|clean(?:\s|-)?up|tidy(?: up)?|polish|modernize|nicer|cleaner|faster|slicker|rework|revamp|overhaul|sort out|fix (?:the |all |some )?(?:issues|problems|bugs|stuff|things)|make (?:it|this|things) work|do something|refactor (?:the )?(?:code|codebase|project|module|everything))\b/gi;
 /** The grounded question loop, shared by the spec and clarify lanes. */
-const SPEC_SESSION_STEPS = "start (the request verbatim) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
+/** The request adds a new command, endpoint, page or similar surface, which carries many decisions of its own. */
+const NEW_SURFACE = /\b(?:add|create|build|implement|introduce|ship)\s+(?:(?:a|an|the|new|some)\s+)*(?:`[^`]+`\s+|[\w.-]+\s+){0,3}?(?:command|subcommand|endpoint|route|page|screen|view|api|tool|integration|report|dashboard|export|import|workflow|service|feature)s?\b/i;
+const WISH_FOR_SURFACE = /^(?:i'?d like|i would like|i'?d love|i want|we want|we'?d like|it would be (?:nice|great|good|useful|helpful))\b/i;
+
+/**
+ * How much observable behaviour the request pins down: numbers, quoted values, conditions and
+ * obligations. A new surface named with no such detail ("add a `gw config check` command that
+ * tells me what's wrong") leaves its real decisions (inputs, output, errors, limits) to a guess.
+ */
+function behaviourDetail(text: string): number {
+  const quoted = (text.match(/"[^"]{1,80}"|“[^”]{1,80}”/g) ?? []).length;
+  const numbers = (text.replace(/`[^`]*`/g, " ").match(/\b\d+(?:\.\d+)?\b/g) ?? []).length;
+  const conditions = (text.match(/\b(?:when|whenever|if|unless|otherwise|instead of|only)\b/gi) ?? []).length;
+  const obligations = (text.match(/\b(?:must|shall|should|never|always)\b/gi) ?? []).length;
+  return quoted + numbers + conditions + obligations;
+}
+
+const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
@@ -136,8 +153,10 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   const concrete = concreteChangeKind(text) !== undefined;
   // A new feature with no concrete target or stated behaviour leaves its real decisions open
   // (who, limits, failure handling, compatibility). Without a task gate nothing else asks them.
-  if (kind === "feature" && !concrete && (options.gateOff || options.autoApproveAll)) {
-    reasons.push("new feature that the request does not fully specify");
+  const openSurface = (NEW_SURFACE.test(text) || WISH_FOR_SURFACE.test(text)) && behaviourDetail(text) < 3;
+  // Only without a gate: under hooks.taskGate = "auto" the user chose "my request approves it".
+  if (kind === "feature" && (!concrete || openSurface) && options.gateOff) {
+    reasons.push(openSurface && concrete ? "new command or surface whose behaviour the request does not describe" : "new feature that the request does not fully specify");
     return { ...base, lane: "spec", kind, reasons, concrete };
   }
   if (options.autoApproveAll) {
@@ -193,9 +212,9 @@ export function triageInstruction(triage: Triage, session: { host: string; sessi
       return `GraphWard triage: concrete ${triage.kind}${triage.anchors.length ? ` (${triage.anchors.slice(0, 3).join(", ")})` : ""}. Make the change directly; GraphWard scopes it from this request and verifies the affected tests when you finish. No proposal or verification command is needed: run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
     case "spec":
       return [
-        `GraphWard triage: new feature that the request does not fully specify (${triage.reasons.join("; ")}). Before editing, settle its decisions with the spec_session tool:`,
+        `GraphWard triage: do not edit files yet. This is a new feature the request does not fully specify (${triage.reasons.join("; ")}). The user has not said how it should behave (inputs, output, errors, limits, edge cases); guessing those is how a feature gets built twice. Settle them with the user through the spec_session tool:`,
         SPEC_SESSION_STEPS,
-        "Then build it from the confirmed decisions in this same turn.",
+        "Only after the user's final yes, build it from the confirmed decisions in this same turn. Skip the questions only if the user said not to ask.",
       ].join("\n");
     case "clarify":
       return [

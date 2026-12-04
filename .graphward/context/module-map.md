@@ -2,7 +2,7 @@
 
 <!-- Generated from the dependency graph with every graph build; do not edit. -->
 (evidence: .graphward/graph/dependency-graph.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=94a4e7336662826664d91fb925650edad2f6c84938ec5de61d46cd96429b36fb -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=e55f0d7361f277b08d1de27cb280285394f58a7d72d65a91b1614f2bab07f7ae -->
 
 149 source modules. Purpose is the first sentence of each file's leading comment; importers exclude tests.
 
@@ -114,10 +114,10 @@
 
 ## src/graph/
 - `calibration.ts` (0 importers; tests: `test/calibration-and-eval.test.mjs`; exports EmpiricalCalibrationModel)
-- `index.ts` (21 importers; tests: `test/accuracy.test.mjs`, `test/affected-verification.test.mjs` +26; exports graphNeedsRebuild, graphWorkspaceState, ensureFreshGraph, findSymbol +2)
+- `index.ts` (21 importers; tests: `test/accuracy.test.mjs`, `test/affected-verification.test.mjs` +27; exports graphNeedsRebuild, graphWorkspaceState, ensureFreshGraph, findSymbol +2)
 - `partitioning.ts` (3 importers; tests: `test/audit-graph-repairs.test.mjs`, `test/partitioning-and-scip.test.mjs`; exports HierarchicalGraphPartitioner)
 - `provider-evidence.ts` (1 importer; tests: `test/graphify-evidence.test.mjs`, `test/provider-context-reliability.test.mjs`)
-- `schema.ts` (34 importers; tests: `test/calibration-and-eval.test.mjs`, `test/evidence-schema.test.mjs`; exports calculateCalibratedConfidence, generateWhyExplanation)
+- `schema.ts` (34 importers; tests: `src/spec/check.ts`, `src/spec/grounding.ts` +3; exports calculateCalibratedConfidence, generateWhyExplanation)
 - `symbol-identity.ts` (25 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/language-parsers.test.mjs` +1; exports computeSignatureHash, computeDeclarationHash, inferLanguageFromPath, getOverloadQualifiedName +5)
 - `trust.ts` (7 importers; exports factualEdge, nodeSourcePath)
 
@@ -135,9 +135,9 @@
 - `typescript-compiler.ts` (5 importers; tests: `test/typescript-compiler.test.mjs`; exports owningConfig, loadTypeScriptCompiler, discoverTsConfigs, TypeScriptCompilerResolver)
 
 ## src/hooks/
-- `edit-context.ts` — Pre-edit context: the first time a session edits a source file, tell the agent which modules import it and which tests… (1 importer; tests: `test/edit-context.test.mjs`; exports editNeighbourhood, editContextFor)
+- `edit-context.ts` — Pre-edit context: the first time a session edits a source file, tell the agent which modules import it and which tests… (1 importer; tests: `src/spec/check.ts`, `src/spec/grounding.ts` +2; exports editNeighbourhood, editContextFor)
 - `git-sync.ts` (0 importers)
-- `index.ts` — Hook engine — turns the prose "safety gates" and "environmental backpressure" promises into enforced, deterministic beh… (4 importers; tests: `test/affected-verification.test.mjs`, `test/antigravity-prompt.test.mjs` +17; exports hookCommand, claudeCodeHookSettings, cursorHookSettings, antigravityHookSettings +7)
+- `index.ts` — Hook engine — turns the prose "safety gates" and "environmental backpressure" promises into enforced, deterministic beh… (4 importers; tests: `test/affected-verification.test.mjs`, `test/antigravity-prompt.test.mjs` +18; exports hookCommand, claudeCodeHookSettings, cursorHookSettings, antigravityHookSettings +7)
 
 ## src/installer/
 - `blocks.ts` (3 importers)
@@ -157,7 +157,7 @@
 ## src/mcp/
 - `cli.ts` (0 importers)
 - `compact-report.ts` — MCP responses for validate_change / sync_engineering_knowledge used to carry every verified claim and every gate findin… (1 importer; tests: `test/benchmark-friction-fixes.test.mjs`, `test/task-contract-reliability.test.mjs`; exports compactUnknowns)
-- `consolidated.ts` (2 importers; tests: `test/antigravity-prompt.test.mjs`, `test/audit-authority-regression.test.mjs` +10)
+- `consolidated.ts` (2 importers; tests: `test/antigravity-prompt.test.mjs`, `test/audit-authority-regression.test.mjs` +11)
 - `index.ts` (3 importers; tests: `test/json-merge.test.mjs`, `test/launcher-reliability.test.mjs` +1; exports mcpServerRegistration)
 - `registry.ts` (1 importer; tests: `test/mcp-registry.test.mjs`)
 - `shaper.ts` (2 importers; tests: `test/accuracy.test.mjs`, `test/token-budget.test.mjs`; exports fit, shape, terseNode)
@@ -231,7 +231,7 @@
 
 ## src/verify/
 - `git-paths.ts` — Parse git status --porcelain=v1 -z. (3 importers; tests: `test/launcher-reliability.test.mjs`; exports parseGitStatusPaths)
-- `impact.ts` (2 importers; tests: `test/affected-verification.test.mjs`, `test/stop-loop.test.mjs` +1; exports selectAffectedTests)
+- `impact.ts` (2 importers; tests: `src/spec/grounding.ts`, `src/spec/tickets.ts` +3; exports selectAffectedTests)
 - `index.ts` — Verification receipts. (8 importers; tests: `test/affected-verification.test.mjs`, `test/audit-authority-regression.test.mjs` +8; exports isGitWorkTree, detectCheckCommands, affectedTestCommand, checkSpecificationHash +11)
 - `progress.ts` — What an interrupted or still-running verification leaves behind: a marker naming the live process and the bytes it is c… (1 importer; exports runningVerification, markRunning, passedChecks)
 - `trivial-change.ts` — Comment- and blank-line-only changes cannot change behaviour, so the Stop hook does not build and run tests for them (a… (1 importer; tests: `test/trivial-change.test.mjs`; exports stripComments, commentOnlyChanges)
