@@ -9,11 +9,11 @@ Use the `backlog-decomposition-engine` capability to turn a high-level initiativ
 
 ## Input
 
-Analyze the user-supplied initiative: a product brief, epic-sized request, or large feature description. If the intent, personas, or success criteria are ambiguous, ask focused questions or run discovery before decomposing — never assume.
+Analyze the user-supplied initiative: a product brief, epic-sized request, or large feature description. If the intent, personas, or success criteria are ambiguous, settle them through a `spec_session` before decomposing — never assume.
 
 ## Pipeline
 
-1. **Clarify Scope** — If the initiative description is vague or missing key decisions (target users, excluded scope, phasing, integration boundaries), use `question-file-engine` to prompt structured clarification questions interactively in the IDE chat via the `ask_question` tool. Wait for user responses before decomposing.
+1. **Clarify Scope** — If the initiative has no confirmed spec under `docs/specs/`, run a `spec_session` first (as in `/scope-requirement`): facts are answered from the code with evidence, decisions are asked in rounds of up to four with a recommended answer, and every area is settled or marked not applicable before you decompose. If the `spec_session` tool is unavailable, fall back to `question-file-engine`.
 2. **Read Intelligence** — Consult `.graphward/knowledge-base/`, `.graphward/graph/`, `.graphward/memory/`, and existing `.graphward/aidlc/` artifacts.
 3. **Decompose** — Run `backlog-decomposition-engine` to frame epics, slice features, and cut tickets with stable IDs (`EPIC-XXX`, `FEAT-XXX`, `TKT-XXX`).
 4. **Write Backlog** — Create artifacts under `.graphward/aidlc/agile/backlog/`: `backlog-index.md`, `epics/`, `features/`, `tickets/`, and `dependency-graph.md`. Keep `agile/product-backlog.md` and `execution-plan.md` consistent.

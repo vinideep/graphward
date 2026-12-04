@@ -84,7 +84,9 @@ test('the prompt hook adds the lane instruction; triage off adds none', async t 
     return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
   };
   const grounded = await context({ promptTriage: 'auto', promptContext: 'auto' }, 'Make the freshness drift decision better');
-  assert.match(grounded, /underspecified[\s\S]*AskUserQuestion[\s\S]*1\. Which part should change\? Options: src\/freshness\.ts/);
+  assert.match(grounded, /underspecified[\s\S]*spec_session[\s\S]*1\. Which part should change\? Options: src\/freshness\.ts[\s\S]*ONE AskUserQuestion call/);
+  // A new feature the prompt does not specify gets a full question session; a fully specified one stays direct.
+  assert.match(await context({ promptTriage: 'auto' }, 'Add a CSV export for quote requests'), /new feature that the request does not fully specify[\s\S]*spec_session[\s\S]*never ask it/);
   assert.match(await context({ promptTriage: 'auto' }, 'Make the freshness drift decision better'), /1\. Which file, command or component should change\?/, 'without retrieval the question stays open-ended');
   assert.match(await context({ promptTriage: 'auto' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /Make the change directly. Run only/, 'no task gate by default: no proposal or approval');
   assert.match(await context({ promptTriage: 'auto', taskGate: 'confirm' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /sessionId s1/);

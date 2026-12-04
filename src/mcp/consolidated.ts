@@ -278,6 +278,73 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
   });
 
   registry.register({
+    name: "spec_session",
+    description: "Grounded question session for a feature or vague request: a decision tree saved under docs/specs/<slug>/. Facts are answered from the repository (with checked file:line evidence), never asked; decisions are asked in rounds of up to four, recommended answer first, until every coverage category is settled. Actions: start, add, resolve, answer, skip, next, confirm.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      additionalProperties: false,
+      properties: {
+        root: rootProperty,
+        action: { type: "string", enum: ["start", "add", "resolve", "answer", "skip", "next", "confirm"], description: "start {request, slug?} · add {slug, questions} · resolve {slug, id, answer, evidence} · answer {slug, answers} · skip {slug, id|category|categories, status, reason} · next {slug} · confirm {slug}. Every action returns the next step." },
+        slug: { type: "string", description: "Session id returned by start." },
+        request: { type: "string", description: "start: the user's request, verbatim." },
+        questions: {
+          type: "array",
+          description: "add: candidate questions. kind \"fact\" = the repository can answer it (you resolve it, never ask); kind \"decision\" = only the user can (2–4 options, recommended index). category is one of scope, actors, behaviour, data, interfaces, failure, quality, integrations, operations, terminology, done. dependsOn lists ids that must be settled first.",
+          items: {
+            type: "object",
+            required: ["category", "kind", "question"],
+            additionalProperties: false,
+            properties: {
+              id: { type: "string" },
+              category: { type: "string" },
+              kind: { type: "string", enum: ["fact", "decision"] },
+              question: { type: "string" },
+              why: { type: "string" },
+              dependsOn: { type: "array", items: { type: "string" } },
+              options: { type: "array", items: { type: "string" } },
+              recommended: { type: "number" },
+            },
+          },
+        },
+        id: { type: "string", description: "resolve/skip: question id." },
+        answer: { type: "string", description: "resolve: the fact as found in the code." },
+        evidence: { type: "array", description: "resolve: [{path, line?, note?}] project-relative; checked to exist.", items: { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, line: { type: "number" }, note: { type: "string" } } } },
+        answers: { type: "array", description: "answer: [{id, answer}] with the user's full answer text, not an option letter.", items: { type: "object", required: ["id", "answer"], additionalProperties: false, properties: { id: { type: "string" }, answer: { type: "string" } } } },
+        category: { type: "string", description: "skip: mark a whole category not applicable." },
+        categories: { type: "array", items: { type: "string" }, description: "skip: several categories at once, with one reason." },
+        status: { type: "string", enum: ["not-applicable", "deferred"], description: "skip: deferred applies to a question only." },
+        reason: { type: "string", description: "skip: why (shown in the summary)." },
+      },
+    },
+    handler: async (args) => {
+      const root = rootOf(args, projectRoot);
+      const spec = await import("../spec/session.js");
+      const slug = args.slug as string | undefined;
+      const need = () => { if (!slug) throw new Error(`Action "${args.action}" needs the session slug returned by start.`); return slug; };
+      // Evidence for a new decision: the two best retrieval hits, so the question can cite what the code does today.
+      const findEvidence = async (question: string) => (await searchCodeContext(root, question, [], { topK: 2 })).chunks
+        .map(chunk => ({ path: chunk.path, line: chunk.startLine, note: chunk.content.split("\n").find(line => line.trim())?.trim().slice(0, 80) }));
+      let session;
+      switch (args.action) {
+        case "start":
+          if (typeof args.request !== "string" || !args.request.trim()) throw new Error("start needs the user's request.");
+          session = await spec.startSession(root, args.request, slug);
+          break;
+        case "add": session = (await spec.addQuestions(root, need(), (args.questions ?? []) as never, findEvidence)).session; break;
+        case "resolve": session = await spec.resolveFromRepo(root, need(), String(args.id ?? ""), String(args.answer ?? ""), (args.evidence ?? []) as never); break;
+        case "answer": session = await spec.recordAnswers(root, need(), (args.answers ?? []) as never); break;
+        case "skip": session = await spec.skip(root, need(), { id: args.id as string | undefined, category: args.category as string | undefined, categories: args.categories as string[] | undefined }, (args.status ?? "not-applicable") as "not-applicable" | "deferred", String(args.reason ?? "")); break;
+        case "next": session = await spec.loadSession(root, need()); break;
+        case "confirm": session = await spec.confirmSession(root, need()); break;
+        default: throw new Error(`Unknown action "${String(args.action)}".`);
+      }
+      return { ...spec.nextStep(session), path: `${spec.SPEC_DIR}/${session.slug}/decisions.md`, ...(args.action === "start" && !session.nodes.length ? { categories: spec.CATEGORIES } : {}) };
+    },
+  });
+
+  registry.register({
     name: "check_aidlc_gate",
     description: "AI-DLC Lifecycle Gate Checker: Programmatically validates whether the repository satisfies objective criteria to exit the current phase (discovery, inception, construction, operations).",
     inputSchema: {

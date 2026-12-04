@@ -3,10 +3,10 @@
 <!-- Generated deterministically from the dependency graph. ~500-token orientation digest. -->
 <!-- freshness derives from the current graph and package manifest evidence below. -->
 (evidence: .graphward/graph/dependency-graph.json, package.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=aabd86a5e455e9b35525db56845edd66d76723834a9c48a87d3f0b72a1b55d6d package.json=b159a5678abea01d506b9eb642418264d28f4d7b925ce9fb08044bef3ddf0d24 -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=94a4e7336662826664d91fb925650edad2f6c84938ec5de61d46cd96429b36fb package.json=b159a5678abea01d506b9eb642418264d28f4d7b925ce9fb08044bef3ddf0d24 -->
 
-- **Scale**: 254 source modules, 1670 symbols, 13 external packages, 6757 edges.
-- **Languages**: TypeScript (145), JavaScript (109).
+- **Scale**: 256 source modules, 1689 symbols, 13 external packages, 6767 edges.
+- **Languages**: TypeScript (146), JavaScript (110).
 - **Entry points**: bin `graphward`: `./dist/cli/index.js`; bin `gw-mcp`: `./dist/mcp/cli.js`; bin `gw`: `./dist/cli/index.js`.
 
 ## Most depended-on modules
@@ -20,7 +20,7 @@ These are the load-bearing files — changes here ripple widest.
 - `src/evidence/index` (20 importers)
 - `src/runtime/invocation` (19 importers)
 - `src/gates/index` (19 importers)
-- `src/templates` (17 importers)
+- `src/verify/index` (17 importers)
 
 ## Hotspots (highest churn, last 90 days)
 - `src/cli/index.ts` (40 changes/90d)
@@ -29,11 +29,11 @@ These are the load-bearing files — changes here ripple widest.
 - `src/hooks/index.ts` (26 changes/90d)
 - `test/adapters.test.mjs` (23 changes/90d)
 - `src/graph/index.ts` (21 changes/90d)
+- `src/verify/index.ts` (19 changes/90d)
 - `src/mcp/consolidated.ts` (18 changes/90d)
-- `src/verify/index.ts` (18 changes/90d)
 
 ## Tests
-105 test module(s), concentrated in: `test/` (104), `src/verify/` (1).
+107 test module(s), concentrated in: `test/` (105), `src/verify/` (1), `src/spec/` (1).
 
 ---
 _Query deeper: `analyze_impact <file>` (what breaks), `who_calls <fn>` (callers), `find_symbol <name>` (locate). Graph auto-refreshes before each query._

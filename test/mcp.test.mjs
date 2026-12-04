@@ -123,6 +123,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", { 
       "record_learned_pattern",
       "simulate_change_intent",
       "slice_graph",
+      "spec_session",
       "sync_engineering_knowledge",
       "update_aidlc_state",
       "validate_change",

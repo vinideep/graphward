@@ -2,7 +2,7 @@
 
 <!-- Generated from the dependency graph with every graph build; do not edit. -->
 (evidence: .graphward/graph/dependency-graph.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=aabd86a5e455e9b35525db56845edd66d76723834a9c48a87d3f0b72a1b55d6d -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=94a4e7336662826664d91fb925650edad2f6c84938ec5de61d46cd96429b36fb -->
 
 149 source modules. Purpose is the first sentence of each file's leading comment; importers exclude tests.
 
@@ -24,22 +24,22 @@
 - `phase5-scalability.ts` — Phase 5 Gate 5: Scalability Benchmark (benchmarks/phase5-scalability.ts) Evaluates GraphWard under 100,000+ symbol mono… (0 importers)
 
 ## src/
-- `templates.ts` (9 importers; tests: `test/adapters.test.mjs`, `test/installer.test.mjs` +6)
+- `templates.ts` (8 importers; tests: `test/adapters.test.mjs`, `test/installer.test.mjs` +6)
 - `token-optimizer.ts` — Lossless token optimization for rendered toolkit files. (6 importers; tests: `test/adapters.test.mjs`, `test/context.test.mjs` +2; exports prepareRendered, selectWorkflowMode, generateSkillsIndex, generateSkillBrief +2)
-- `types.ts` (16 importers)
+- `types.ts` (15 importers)
 - `version.ts` (5 importers; tests: `test/mcp.test.mjs`)
 
 ## src/adapters/
-- `capabilities.ts` (4 importers)
+- `capabilities.ts` (3 importers)
 - `index.ts` (3 importers; tests: `test/adapters.test.mjs`, `test/installer.test.mjs` +4; exports installSurface)
 - `qualification.ts` (1 importer; exports hostSupportStatus)
 
 ## src/aidlc/
-- `backlog-graph.ts` (3 importers)
+- `backlog-graph.ts` (2 importers)
 - `clarification.ts` (3 importers; tests: `test/task-contract-reliability.test.mjs`)
 - `gates.ts` (1 importer; tests: `test/audit-authority-regression.test.mjs`, `test/task-contract-reliability.test.mjs`)
 - `index.ts` (2 importers; tests: `test/aidlc-clarification.test.mjs`, `test/aidlc-state.test.mjs` +1)
-- `scope-suggestion.ts` (4 importers; tests: `test/scope-suggestion.test.mjs`; exports graphNeighbours)
+- `scope-suggestion.ts` (3 importers; tests: `test/scope-suggestion.test.mjs`; exports graphNeighbours)
 - `state.ts` (3 importers)
 - `task-contract.ts` (7 importers; tests: `test/antigravity-prompt.test.mjs`, `test/audit-authority-regression.test.mjs` +7; exports taskGateMode, promptDerivedIneligibility, promptSupportedKind, promptChangeKind +14)
 - `triage.ts` (2 importers; tests: `test/task-gate-auto.test.mjs`, `test/triage.test.mjs`; exports concreteChangeKind, triageInstruction)
@@ -85,7 +85,7 @@
 - `ledger.ts` (6 importers)
 - `metric.ts` (2 importers)
 - `runner.ts` (1 importer; tests: `test/audit-preservation-regressions.test.mjs`)
-- `types.ts` (10 importers)
+- `types.ts` (9 importers)
 - `workspace.ts` (2 importers)
 
 ## src/flight/
@@ -117,7 +117,7 @@
 - `index.ts` (21 importers; tests: `test/accuracy.test.mjs`, `test/affected-verification.test.mjs` +26; exports graphNeedsRebuild, graphWorkspaceState, ensureFreshGraph, findSymbol +2)
 - `partitioning.ts` (3 importers; tests: `test/audit-graph-repairs.test.mjs`, `test/partitioning-and-scip.test.mjs`; exports HierarchicalGraphPartitioner)
 - `provider-evidence.ts` (1 importer; tests: `test/graphify-evidence.test.mjs`, `test/provider-context-reliability.test.mjs`)
-- `schema.ts` (35 importers; tests: `test/calibration-and-eval.test.mjs`, `test/evidence-schema.test.mjs`; exports calculateCalibratedConfidence, generateWhyExplanation)
+- `schema.ts` (34 importers; tests: `test/calibration-and-eval.test.mjs`, `test/evidence-schema.test.mjs`; exports calculateCalibratedConfidence, generateWhyExplanation)
 - `symbol-identity.ts` (25 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/language-parsers.test.mjs` +1; exports computeSignatureHash, computeDeclarationHash, inferLanguageFromPath, getOverloadQualifiedName +5)
 - `trust.ts` (7 importers; exports factualEdge, nodeSourcePath)
 
@@ -156,12 +156,12 @@
 
 ## src/mcp/
 - `cli.ts` (0 importers)
-- `compact-report.ts` — MCP responses for validate_change / sync_engineering_knowledge used to carry every verified claim and every gate findin… (2 importers; tests: `test/benchmark-friction-fixes.test.mjs`, `test/task-contract-reliability.test.mjs`; exports compactUnknowns)
-- `consolidated.ts` (2 importers; tests: `test/antigravity-prompt.test.mjs`, `test/audit-authority-regression.test.mjs` +9)
+- `compact-report.ts` — MCP responses for validate_change / sync_engineering_knowledge used to carry every verified claim and every gate findin… (1 importer; tests: `test/benchmark-friction-fixes.test.mjs`, `test/task-contract-reliability.test.mjs`; exports compactUnknowns)
+- `consolidated.ts` (2 importers; tests: `test/antigravity-prompt.test.mjs`, `test/audit-authority-regression.test.mjs` +10)
 - `index.ts` (3 importers; tests: `test/json-merge.test.mjs`, `test/launcher-reliability.test.mjs` +1; exports mcpServerRegistration)
-- `registry.ts` (2 importers; tests: `test/mcp-registry.test.mjs`)
+- `registry.ts` (1 importer; tests: `test/mcp-registry.test.mjs`)
 - `shaper.ts` (2 importers; tests: `test/accuracy.test.mjs`, `test/token-budget.test.mjs`; exports fit, shape, terseNode)
-- `tool-profile.ts` — Which MCP tools the server advertises. (2 importers; tests: `test/lean-defaults.test.mjs`)
+- `tool-profile.ts` — Which MCP tools the server advertises. (1 importer; tests: `test/lean-defaults.test.mjs`)
 
 ## src/orchestrators/
 - `ask.ts` (1 importer; tests: `test/orchestrators.test.mjs`)
@@ -200,7 +200,7 @@
 - `risk-engine.ts` (2 importers)
 
 ## src/routing/
-- `catalog.ts` (6 importers; tests: `test/audit-authority-regression.test.mjs`, `test/skill-routing.test.mjs` +1; exports requestIntent)
+- `catalog.ts` (5 importers; tests: `test/audit-authority-regression.test.mjs`, `test/skill-routing.test.mjs` +1; exports requestIntent)
 
 ## src/runtime/
 - `execution-flow.ts` (3 importers; tests: `test/audit-preservation-regressions.test.mjs`)
@@ -212,7 +212,7 @@
 - `tracer.ts` (3 importers)
 
 ## src/simulation/
-- `change-simulator.ts` (6 importers; exports repositorySimulationGraph)
+- `change-simulator.ts` (5 importers; exports repositorySimulationGraph)
 - `counterfactual-graph.ts` (3 importers; tests: `test/audit-graph-repairs.test.mjs`; exports CounterfactualGraphBranch)
 - `index.ts` (0 importers; tests: `test/simulation-engine.test.mjs`)
 - `prediction-accuracy.ts` (2 importers)
@@ -232,7 +232,7 @@
 ## src/verify/
 - `git-paths.ts` — Parse git status --porcelain=v1 -z. (3 importers; tests: `test/launcher-reliability.test.mjs`; exports parseGitStatusPaths)
 - `impact.ts` (2 importers; tests: `test/affected-verification.test.mjs`, `test/stop-loop.test.mjs` +1; exports selectAffectedTests)
-- `index.ts` — Verification receipts. (8 importers; tests: `test/affected-verification.test.mjs`, `test/audit-authority-regression.test.mjs` +8; exports isGitWorkTree, detectCheckCommands, affectedTestCommand, checkSpecificationHash +10)
+- `index.ts` — Verification receipts. (8 importers; tests: `test/affected-verification.test.mjs`, `test/audit-authority-regression.test.mjs` +8; exports isGitWorkTree, detectCheckCommands, affectedTestCommand, checkSpecificationHash +11)
 - `progress.ts` — What an interrupted or still-running verification leaves behind: a marker naming the live process and the bytes it is c… (1 importer; exports runningVerification, markRunning, passedChecks)
 - `trivial-change.ts` — Comment- and blank-line-only changes cannot change behaviour, so the Stop hook does not build and run tests for them (a… (1 importer; tests: `test/trivial-change.test.mjs`; exports stripComments, commentOnlyChanges)
 

@@ -24,6 +24,7 @@ export const CORE_MCP_TOOLS: readonly string[] = [
   "assess_prompt_clarity",
   "check_aidlc_gate",
   "freeze_clarified_requirements",
+  "spec_session",
   "get_aidlc_state",
   "update_aidlc_state",
 ];

@@ -14,8 +14,10 @@ import { classifyRequest } from "../context/orchestrator.js";
  *  clarify - a change request without a concrete target or outcome: ask before editing.
  *  confirm - a concrete feature/refactor: propose the scope and get it approved in the same turn.
  *  plan    - planning/design: no gate instructions.
+ *  spec    - a new feature the prompt does not fully specify: run a grounded question session
+ *            (spec_session) before editing. Fully specified features stay direct.
  */
-export type TriageLane = "answer" | "direct" | "clarify" | "confirm" | "plan";
+export type TriageLane = "answer" | "direct" | "clarify" | "confirm" | "plan" | "spec";
 export interface TriageQuestion { question: string; options: string[] }
 export interface TriagePointer { path: string; line: number; signature: string }
 export interface Triage {
@@ -50,6 +52,9 @@ const ANCHORS: Array<[RegExp, string]> = [
 ];
 const TARGET_ANCHORS = new Set(["file path", "code span", "quoted text", "CLI flag", "identifier"]);
 const VAGUE_TERMS = /\b(?:improve|improvements?|better|enhance|optimi[sz]e|clean(?:\s|-)?up|tidy(?: up)?|polish|modernize|nicer|cleaner|faster|slicker|rework|revamp|overhaul|sort out|fix (?:the |all |some )?(?:issues|problems|bugs|stuff|things)|make (?:it|this|things) work|do something|refactor (?:the )?(?:code|codebase|project|module|everything))\b/gi;
+/** The grounded question loop, shared by the spec and clarify lanes. */
+const SPEC_SESSION_STEPS = "start (the request verbatim) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
+
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
 const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i;
@@ -129,6 +134,12 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
     return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path"), ...ungated };
   }
   const concrete = concreteChangeKind(text) !== undefined;
+  // A new feature with no concrete target or stated behaviour leaves its real decisions open
+  // (who, limits, failure handling, compatibility). Without a task gate nothing else asks them.
+  if (kind === "feature" && !concrete && (options.gateOff || options.autoApproveAll)) {
+    reasons.push("new feature that the request does not fully specify");
+    return { ...base, lane: "spec", kind, reasons, concrete };
+  }
   if (options.autoApproveAll) {
     reasons.push(options.gateOff ? `concrete ${kind}` : `concrete ${kind}: the request approves it (hooks.taskGate=auto); only sensitive files still ask`);
     return { ...base, lane: "direct", kind, reasons, concrete, approvesAnyScope: true, ...ungated };
@@ -180,13 +191,20 @@ export function triageInstruction(triage: Triage, session: { host: string; sessi
         return `GraphWard triage: fully specified ${triage.kind} (${triage.anchors.slice(0, 3).join(", ")}). Your request approves it: make the change directly, no proposal or approval question needed. GraphWard records the scope from the files you edit while it stays within 6 non-sensitive files (a wider or sensitive change stops for approval). Run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
       }
       return `GraphWard triage: concrete ${triage.kind}${triage.anchors.length ? ` (${triage.anchors.slice(0, 3).join(", ")})` : ""}. Make the change directly; GraphWard scopes it from this request and verifies the affected tests when you finish. No proposal or verification command is needed: run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
+    case "spec":
+      return [
+        `GraphWard triage: new feature that the request does not fully specify (${triage.reasons.join("; ")}). Before editing, settle its decisions with the spec_session tool:`,
+        SPEC_SESSION_STEPS,
+        "Then build it from the confirmed decisions in this same turn.",
+      ].join("\n");
     case "clarify":
       return [
-        `GraphWard triage: this change request is underspecified (${triage.reasons.join("; ")}). Before editing, ask the user in ONE AskUserQuestion call (adjust the options to what you find; skip any question the repository already answers):`,
+        `GraphWard triage: this change request is underspecified (${triage.reasons.join("; ")}). Before editing, settle it with the spec_session tool, starting from these decisions (adjust the options to what you find; drop any the repository answers):`,
         ...triage.questions.map((question, index) => `${index + 1}. ${question.question} Options: ${question.options.join(" | ")}`),
+        `Loop: ${SPEC_SESSION_STEPS}`,
         triage.ungated
-          ? "Then proceed with their answers in this same turn."
-          : "Then proceed with their answers in this same turn: their answers settle the scope, so no separate approval question is needed unless GraphWard blocks a sensitive file.",
+          ? "Then proceed with the confirmed decisions in this same turn."
+          : "Then proceed with the confirmed decisions in this same turn: they settle the scope, so no separate approval question is needed unless GraphWard blocks a sensitive file.",
       ].join("\n");
     case "confirm":
       return `GraphWard triage: concrete ${triage.kind}; its scope needs the user's approval. Inspect only what you need to define the scope, call propose_task_contract (host ${session.host}, sessionId ${session.sessionId}), then in this same turn call AskUserQuestion with the returned challenge in the question text and an "Approve scope" option, and continue implementing once approved. Do not end your turn to ask for approval. Include every file the change needs (GraphWard suggests missing ones); directly linked files can be added later automatically. Run only the specific tests you need; Stop runs the affected tests.`;
