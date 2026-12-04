@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { selectAffectedTests } from '../dist/verify/impact.js';
-import { runVerification, coverageFor, affectedTestCommand } from '../dist/verify/index.js';
+import { runVerification, coverageFor, affectedTestCommand, outputTail } from '../dist/verify/index.js';
 import { buildGraph } from '../dist/graph/index.js';
 import { defaultConfigFile } from '../dist/hooks/index.js';
 
@@ -21,6 +21,16 @@ const graph = {
     node('module:test/a.test', 'test/a.test.mjs'), node('module:test/b.test', 'test/b.test.mjs'), node('module:test/hub.test', 'test/hub.test.mjs')],
   edges: [edge('module:test/a.test', 'module:src/a'), edge('module:test/b.test', 'module:src/b'), edge('module:src/hub', 'module:src/a'), edge('module:test/hub.test', 'module:src/hub'), edge('module:test/b.test', 'module:src/c', 'imports-type')],
 };
+
+test('a failing run records which tests failed, after the output tail', () => {
+  // Reports show only the last lines of output; for a 400-test run that is the "# fail 1" summary,
+  // so a flaky failure could not be identified afterwards.
+  const passing = Array.from({ length: 200 }, (_, i) => `ok ${i + 2} - passing test ${i}\n  ---\n  duration_ms: 1\n  ...`).join('\n');
+  const output = `# Subtest: stop blocks once\nnot ok 1 - stop blocks once\n  ---\n  duration_ms: 12\n  location: 'test/stop-loop.test.mjs:40:1'\n  failureType: 'testCodeFailure'\n  error: 'Expected values to be strictly equal: 1 !== 2'\n  ...\n${passing}\n# tests 201\n# pass 200\n# fail 1\n`;
+  const tail = outputTail(output, 1);
+  assert.match(tail, /# fail 1\nFailing tests:\n- stop blocks once\n    error: 'Expected values to be strictly equal: 1 !== 2'$/);
+  assert.equal(outputTail('# pass 3\n', 0), '# pass 3\n', 'a passing run keeps only the tail');
+});
 
 test('selection follows runtime imports up to the depth limit', () => {
   assert.deepEqual(selectAffectedTests(['src/a.js'], graph, { maxDepth: 1 }).tests, ['test/a.test.mjs']);

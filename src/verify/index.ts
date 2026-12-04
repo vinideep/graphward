@@ -386,8 +386,31 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
     executable: result.command,
     args: result.args,
     durationMs: Date.now() - started,
-    outputTail: `${result.stdout}${result.stderr}`.slice(-800) || undefined,
+    outputTail: outputTail(`${result.stdout}${result.stderr}`, result.exitCode),
   };
+}
+
+/**
+ * The end of a command's output, followed by the names of any failing tests. Reports show only
+ * the last lines, and for a long run that is the summary ("# fail 1"), not which test failed, so a
+ * flaky failure could not be identified afterwards.
+ */
+export function outputTail(output: string, exitCode: number): string | undefined {
+  const tail = output.slice(-800);
+  if (exitCode === 0) return tail || undefined;
+  const lines = output.split("\n");
+  const failing: string[] = [];
+  for (let index = 0; index < lines.length && failing.length < 5; index += 1) {
+    const line = lines[index];
+    // node --test (TAP), vitest/jest, pytest.
+    const name = /^\s*not ok \d+ - (.+)$/.exec(line)?.[1] ?? /^\s*(?:FAIL|✕|×)\s+(.+)$/.exec(line)?.[1] ?? /^FAILED\s+(.+)$/.exec(line)?.[1];
+    if (!name || /^test\/.*\.test\.\w+$/.test(name.trim()) && failing.length) continue;
+    const error = lines.slice(index + 1, index + 12).find(item => /^\s*(?:error|Error|AssertionError|expected|Expected)\b/.test(item.trim()));
+    failing.push(`- ${name.trim().slice(0, 160)}${error ? `\n    ${error.trim().slice(0, 200)}` : ""}`);
+  }
+  if (!failing.length) return tail || undefined;
+  const summary = `Failing tests:\n${[...new Set(failing)].join("\n")}`;
+  return `${tail.trimEnd()}\n${summary}`;
 }
 
 export interface VerifyResult {
