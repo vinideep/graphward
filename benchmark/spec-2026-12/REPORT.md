@@ -137,8 +137,40 @@ Caveats:
 - The same author wrote the contract questions and the held-out scenarios, so the scenarios may be closer to those questions than a stranger's requests would be.
 - Three runs per cell. The round 2 and round 3 runs differ in time of day and machine load as well as in GraphWard.
 
+## Round 4: real requests from another project (n=3 per cell)
+
+To test the round 3 caveat, s7–s9 are real feature requests from [jrnl](https://github.com/jrnl-org/jrnl), a journal CLI. The prompt is the requester's wording with GraphWard names; the hidden requirements are what the issue thread and the merged pull request settled. Nothing in GraphWard was tuned for them before these runs.
+
+| Scenario | Source | Arm | Hidden tests | Requirements drawn out | Questions | `spec_session` used | Cost | Minutes |
+|---|---|---|---|---|---|---|---|---|
+| s7 warn about duplicate config keys | jrnl#1415 / #1511 | plain | 0.87 | 0.00 | 0.0 | — | $0.29 | 9.6 |
+| s7 warn about duplicate config keys | | GraphWard | 0.53 | 0.50 | 1.3 | 0 of 3 | $0.30 | 5.1 |
+| s8 `--diagnostic` dump | jrnl#727 / #984 | plain | 0.13 | 0.13 | 0.7 | — | $0.55 | 1.9 |
+| s8 `--diagnostic` dump | | GraphWard | 0.13 | 0.00 | 0.0 | 0 of 3 | $0.23 | 1.8 |
+| s9 default output format in the config | jrnl#1014 / #1050 | plain | 0.67 | 0.00 | 0.0 | — | $0.30 | 4.9 |
+| s9 default output format in the config | | GraphWard | 0.67 | 0.00 | 0.0 | 0 of 3 | $0.69 | 7.4 |
+
+Over all nine runs per arm: **plain 56%, GraphWard 44%** of hidden tests passed. With three runs per cell the gap is within noise (one GraphWard s7 run scored 0), but GraphWard clearly did not help on these requests.
+
+Why:
+- **Triage missed two of the three requests.** s8 ("…it would be nice to have a general diagnostic dump… Can you create a diagnostic command line argument?") and s9 ("…it would be nice to be able to specify a default format in the config file") were read as questions ("no change is clearly requested"), so GraphWard added no note and asked nothing. The triage wording was built from requests written by the same author as s1–s6.
+- **The send-back did not lead to a session.** In s7 it fired in two runs; both agents asked the same question again straight away, which goes through by design. No run used `spec_session`, so no grounded or contract questions were asked.
+- **What was missed is outside the contract questions.** Nobody asked:
+  - which commands should show the warning: one s7 run warned only in `doctor` and at session start, and scored 0;
+  - that the warning gives the line number of the repeat (s7 REQ-4, missed in 5 of 6 runs);
+  - the exact three-line diagnostic format (s8, every run built a richer report);
+  - what an invalid format value should do (s9 REQ-3, missed in every run).
+
+Two test problems were found and fixed during this round:
+- The s7 test looked for the key on the same line as the word "duplicate", which rejected a valid header-plus-list warning.
+- The s9 prompt had dropped the requester's example config, which named the key, so every run chose its own key name and scored 0.
+
+The six affected first-pass runs (s7 and s9, both arms) were discarded and re-run; s8 was not affected.
+
 ## Next
 
-- Held-out scenarios written by someone else, to test the caveat above.
+- Triage: recognise "it would be nice to have…", "Can you create/add…" and similar wish wording as feature requests (s8, s9).
+- Make the send-back do the work instead of asking for it: start the spec session in the hook and put its grounded questions in the message, so a retried AskUserQuestion already carries them.
+- More real requests, from more than one project, before tuning on s7–s9 (they are no longer held out once triage is fixed for them).
 - Plain Claude Code told to ask first ("Ask me whatever you need", `SPEC_PROMPT=ask`), to separate "asks at all" from "asks the right questions".
 - The grilling-skill arm, which needs a local copy of that skill.

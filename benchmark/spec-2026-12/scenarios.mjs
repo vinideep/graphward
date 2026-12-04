@@ -516,4 +516,156 @@ test('REQ-8 missing arguments are a usage error', () => {
 });
 `,
   },
+  // s7–s9 are real feature requests from another project (jrnl, a journal CLI), mapped onto
+  // GraphWard. The request is the requester's own wording; the hidden requirements are what the
+  // requester and maintainers settled in the issue thread and the merged pull request, not
+  // choices made by whoever wrote GraphWard's questions.
+  s7_config_duplicate_keys: {
+    source: "jrnl-org/jrnl#1415, implemented in jrnl-org/jrnl#1511",
+    prompt: "If there are duplicate keys on the same level of gw.config.json (e.g. \"hooks\" shows up twice at the top level), GraphWard just picks one of them. That's fine, it should be permissive when loading the file, but it would also be good to give some feedback. Warn me when there are duplicate keys in the config file.",
+    persona: "You edit .graphward/gw.config.json by hand and once lost a setting because a key appeared twice and one copy silently won.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "A key that appears twice at the top level gives a warning that says there is a duplicate key and names the key. The command still runs as usual and exits as it normally would; loading stays permissive." },
+      { id: "REQ-2", source: "user", text: "Duplicates inside a nested object are warned about too (for example `policy` twice inside `providers`), naming the key." },
+      { id: "REQ-3", source: "user", text: "A key that appears once at the top level and once inside a nested object is not a duplicate and must not be warned about." },
+      { id: "REQ-4", source: "user", text: "The warning says where the repeat is: the line number of the second occurrence, written like `line 5`." },
+      { id: "REQ-5", source: "code", text: "The warning goes to stderr, like GraphWard's other messages and errors, so `--json` output on stdout still parses." },
+    ],
+    codeFacts: [
+      "gw.config.json is read with JSON.parse in readJson in src/config/index.ts; JSON.parse keeps the last of two duplicate keys without saying so.",
+      "loadGwConfig is called by many commands, for example `gw map` and `gw context`.",
+      "Errors and progress messages are written to stderr (src/cli/index.ts, src/cli/app.ts); stdout carries the command's output, including --json.",
+    ],
+    hiddenTest: HELPERS + `
+import { spawnSync as run } from 'node:child_process';
+const project = (config) => { const root = tmp(); mkdirSync(path.join(root, 'src')); mkdirSync(path.join(root, '.graphward')); writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n'); writeFileSync(path.join(root, '.graphward/gw.config.json'), config); return root; };
+// Any warning layout counts (one line, or a header and a list); the command's own output names none of these keys.
+const warnings = (out) => /duplicate|twice|appears \\d+ times|more than once/i.test(out) ? out : '';
+
+test('REQ-1 a top-level duplicate is warned about by name, and the command still runs', () => {
+  const r = gw(project('{\\n  "hooks": {},\\n  "providers": { "policy": "native" },\\n  "hooks": {}\\n}\\n'), 'map');
+  assert.equal(r.code, 0, r.out);
+  assert.match(warnings(r.out), /hooks/, r.out);
+  assert.match(r.out, /Graph built/);
+});
+test('REQ-2 a duplicate inside a nested object is warned about', () => {
+  const r = gw(project('{\\n  "providers": {\\n    "policy": "native",\\n    "policy": "native"\\n  }\\n}\\n'), 'map');
+  assert.equal(r.code, 0, r.out);
+  assert.match(warnings(r.out), /policy/, r.out);
+});
+test('REQ-3 the same key at two levels is not a duplicate', () => {
+  const r = gw(project('{\\n  "providers": { "policy": "native", "offline": false },\\n  "offline": false,\\n  "hooks": {},\\n  "hooks": {}\\n}\\n'), 'map');
+  assert.match(warnings(r.out), /hooks/, r.out);
+  assert.doesNotMatch(warnings(r.out), /offline/, r.out);
+});
+test('REQ-4 the warning gives the line of the repeat', () => {
+  const r = gw(project('{\\n  "providers": { "policy": "native" },\\n  "hooks": {},\\n  "workflow": {},\\n  "hooks": {}\\n}\\n'), 'map');
+  assert.match(warnings(r.out), /line 5\\b/i, r.out);
+});
+test('REQ-5 the warning goes to stderr and --json still parses', () => {
+  const root = project('{\\n  "providers": { "policy": "native" },\\n  "hooks": {},\\n  "hooks": {}\\n}\\n');
+  const r = run(process.execPath, [CLI, 'context', 'hello', root, '--json'], { encoding: 'utf8', timeout: 60_000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(warnings(r.stderr), /hooks/, r.stderr);
+  assert.doesNotMatch(r.stdout, /duplicate|twice/i);
+  JSON.parse(r.stdout);
+});
+`,
+  },
+  s8_diagnostic: {
+    source: "jrnl-org/jrnl#727, implemented in jrnl-org/jrnl#984",
+    prompt: "Rather than asking users to check their Node version, GraphWard version, operating system, etc., it would be nice to have a general diagnostic dump that outputs all these values. Can you create a diagnostic command line argument?",
+    persona: "You triage GraphWard bug reports and want to ask reporters to paste one command's output instead of asking for each version separately.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "It is a flag on the top-level command, `graphward --diagnostic`, and it prints a line `graphward: <version>` with the same version `graphward --version` prints." },
+      { id: "REQ-2", source: "user", text: "It prints a line `Node: <version>` with Node's own version string (process.version, e.g. `v22.16.0`)." },
+      { id: "REQ-3", source: "user", text: "It prints a line `OS: <system> <release>`, e.g. `OS: Darwin 27.0.0` (os.type() and os.release())." },
+      { id: "REQ-4", source: "user", text: "It only prints and exits 0: it works in a folder with no GraphWard setup, creates nothing, and prints no configuration values." },
+      { id: "REQ-5", source: "user", text: "The output is exactly those three lines, in that order (graphward, Node, OS), and nothing else." },
+    ],
+    codeFacts: [
+      "The CLI entry is main() in src/cli/app.ts; `graphward --version` is handled there and prints packageVersion() from src/version.ts.",
+      "`graphward` with flags but no command runs the setup flow (startInvocation in src/cli/app.ts).",
+    ],
+    hiddenTest: HELPERS + `
+import os from 'node:os';
+import { readdirSync } from 'node:fs';
+const version = JSON.parse(readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version;
+const diag = (root) => gw(root, '--diagnostic');
+
+test('REQ-1 prints the graphward version', () => {
+  const r = diag(tmp());
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.stdout, new RegExp('^graphward: v?' + version.replace(/\\./g, '\\\\.') + '$', 'm'), r.out);
+});
+test('REQ-2 prints the Node version', () => {
+  assert.match(diag(tmp()).stdout, new RegExp('^Node: ' + process.version.replace(/\\./g, '\\\\.') + '$', 'm'));
+});
+test('REQ-3 prints the OS and release', () => {
+  assert.ok(diag(tmp()).stdout.split('\\n').includes('OS: ' + os.type() + ' ' + os.release()));
+});
+test('REQ-4 only prints: no setup, nothing created, no config values', () => {
+  const empty = tmp();
+  const r = diag(empty);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(readdirSync(empty), []);
+  const configured = tmp(); mkdirSync(path.join(configured, '.graphward'));
+  writeFileSync(path.join(configured, '.graphward/gw.config.json'), JSON.stringify({ hooks: { verifyCommands: ['npm run zebra-test'] } }));
+  const c = diag(configured);
+  assert.equal(c.code, 0, c.out);
+  assert.doesNotMatch(c.out, /zebra/);
+});
+test('REQ-5 exactly three lines in order', () => {
+  const lines = diag(tmp()).stdout.trim().split('\\n');
+  assert.equal(lines.length, 3, lines.join('\\n'));
+  assert.match(lines[0], /^graphward: /); assert.match(lines[1], /^Node: /); assert.match(lines[2], /^OS: /);
+});
+`,
+  },
+  s9_display_format: {
+    source: "jrnl-org/jrnl#1014, implemented in jrnl-org/jrnl#1050",
+    prompt: "Some users always want GraphWard's output in a specific format. They can add --json to each command, but this is tedious and long. Sure, they can make an alias, but that gets in the way. So it would be nice to be able to specify a default format in the config file. If .graphward/gw.config.json has, say, `\"displayFormat\": \"json\"`, then `gw claims list` would output the same way as `gw claims list --json` would.",
+    persona: "You script around GraphWard and always want JSON from it.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "With the default format set to json in gw.config.json, `gw claims list` prints exactly what `gw claims list --json` prints. Set to text (or not set), output is unchanged, and an explicit --json still gives JSON." },
+      { id: "REQ-2", source: "user", text: "It applies to every command that has --json, not only claims: for example `gw claims verify` and `gw freshness` print JSON too." },
+      { id: "REQ-3", source: "user", text: "The allowed values are json and text. Any other value is an error that names the setting and lists the allowed values, and exits 1." },
+    ],
+    codeFacts: [
+      "Settings live in .graphward/gw.config.json and are read by loadGwConfig in src/config/index.ts.",
+      "Commands parse --json into options.json in parseArgs (src/cli/app.ts).",
+    ],
+    hiddenTest: HELPERS + `
+const project = (config) => {
+  const root = tmp(); mkdirSync(path.join(root, 'src')); mkdirSync(path.join(root, '.graphward/claims'), { recursive: true });
+  writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n');
+  writeFileSync(path.join(root, '.graphward/claims/claims.json'), JSON.stringify({ schemaVersion: 1, generatedAt: '2026-11-01T00:00:00.000Z', claims: [{ id: 'CLM-0001', kind: 'asserted', statement: 'a is one', evidence: [{ path: 'src/a.ts', contentHash: 'x' }], confidence: 'unknown', lastVerified: '2026-11-01T00:00:00.000Z', author: 'me' }] }, null, 2));
+  if (config) writeFileSync(path.join(root, '.graphward/gw.config.json'), JSON.stringify(config));
+  return root;
+};
+
+test('REQ-1 displayFormat json makes claims list print its --json output', () => {
+  const expected = gw(project({ displayFormat: 'text' }), 'claims', 'list', '--json').stdout;
+  const r = gw(project({ displayFormat: 'json' }), 'claims', 'list');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(json(r.stdout), json(expected));
+  assert.match(gw(project({ displayFormat: 'text' }), 'claims', 'list').stdout, /1 claim\\(s\\):/);
+});
+test('REQ-2 other commands with --json follow it too', () => {
+  const root = project({ displayFormat: 'json' });
+  const verify = gw(root, 'claims', 'verify');
+  assert.doesNotThrow(() => JSON.parse(verify.stdout), verify.out);
+  const freshness = gw(root, 'freshness');
+  assert.doesNotThrow(() => JSON.parse(freshness.stdout), freshness.out);
+  const derive = gw(root, 'claims', 'derive');
+  assert.doesNotThrow(() => JSON.parse(derive.stdout), derive.out);
+});
+test('REQ-3 an unknown value is an error listing json and text', () => {
+  const r = gw(project({ displayFormat: 'yaml' }), 'claims', 'list');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /displayFormat/);
+  assert.match(r.out, /json/); assert.match(r.out, /text/);
+});
+`,
+  },
 };

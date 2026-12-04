@@ -26,8 +26,16 @@ Requirements have one of two sources:
 | `s4_claims_list_filter` | Filter `gw claims list` | 8 (7 user, 1 code) |
 | `s5_claims_export` | Export claims as Markdown | 8 (7 user, 1 code) |
 | `s6_claims_edit` | "Add a way to fix a typo in a claim" (no command named) | 8 (7 user, 1 code) |
+| `s7_config_duplicate_keys` | Warn about duplicate keys in gw.config.json (jrnl-org/jrnl#1415) | 5 (4 user, 1 code) |
+| `s8_diagnostic` | A diagnostic dump of versions (jrnl-org/jrnl#727) | 5 (user) |
+| `s9_display_format` | A default output format in the config (jrnl-org/jrnl#1014) | 4 (3 user, 1 code) |
 
 s4–s6 are held out: they were written after the contract questions in `src/spec/grounding.ts`, which were prompted by what s1 missed.
+
+s7–s9 are real feature requests from another project, [jrnl](https://github.com/jrnl-org/jrnl), mapped onto GraphWard:
+- The prompt is the requester's own wording, with names changed to GraphWard's.
+- The hidden requirements are what the issue thread and the merged pull request settled (each scenario's `source` names both), not choices made by the author of the contract questions.
+- The mapping is still ours: the command each test runs, and the GraphWard spelling of values (`graphward:` and `Node:` in place of `jrnl:` and `Python:`).
 
 ## Metrics (per run)
 

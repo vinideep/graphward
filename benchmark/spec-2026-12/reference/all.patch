@@ -48,7 +48,7 @@ index 88cf5ec..d50dbf7 100644
  // Verification
  // ---------------------------------------------------------------------------
 diff --git a/src/cli/app.ts b/src/cli/app.ts
-index 63aa1b8..731e899 100644
+index 63aa1b8..1cca59b 100644
 --- a/src/cli/app.ts
 +++ b/src/cli/app.ts
 @@ -15,9 +15,9 @@ export { createPromptOverwrite };
@@ -125,7 +125,30 @@ index 63aa1b8..731e899 100644
      evidence,
      confidence,
      author,
-@@ -818,6 +843,22 @@ export async function main(): Promise<void> {
+@@ -591,7 +616,22 @@ export async function main(): Promise<void> {
+     output.write(`${await packageVersion()}\n`);
+     return;
+   }
++  if (args[0] === "--diagnostic") {
++    const os = await import("node:os");
++    output.write(`graphward: ${await packageVersion()}\nNode: ${process.version}\nOS: ${os.type()} ${os.release()}\n`);
++    return;
++  }
+   const options = parseArgs(process.argv.slice(2));
++  if (!options.json && options.command !== "hook" && options.command !== "mcp") {
++    const { readRawGwConfig } = await import("../config/index.js");
++    const format = (await readRawGwConfig(options.root).catch(() => undefined))?.displayFormat;
++    if (format !== undefined && format !== "json" && format !== "text") {
++      process.stderr.write(`Error: displayFormat must be "json" or "text", not ${JSON.stringify(format)}.\n`);
++      process.exitCode = 1;
++      return;
++    }
++    if (format === "json") options.json = true;
++  }
+ 
+   if (options.command === "hook") {
+     const { runHook, normalizeInput, isHookEvent, isHookHost } = await import("../hooks/index.js");
+@@ -818,6 +858,22 @@ export async function main(): Promise<void> {
      return;
    }
  
@@ -148,7 +171,7 @@ index 63aa1b8..731e899 100644
    if (options.command === "verify") {
      const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV, VERIFY_ORIGIN_ENV } = await import("../verify/index.js");
      const { loadHookConfig } = await import("../hooks/index.js");
-@@ -934,6 +975,18 @@ export async function main(): Promise<void> {
+@@ -934,6 +990,18 @@ export async function main(): Promise<void> {
      return;
    }
  
@@ -167,7 +190,7 @@ index 63aa1b8..731e899 100644
    if (options.command === "claims") {
      const claims = await import("../claims/index.js");
      const action = options.positional ?? "verify";
-@@ -957,12 +1010,72 @@ export async function main(): Promise<void> {
+@@ -957,12 +1025,72 @@ export async function main(): Promise<void> {
          output.write(`${error instanceof Error ? error.message : String(error)}\n`);
          process.exitCode = 1;
        }
@@ -313,3 +336,67 @@ index 0000000..6659436
 +  walk(parsed, SCHEMA, "", problems);
 +  return { ok: problems.length === 0, missing: false, problems };
 +}
+diff --git a/src/config/index.ts b/src/config/index.ts
+index fb68157..f033f32 100644
+--- a/src/config/index.ts
++++ b/src/config/index.ts
+@@ -49,9 +49,46 @@ const DEFAULT_CONFIG: GwConfig = {
+   },
+ };
+ 
++/** Keys that appear twice in the same object, with the line of the repeat. JSON.parse keeps the last silently. */
++export function duplicateKeys(text: string): Array<{ path: string; key: string; line: number }> {
++  const found: Array<{ path: string; key: string; line: number }> = [];
++  const stack: Array<{ object: boolean; keys: Set<string>; path: string; pending?: string }> = [];
++  let line = 1;
++  for (let i = 0; i < text.length; i++) {
++    const ch = text[i];
++    if (ch === "\n") { line++; continue; }
++    const top = stack[stack.length - 1];
++    if (ch === "{" || ch === "[") {
++      const parentPath = top ? (top.object ? (top.pending !== undefined ? (top.path ? `${top.path}.${top.pending}` : top.pending) : top.path) : top.path) : "";
++      stack.push({ object: ch === "{", keys: new Set(), path: parentPath });
++    } else if (ch === "}" || ch === "]") {
++      stack.pop();
++    } else if (ch === '"') {
++      let j = i + 1; let value = "";
++      while (j < text.length && text[j] !== '"') { if (text[j] === "\\") { value += text[j + 1]; j += 2; } else value += text[j++]; }
++      let k = j + 1; while (k < text.length && /\s/.test(text[k])) { if (text[k] === "\n") line++; k++; }
++      if (top?.object && text[k] === ":") {
++        if (top.keys.has(value)) found.push({ path: top.path ? `${top.path}.${value}` : value, key: value, line });
++        top.keys.add(value); top.pending = value;
++      }
++      i = k - 1;
++    }
++  }
++  return found;
++}
++
++const warnedDuplicates = new Set<string>();
++
+ async function readJson(location: string): Promise<Record<string, unknown> | undefined> {
+   try {
+-    const parsed = JSON.parse(await readFile(location, "utf8")) as unknown;
++    const text = await readFile(location, "utf8");
++    if (!warnedDuplicates.has(location)) {
++      warnedDuplicates.add(location);
++      for (const duplicate of duplicateKeys(text)) {
++        process.stderr.write(`Warning: the "${duplicate.key}" key appears twice at the same level in ${path.basename(location)} (${duplicate.path}, line ${duplicate.line}).\n`);
++      }
++    }
++    const parsed = JSON.parse(text) as unknown;
+     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected a JSON object.");
+     return parsed as Record<string, unknown>;
+   } catch (error) {
+@@ -124,6 +161,11 @@ export async function loadGwConfig(root: string): Promise<GwConfig> {
+ }
+ export const loadEiConfig = loadGwConfig;
+ 
++/** gw.config.json as written, without normalization (undefined when there is none). */
++export async function readRawGwConfig(root: string): Promise<Record<string, unknown> | undefined> {
++  return readJson(path.join(root, GW_CONFIG_PATH));
++}
++
+ export function defaultGwConfig(overrides: Record<string, unknown> = {}): GwConfig {
+   return normalizeConfig({ ...DEFAULT_CONFIG, ...overrides });
+ }
