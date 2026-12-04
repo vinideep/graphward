@@ -50,6 +50,8 @@ const ANCHORS: Array<[RegExp, string]> = [
 ];
 const TARGET_ANCHORS = new Set(["file path", "code span", "quoted text", "CLI flag", "identifier"]);
 const VAGUE_TERMS = /\b(?:improve|improvements?|better|enhance|optimi[sz]e|clean(?:\s|-)?up|tidy(?: up)?|polish|modernize|nicer|cleaner|faster|slicker|rework|revamp|overhaul|sort out|fix (?:the |all |some )?(?:issues|problems|bugs|stuff|things)|make (?:it|this|things) work|do something|refactor (?:the )?(?:code|codebase|project|module|everything))\b/gi;
+/** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
+const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
 const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i;
 
 export interface TriageOptions {
@@ -107,6 +109,9 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   const underspecified = options.gateOff
     ? !targets.length && (vague.length > 0 || (!behaviour.length && text.split(/\s+/).length < 5))
     : !targets.length && (vague.length > 0 || !behaviour.length);
+  // "Yes, go ahead and clean it up the way you suggested": the earlier turns define "it", so asking
+  // again would only cost the user a round trip. Triage sees one prompt, not the conversation.
+  if (underspecified && FOLLOW_UP.test(text)) return { ...base, lane: "answer", reasons: ["follow-up that refers to the earlier conversation"] };
   if (underspecified) {
     reasons.push(vague.length ? `vague goal (${vague.join(", ")}) with no concrete target` : "no concrete target or expected behaviour");
     return { ...base, lane: "clarify", reasons, questions: clarifyingQuestions(text, vague, pointers) };

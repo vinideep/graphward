@@ -19,6 +19,31 @@ test('questions and investigations are answered with context only', () => {
   assert.equal(lane('Plan the migration of storage to SQLite'), 'plan');
 });
 
+test('a request for a plan, research or a recommendation is never routed to "make the change"', () => {
+  // Real prompts from a 2026-12 session: the first was triaged "concrete feature, make the change
+  // directly" because "build" appeared in "first build a proper plan".
+  const planning = [
+    'Can you check the latest skills and agents used for the spec generation and ticket generation like mat pocock grill me kind if things we can use to ask lot of questions to the user so that we can avoid grey area and make things very accurate using thus graphward, so first build a proper plan and let me know how we can make this product accurate and very powerfull',
+    'Build a plan for moving the verification records to SQLite',
+    'Before you start, write a detailed plan for the cache rewrite',
+    'Investigate why the Stop hook is slow and let me know what you find',
+    'Research how other tools generate tickets from a spec and recommend an approach',
+  ];
+  for (const prompt of planning) assert.ok(['plan', 'answer'].includes(lane(prompt)), `${lane(prompt)}: ${prompt}`);
+  for (const prompt of planning) assert.ok(['plan', 'answer'].includes(triageRequest(prompt, [], { autoApproveAll: true, gateOff: true }).lane), prompt);
+  // A plan-shaped noun inside a real change request is still a change.
+  assert.notEqual(lane('Create a plan entity with a monthly price in src/billing/plans.ts'), 'plan');
+  assert.notEqual(lane('Investigate the flaky stop-loop test and fix it'), 'plan');
+});
+
+test('a follow-up that points back at the conversation is not sent to the clarify lane', () => {
+  // The earlier turns settle what "it" and "that" mean; asking again costs the user a round trip.
+  for (const prompt of ['Yes, go ahead and clean it up the way you suggested', 'Okay go ahead and do those things now please', 'Sounds good, improve that part as discussed above']) {
+    assert.notEqual(lane(prompt), 'clarify', prompt);
+  }
+  assert.equal(lane('Clean up the hooks code'), 'clarify', 'a fresh vague request is still clarified');
+});
+
 test('concrete fixes and chores go direct; a chore naming its file is trivial', () => {
   const bug = triageRequest('Bug report: running `gw freshness` on a project whose only problem is an uncited document reports "Block implementation". Please find the cause and fix it.');
   assert.equal(bug.lane, 'direct');

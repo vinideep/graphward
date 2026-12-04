@@ -106,6 +106,10 @@ export function requestIntent(prompt: string): RequestIntent {
   const mutation = /^(?:implement|fix|add|build|create|change|modify|edit|update|upgrade|refactor|remove|delete|rename|rotate|migrate|patch|replace|deploy|deliver|scaffold)\b/i;
   const coordinatedMutation = /(?:\band\b|\bthen\b|\balso\b|[;.!?])\s*(?:please\s+)?(?:implement|fix|add|build|create|change|modify|edit|update|refactor|remove|delete|rotate|migrate|patch|deploy)\b/i.test(text);
   const forbidsEdits = /\b(do not (?:edit|modify|change) (?:anything|any files|files)|no changes(?!\s+(?:to|outside|in|within|beyond)\b)|analysis only|review only)\b/i.test(text);
+  // A request for a plan anywhere in the prompt ("…so first build a proper plan and let me know
+  // how…"), unless the same prompt also asks for the change itself. Checked before the leading
+  // verb, which made "Build a plan for X" a code change.
+  if (asksForPlan(text) && !coordinatedMutation) return "plan";
   // In an explicit implementation request, "read-only" can describe the product
   // (a read-only API/connection). A separate no-edit instruction is a conflict.
   if (mutation.test(text)) return forbidsEdits ? "ambiguous" : "mutate";
@@ -113,8 +117,18 @@ export function requestIntent(prompt: string): RequestIntent {
   if (coordinatedMutation) return "mutate";
   if (/^(?:plan|design|propose|scope|clarify|compare|grill|stress[- ]test|give (?:me )?(?:a |the )?plan)\b/i.test(text)) return "plan";
   if (/^(?:explain|discuss|describe|what|why|how|where|which|who|when|is|are|does|do we|tell me)\b/i.test(text)) return "discuss";
-  if (/^(?:review|audit|inspect|read|locate|find|search|show|list|analy[sz]e|assess|discover|understand|explore|map)\b/i.test(text)) return "read";
+  if (/^(?:review|audit|inspect|read|locate|find|search|show|list|analy[sz]e|assess|discover|understand|explore|map|check|investigate|research|look (?:into|at)|evaluate)\b/i.test(text)) return "read";
+  // "…and let me know what you find", "recommend an approach": an answer is the deliverable.
+  if (/\b(?:let me know|get back to me|report back)\b[^.?!]*\b(?:how|what|which|whether|if|why)\b|\brecommend(?:ation)?s?\b[^.?!]*\b(?:approach|option|way|tool|design)s?\b/i.test(text)) return "read";
   return "ambiguous";
+}
+
+/** The deliverable is a plan or proposal rather than a change to the code. */
+function asksForPlan(text: string): boolean {
+  // "write a plan", "first build a proper plan", "give me a roadmap": a plan noun as the object of
+  // a making verb. A plan that is part of the product ("a plan entity", "pricing plans") is not.
+  const makePlan = /\b(?:build|make|write|create|prepare|draft|put together|come up with|give me|draw up|outline)\s+(?:me\s+|us\s+)?(?:a|an|the|our)?\s*(?:proper|detailed|full|clear|concrete|rough|step[- ]by[- ]step|high[- ]level|solid|good)?\s*(?:plan|proposal|roadmap|strategy|design doc(?:ument)?)\b(?!\s*(?:entity|model|table|type|field|column|page|component|endpoint|tier|object|class|schema|id|price|limit)s?\b)/i;
+  return makePlan.test(text);
 }
 
 export function routeRequest(prompt: string): WorkflowName {
