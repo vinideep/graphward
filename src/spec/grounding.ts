@@ -95,8 +95,8 @@ async function firstMatch(root: string, files: string[], pattern: RegExp): Promi
  * input, whether removed IDs come back, all-or-nothing for several items, and ordering and limits
  * for lists. Where the touched code already has a convention, it is cited as evidence.
  */
-async function contractQuestions(root: string, request: string, files: string[]): Promise<CandidateQuestion[]> {
-  if (!SURFACE.test(request)) return [];
+export async function contractQuestions(root: string, request: string, files: string[], options: { always?: boolean } = {}): Promise<CandidateQuestion[]> {
+  if (!options.always && !SURFACE.test(request)) return [];
   const questions: CandidateQuestion[] = [];
   const json = await firstMatch(root, files, /--json|\bjson\b.*(?:flag|option)|JSON\.stringify/);
   questions.push({

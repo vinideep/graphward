@@ -102,7 +102,43 @@ What this round shows:
   - details only the user would think of: `--out` refusing to overwrite without `--force` (s5), `N of M claim(s)` (s4), the exact success line (s6);
   - never reusing a removed ID (s1), in every run, because no session asked it.
 
+## Round 3: sessions by default (GraphWard arm only, n=3 per cell)
+
+Round 2's gap was agents asking without a session. Two changes:
+- The first AskUserQuestion after a spec- or clarify-lane prompt, with no spec session started, is sent back once with directions to start one. Asking again goes through.
+- The spec-lane note itself lists the contract questions: output and `--json` shape, bad input, and, where they apply, ID reuse and order and limits.
+
+The plain Claude Code arm is unchanged by these hooks, so its round 2 numbers stand.
+
+| Scenario | Hidden tests | Requirements drawn out | Questions | Code-answerable asked | `spec_session` used | Sent back | Cost | Minutes |
+|---|---|---|---|---|---|---|---|---|
+| s4 filter `claims list` | 0.92 | 0.90 | 4.7 | 0.7 | 3 of 3 | 1 | $0.44 | 8.9 |
+| s5 export claims as Markdown | **1.00** | 1.00 | 4.3 | 0 | 3 of 3 | 1 | $0.46 | 7.9 |
+| s6 "a way to fix a typo in a claim" | **1.00** | 1.00 | 4.0 | 0 | 3 of 3 | 0 | $0.34 | 3.8 |
+| s1 `claims remove` (runs 10–12) | 0.96 | 0.90 | 4.7 | 0.3 | 3 of 3 | 1 | $0.37 | 5.3 |
+
+Held out (s4–s6, nine runs per arm):
+
+| | Plain Claude Code (round 2) | GraphWard round 2 | GraphWard round 3 |
+|---|---|---|---|
+| Hidden tests passed | 36% | 74% | **97%** |
+| Requirements drawn out | 0% | 57% | 97% |
+| Questions per run | 0 | 3.3 | 4.3 |
+| `spec_session` used | — | 5 of 12 runs | 12 of 12 runs |
+| Mean cost | $0.44 | $0.37 | $0.42 (−5% vs plain) |
+
+What this round shows:
+- **Every run used a session.** The send-back fired in 3 of 12 runs; the other 9 started one without it, most likely because the note now names the questions and says to put them in the session.
+- **Never reusing a removed ID (s1 REQ-7) passed in all three runs.** It had been missed in every earlier run.
+- **Still missed:** the `N of M claim(s)` header (s4, two runs: a detail only the user would think of), and the `--json` shape in one s1 run.
+- **Code-answerable questions:** 3 in 12 runs, all about what `--json` should return, which the agent treated as a fact. The code doesn't say, so these were arguably fair questions.
+
+Caveats:
+- The same author wrote the contract questions and the held-out scenarios, so the scenarios may be closer to those questions than a stranger's requests would be.
+- Three runs per cell. The round 2 and round 3 runs differ in time of day and machine load as well as in GraphWard.
+
 ## Next
 
-- Make the session the path agents take, not one option among several. For example, the first-edit reminder could also fire when AskUserQuestion was used but no session was started, or the triage note could carry the grounding questions itself.
+- Held-out scenarios written by someone else, to test the caveat above.
+- Plain Claude Code told to ask first ("Ask me whatever you need", `SPEC_PROMPT=ask`), to separate "asks at all" from "asks the right questions".
 - The grilling-skill arm, which needs a local copy of that skill.

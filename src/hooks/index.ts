@@ -196,7 +196,7 @@ export function claudeCodeHookSettings(): string {
         SessionStart: [{ hooks: [{ type: "command", command: hookCommand("session-start") }] }],
         PreToolUse: [
           // Anchored: an unanchored regex matcher also fires on TodoWrite, BashOutput, etc.
-          { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("pre-tool-use"), onFailure: "block" }] },
+          { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|AskUserQuestion|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("pre-tool-use"), onFailure: "block" }] },
         ],
         PostToolUse: [
           { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|AskUserQuestion|ExitPlanMode|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("post-tool-use") }] },
@@ -837,7 +837,7 @@ interface SessionState {
   /** Hosts without a prompt-submit event: digest of the last prompt already observed from a tool event. */
   observedPrompt?: string;
   /** Set when triage sent the latest prompt to the spec/clarify lane; the first edit is reminded once. */
-  specPending?: { at: string; lane: string };
+  specPending?: { at: string; lane: string; asked?: boolean };
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
@@ -984,6 +984,34 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
   }
 }
 
+/** True when a spec session's decisions were written at or after `at` (an ISO timestamp). */
+async function specSessionSince(root: string, at: string): Promise<boolean> {
+  const { SPEC_DIR } = await import("../spec/session.js");
+  const { readdir } = await import("node:fs/promises");
+  try {
+    for (const slug of await readdir(path.join(root, SPEC_DIR))) {
+      try { if ((await stat(path.join(root, SPEC_DIR, slug, "decisions.json"))).mtime.toISOString() >= at) return true; } catch { /* not a session */ }
+    }
+  } catch { /* no specs yet */ }
+  return false;
+}
+
+/**
+ * Once per request: AskUserQuestion after a prompt triaged as spec or clarify, with no spec session
+ * started. In the 2026-12 benchmark 7 of 12 agents asked their own questions this way, so the
+ * grounded and contract questions never reached the user (requirements drawn out: 0.43–0.57 vs
+ * 0.71–1.0 with a session). Sent back once with directions; a second attempt goes through.
+ */
+async function askReminder(root: string, input: HookInput): Promise<string | undefined> {
+  if (!input.session_id) return undefined;
+  const state = await readState(root, input);
+  const pending = state.specPending;
+  if (!pending || pending.asked) return undefined;
+  await writeState(root, input, { ...state, specPending: { ...pending, asked: true } });
+  if (await specSessionSince(root, pending.at)) return undefined;
+  return "GraphWard: not yet. Start a spec_session first (action start, the user's request verbatim). It returns questions grounded in the code, including the contract ones these questions tend to miss (exact output and --json shape, exit codes, ID reuse, order and limits). Add your questions to it in the same call, call next, and ask what next returns in one AskUserQuestion. This note appears once; asking again goes through.";
+}
+
 /**
  * Once per request: the first source edit after a prompt triaged as an underspecified feature, when
  * no spec session was started or updated since. A note, never a block (no approval gate).
@@ -994,15 +1022,7 @@ async function specReminder(root: string, input: HookInput): Promise<string | un
   const pending = state.specPending;
   if (!pending) return undefined;
   await writeState(root, input, { ...state, specPending: undefined });
-  const { SPEC_DIR } = await import("../spec/session.js");
-  const { readdir } = await import("node:fs/promises");
-  let started = false;
-  try {
-    for (const slug of await readdir(path.join(root, SPEC_DIR))) {
-      try { if ((await stat(path.join(root, SPEC_DIR, slug, "decisions.json"))).mtime.toISOString() >= pending.at) { started = true; break; } } catch { /* not a session */ }
-    }
-  } catch { /* no specs yet */ }
-  if (started) return undefined;
+  if (await specSessionSince(root, pending.at)) return undefined;
   return `GraphWard: this is the first edit for a request triaged as ${pending.lane === "spec" ? "a feature it does not fully specify" : "underspecified"}, and no spec_session has been started. Unless the user said to proceed without questions, stop editing and settle the open decisions with the user first (spec_session start → add → next → AskUserQuestion), then continue.`;
 }
 
@@ -1145,6 +1165,10 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
 }
 
 async function onPreToolUse(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
+  if (input.tool_name === "AskUserQuestion") {
+    const reminder = await askReminder(root, input).catch(() => undefined);
+    return reminder ? deny(reminder) : ALLOW;
+  }
   const effect = toolEffect(input);
   // Persist before any allow/deny/foreign-workspace branch: a failed or restored edit
   // still makes session provenance uncertain. The host remains the permission owner.
@@ -1637,6 +1661,14 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             const gate = await taskGateMode(root);
             const triage = triageRequest(promptText, pack?.pointers ?? [], { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" });
             guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
+            // The contract questions travel with the note too, so they reach the user even when the
+            // agent asks without a session (7 of 12 benchmark runs did).
+            if (triage.lane === "spec" && guidance) {
+              const { contractQuestions } = await import("../spec/grounding.js");
+              const files = [...new Set((pack?.pointers ?? []).map(pointer => pointer.path))];
+              const contract = await contractQuestions(root, promptText, files, { always: true }).catch(() => []);
+              if (contract.length) guidance += `\nThe request leaves these open; include them in the session unless the user already answered them:\n${contract.map(question => `- ${question.question} Options: ${(question.options ?? []).join(" | ")}`).join("\n")}`;
+            }
             // Remembered so the first edit can point out that the questions were skipped.
             if (input.session_id) {
               const state = await readState(root, input);

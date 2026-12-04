@@ -19,6 +19,7 @@
   - exit codes and messages for a missing argument or an unknown name or ID.
 
   A request to remove or delete things also gets: can a removed ID be reused, and when one of several items fails, are the others still removed? A request to list things also gets order and default limit. Where the touched code already has a convention (an existing `--json`, exit code 2 for usage errors), the line is cited.
+- **Questions go through the spec session.** For a request triaged as a feature to specify (or an underspecified change), the first AskUserQuestion without a spec session is sent back once, asking the agent to start one so the grounded and contract questions reach the user; asking again goes through. In the spec benchmark 7 of 12 agents asked directly and drew out fewer requirements. The spec-lane note itself also lists the output and bad-input questions (plus ID reuse and order and limits where they apply), so they are asked even without a session. Claude Code's PreToolUse matcher now includes `AskUserQuestion`; existing installs pick it up on the next `graphward update`.
 - **Fewer `spec_session` round trips.** One call can now add questions, settle facts as they are added (`answer` plus `evidence` on a fact, checked like `resolve`), record answers and skip categories. `start` accepts `questions` too.
 - **`spec_session` `check`.** The spec (`docs/specs/<slug>/spec.md`) is checked like code and fails with a list of problems; nothing is fixed quietly. It checks that:
   - every requirement `REQ-…` is an EARS statement with SHALL;
