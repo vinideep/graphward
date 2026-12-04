@@ -1191,6 +1191,14 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
     if (effect.kind === "edit" && !paths.length) return deny('Mutation payload does not expose a supported target.');
   }
 
+  if (effect.kind === "shell") {
+    // Agents also edit through the shell (python/sed/heredocs). In the 2026-12 spec benchmark one
+    // skipped the questions that way, so a shell write to a source file gets the same reminder.
+    const writes = effect.command !== undefined ? inPlaceEditTargets(effect.command) ?? scriptWriteTargets(effect.command) : undefined;
+    const source = (writes ?? []).filter(file => isInsideProject(root, path.resolve(root, file)) && isSourceFile(path.relative(root, path.resolve(root, file)).replace(/\\/g, "/")));
+    const reminder = source.length ? await specReminder(root, input).catch(() => undefined) : undefined;
+    return reminder ? context(reminder) : ALLOW;
+  }
   if (effect.kind !== "edit") return ALLOW;
   const targetPath = input.tool_input?.file_path ?? effect.paths[0];
   if (!targetPath || !isInsideProject(root, targetPath)) return ALLOW;

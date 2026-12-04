@@ -1,50 +1,55 @@
-# Spec benchmark: pilot results (2026-12-04)
+# Spec benchmark results (2026-12-04)
 
-The agent and the simulated user both ran on Sonnet 5.5, with one run per scenario and arm (n=1). Treat this as a pilot, not a measurement.
+Setup: the agent and the simulated user both ran on Sonnet 5.5. Each scenario and arm ran 3 times, except where noted. Every run's prompt was the scenario's one-line request, unchanged.
 
-## Before the fixes
-
-These runs used only the first scenario.
+## Before the fixes (scenario 1 only, one run per arm)
 
 | Arm | Hidden tests | Questions | `spec_session` calls |
 |---|---|---|---|
 | Plain Claude Code | 3/8 | 0 | — |
 | GraphWard | 3/8 | 0 | 0 |
 
-The spec-lane instruction reached the model, and the model ignored it. In a separate check, Haiku ran `spec_session` but had no way to ask the user. It picked every recommended option itself and recorded the session as settled.
+The spec-lane instruction reached the model, and the model ignored it. In a separate check, Haiku ran `spec_session` with no way to ask, picked every recommended option itself, and recorded the session as settled.
 
-## After the fixes
+## After the fixes (n=3 per cell)
 
 The fixes:
 - `spec_session` accepts only answers the user actually gave.
 - A new command whose behaviour the request doesn't describe goes to the spec lane.
 - The spec-lane instruction opens with "do not edit files yet".
-- The first edit gets a reminder if no spec session has started.
+- The first edit gets a reminder when no spec session has started.
 
 | Scenario | Arm | Hidden tests | Requirements drawn out | Questions | Code-answerable asked | Cost | Minutes |
 |---|---|---|---|---|---|---|---|
-| `gw claims remove` | plain | 6/8 | 1/7 | 1 | 0 | $0.55 | 1.6 |
-| `gw claims remove` | GraphWard | 6/8 | 4/7 | 2 | 0 | $0.19 | 2.3 |
-| `gw verify --history` | plain | 3/8 | 0/8 | 0 | 0 | $0.23 | 1.3 |
-| `gw verify --history` | GraphWard | **8/8** | 7/8 | 6 | 0 | $1.36 | 11.8 |
-| `gw config check` | plain | 5/9 | 0/9 | 0 | 0 | $0.67 | 2.8 |
-| `gw config check` | GraphWard | **8/9** | 8/9 | 5 | 0 | $0.79 | 8.5 |
+| `gw claims remove` | plain | 0.50 | 0.10 | 0.7 | 0 | $0.47 | 4.9 |
+| `gw claims remove` | GraphWard | 0.67 | 0.38 | 1.7 | 0 | $0.18 | 2.2 |
+| `gw claims remove` | GraphWard + shell reminder (runs 4–6) | 0.79 | 0.67 | 3.7 | 0 | $0.30 | 3.0 |
+| `gw verify --history` | plain | 0.29 | 0.00 | 0.0 | 0 | $0.25 | 1.3 |
+| `gw verify --history` | GraphWard | **1.00** | 0.92 | 4.7 | 0 | $0.79 | 9.2 |
+| `gw config check` | plain | 0.56 | 0.00 | 0.0 | 0 | $0.63 | 4.4 |
+| `gw config check` | GraphWard | **0.96** | 0.96 | 4.0 | 0 | $0.76 | 6.8 |
 
-| Totals | Plain Claude Code | GraphWard |
+Over all nine runs per arm (runs 1–3):
+
+| | Plain Claude Code | GraphWard |
 |---|---|---|
-| Hidden tests passed | 14/25 (56%) | 22/25 (88%) |
-| Requirements drawn out | 5% | 78% |
-| Questions per run | 0.3 | 4.3 |
+| Hidden tests passed | **45%** | **88%** |
+| Requirements drawn out | 3% | 75% |
+| Questions per run | 0.2 | 3.4 |
 | Code-answerable questions | 0 | 0 |
-| Mean cost | $0.48 | $0.78 (+62%) |
+| Mean cost | $0.45 | $0.58 (+29%) |
 
 ## What the runs show
 
-- **Where the gain comes from.** When GraphWard runs the session, the user's real requirements reach the code. Plain Claude Code guessed: it never asked about the JSON shape, limits, messages or exit codes, and the hidden tests failed on exactly those.
-- **The claims run went differently.** GraphWard asked once with AskUserQuestion, without `spec_session`. It never reached the areas behind the two requirements it missed: the `--json` output and never reusing a removed ID.
-- **Cost and time.** The two full sessions made 10–11 `spec_session` calls. Each run also spent minutes on verification: Stop's 60 s budget ran out on this repository's affected tests, so the agent ran the whole suite itself. That overhead is unrelated to the questions.
-- **To do next:**
-  - more runs per cell;
-  - 6–8 scenarios;
-  - the grilling-skill arm;
-  - fewer `spec_session` round trips, for example accepting add and resolve in one call.
+- **Plain Claude Code almost never asks**, and fails on what it guessed. In one run it chose `gw claims remove CLM-0001` (a positional ID) where the user wanted `--id`, and all eight tests failed. In every `config check` run it guessed the same wrong output (no "Config OK", no `--json` shape, no handling of a missing file).
+- **When GraphWard runs the session, the user's requirements reach the code.** Both `verify --history` and `config check` scored 0.96–1.00 in every run, and no question was one the code could have answered.
+- **`gw claims remove` was weaker,** because Sonnet edited through `python3` in Bash. The first-edit reminder only watched the Edit and Write tools, so it never fired, and none of runs 1–3 used `spec_session`. Shell writes to source files now trigger it too. In runs 4–6 all three runs used `spec_session` and scored 0.75, 0.75 and 0.875. The two requirements still missed (the `--json` shape, and never reusing a removed ID) were never asked about.
+- **Cost is +29% per run.** Wall time is longer too, but it includes the simulated user's own model calls (about 10–30 s each). Two other things add time and tokens:
+  - full sessions make 6–11 `spec_session` calls;
+  - Stop's 60 s budget ran out on this repository's affected tests, so agents ran the whole suite themselves.
+
+## Next
+
+- Fewer `spec_session` round trips, for example accepting add and resolve in one call.
+- Questions that reach output formats and identifier lifecycles, which is where the claims misses were.
+- 6–8 scenarios, and the grilling-skill arm.

@@ -168,4 +168,8 @@ test('hooks record the user words and remind the first edit once when the questi
   const first = await edit();
   assert.match(first.stdout, /no spec_session has been started/);
   assert.doesNotMatch((await edit()).stdout ?? '', /no spec_session/, 'only once');
+  // Editing through the shell (a python heredoc) gets the same reminder.
+  await runHook('user-prompt-submit', root, { session_id: 's10', prompt: 'Add a `gw claims remove` command so I can delete claims I added by mistake.', cwd: root }, 'claude-code');
+  const shell = await runHook('pre-tool-use', root, { session_id: 's10', tool_name: 'Bash', tool_input: { command: "python3 - <<'EOF'\np='src/claims.ts'\ns=open(p).read()\nopen(p,'w').write(s + '//')\nEOF" }, cwd: root }, 'claude-code');
+  assert.match(shell.stdout, /no spec_session has been started/);
 });
