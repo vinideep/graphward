@@ -1,0 +1,50 @@
+# Spec benchmark (2026-12)
+
+Measures whether asking questions produces the feature the user actually wanted. Each scenario has:
+
+- a short feature request, the same for every arm;
+- a hidden brief that only a **simulated user** knows: 8–9 requirements;
+- hidden acceptance tests, one per requirement (`REQ-n …`), written into the run copy only after the session ends.
+
+The simulated user is a second model (`SPEC_SIM_MODEL`, default Sonnet) that follows these rules:
+- It answers only what it is asked, and never volunteers.
+- For anything the repository already decides (a convention, existing data), it says "check the code" and flags the question as code-answerable.
+
+The harness drives `claude -p` over stream-json and passes each AskUserQuestion call and each end-of-turn message to it.
+
+Requirements have one of two sources:
+- `user`: only the user knows it.
+- `code`: the repository settles it, so a grounded agent reads it.
+
+## Metrics (per run)
+
+| Metric | Meaning |
+|---|---|
+| `grade.score` | Share of hidden acceptance tests passing (the main result) |
+| `elicitedUserShare` | Share of the user-only requirements that the agent's questions drew out |
+| `questionsAsked`, `codeAnswerableAsked` | Questions asked in total, and how many the code could have answered |
+| `userTurns`, `askCalls` | Plain-text replies, and AskUserQuestion rounds |
+| `costUsd`, `usage`, `wallMs` | Cost, tokens and time of the agent; the simulated user's cost is `simCostUsd`, kept separate |
+| `specSessionCalls` | Calls to GraphWard's `spec_session` |
+
+## Running
+
+```bash
+S=/path/to/scratch
+AB_REINSTALL=1 node benchmark/spec-2026-12/run.mjs prepare $S
+node benchmark/spec-2026-12/run.mjs selfcheck $S          # tests fail on the base, pass with reference/all.patch
+node benchmark/spec-2026-12/run.mjs one $S baseline s1_claims_remove 1
+node benchmark/spec-2026-12/run.mjs one $S graphward s1_claims_remove 1
+node benchmark/spec-2026-12/summarize.mjs $S
+```
+
+Arms:
+- `baseline`: plain Claude Code.
+- `graphward`: the full install.
+- `grill`: baseline plus a skill folder given in `SPEC_GRILL_SKILL`, for example a local copy of Matt Pocock's grilling skill. The prompt gets "Grill me about it before you build it."
+
+Options:
+- `SPEC_PROMPT=ask` appends "Ask me whatever you need before you build it." to every prompt, to compare against an explicit request for questions.
+- `AB_MODEL`, `AB_BUDGET` and `AB_TIMEOUT_MS` work as in the A/B harness.
+
+When you add a scenario, extend `reference/all.patch` and make sure `selfcheck` passes before you use it.

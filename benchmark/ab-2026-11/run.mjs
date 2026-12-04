@@ -7,7 +7,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync, spawn } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { TASKS } from "./tasks.mjs";
 import { runMetrics } from "./metrics.mjs";
 
@@ -16,10 +16,10 @@ const CLAUDE = process.env.CLAUDE_BIN || "claude";
 const MODEL = process.env.AB_MODEL || "claude-sonnet-5-5";
 const BUDGET = process.env.AB_BUDGET || "4";
 const TIMEOUT_MS = Number(process.env.AB_TIMEOUT_MS || 25 * 60_000);
-const run = (cwd, cmd, args) => { const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${r.stderr}`); return r.stdout; };
+export const run = (cwd, cmd, args) => { const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${r.stderr}`); return r.stdout; };
 const GW_FILES = ["CLAUDE.md", "AGENTS.md", ".claude", ".graphward", ".agents", ".codex", ".mcp.json", ".gwignore"];
 
-function prepare(scratch) {
+export function prepare(scratch) {
   const base = path.join(scratch, "base");
   rmSync(base, { recursive: true, force: true });
   // AB_SOURCE: benchmark another (already GraphWard-installed) project, e.g. a lean copy of a
@@ -76,7 +76,7 @@ function prepare(scratch) {
   console.log("prepared", base);
 }
 
-function applyArm(dir, arm) {
+export function applyArm(dir, arm) {
   if (arm === "baseline") { for (const f of GW_FILES) rmSync(path.join(dir, f), { recursive: true, force: true }); return null; }
   const mcpPath = path.join(dir, ".mcp.json");
   const mcp = JSON.parse(readFileSync(mcpPath, "utf8"));
@@ -228,7 +228,10 @@ async function one(scratch, arm, taskId, rep) {
   console.log(JSON.stringify({ id, prompts, pass: grade.pass, score: grade.score, turns: record.numTurns, cost: record.costUsd, tools: record.toolCalls, mcp: record.mcpCalls, hookBlocks: record.hookBlocks }));
 }
 
-const [cmd, scratch, ...rest] = process.argv.slice(2);
-if (cmd === "prepare") prepare(scratch);
-else if (cmd === "one") await one(scratch, ...rest);
-else { console.error("usage: run.mjs prepare|one <scratch> [arm task rep]"); process.exit(1); }
+// Imported by the spec benchmark for prepare/applyArm; only run the CLI when executed directly.
+if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+  const [cmd, scratch, ...rest] = process.argv.slice(2);
+  if (cmd === "prepare") prepare(scratch);
+  else if (cmd === "one") await one(scratch, ...rest);
+  else { console.error("usage: run.mjs prepare|one <scratch> [arm task rep]"); process.exit(1); }
+}
