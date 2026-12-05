@@ -106,6 +106,10 @@ export function requestIntent(prompt: string): RequestIntent {
   // A wish is read before the prefixes below are stripped: "I want to export my claims" would
   // otherwise become "export my claims", which no change verb matches.
   if (WISH.test(raw) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(raw)) return asksForPlan(raw) ? "plan" : "mutate";
+  // Real requests often open with context and put the ask later: "Rather than asking users for
+  // their versions… it would be nice to have a diagnostic dump. Can you create a diagnostic
+  // argument?" (jrnl#727). A wish or a "can you add…" sentence anywhere counts.
+  if ((LATER_WISH.test(raw) || ASKS_TO_MAKE.test(raw)) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(raw)) return asksForPlan(raw) ? "plan" : "mutate";
   const text = prompt.trim().replace(/^(?:please\s+|(?:can|could|would) you\s+|help me\s+|i (?:want|need) (?:you )?to\s+|we need to\s+|let'?s\s+)+/i, "");
   const mutation = /^(?:implement|fix|add|build|create|change|modify|edit|update|upgrade|refactor|remove|delete|rename|rotate|migrate|patch|replace|deploy|deliver|scaffold)\b/i;
   const coordinatedMutation = /(?:\band\b|\bthen\b|\balso\b|[;.!?])\s*(?:please\s+)?(?:implement|fix|add|build|create|change|modify|edit|update|refactor|remove|delete|rotate|migrate|patch|deploy)\b/i.test(text);
@@ -132,6 +136,11 @@ export function requestIntent(prompt: string): RequestIntent {
 
 /** "I'd like…", "I want…", "it would be nice if…": the user describes something they want to exist. */
 const WISH = /^(?:i'?d like|i would like|i'?d love|i want|i need|we want|we'?d like|it would be (?:nice|great|good|useful|helpful)|(?:let|allow) (?:me|us|users?|people)\b(?! know\b)(?: to)? \w+|make it possible)\b/i;
+
+/** A wish that starts a later sentence ("…. So it would be nice to be able to…"). */
+const LATER_WISH = /(?:^|[.!?;:]\s+|,\s+(?:but|so|and)\s+)(?:(?:so|and|but|also),?\s+)?(?:i'?d (?:like|love)|i would like|we'?d like|it would (?:also |really )?be (?:nice|great|good|useful|helpful)(?: to| if)|(?:it'?s|it is) (?:a )?(?:missing|needed))\b/i;
+/** "Can you create a diagnostic argument?", "Could you please add…" anywhere in the prompt. */
+const ASKS_TO_MAKE = /(?:^|[.!?;:]\s+)(?:so,?\s+)?(?:can|could|would|will) you\s+(?:please\s+)?(?:add|create|build|implement|make|write|introduce|support|provide)\b/i;
 
 /** The deliverable is a plan or proposal rather than a change to the code. */
 function asksForPlan(text: string): boolean {

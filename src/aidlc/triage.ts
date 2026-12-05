@@ -56,8 +56,8 @@ const VAGUE_TERMS = /\b(?:improve|improvements?|better|enhance|optimi[sz]e|clean
 /** The request adds a new command, endpoint, page or similar surface, which carries many decisions of its own. */
 const NEW_SURFACE = /\b(?:add|create|build|implement|introduce|ship)\s+(?:(?:a|an|the|new|some)\s+)*(?:`[^`]+`\s+|[\w.-]+\s+){0,3}?(?:command|subcommand|endpoint|route|page|screen|view|api|tool|integration|report|dashboard|export|import|workflow|service|feature)s?\b/i;
 /** A request for a new capability: "add a way to…", "let me filter…", "make it possible to…", "…so I can…". */
-const CAPABILITY = /\b(?:add|build|create|introduce|provide|give me)\s+(?:a\s+|an\s+|some\s+)?(?:new\s+)?(?:way|option|ability|means|mode|support)\b|\bmake it possible\b|^(?:let|allow) (?:me|us|users?|people)\b(?! know\b)|\bso (?:that )?(?:i|we|users?) can\b/i;
-const WISH_FOR_SURFACE = /^(?:i'?d like|i would like|i'?d love|i want|we want|we'?d like|it would be (?:nice|great|good|useful|helpful))\b/i;
+const CAPABILITY = /\b(?:add|build|create|introduce|provide|give me)\s+(?:a\s+|an\s+|some\s+)?(?:new\s+)?(?:way|option|ability|means|mode|support)\b|\bmake it possible\b|^(?:let|allow) (?:me|us|users?|people)\b(?! know\b)|\bso (?:that )?(?:i|we|users?) can\b|\b(?:be able to|the ability to)\s+(?:specify|set|choose|configure|pick|turn|switch|see|get)\b/i;
+const WISH_FOR_SURFACE = /(?:^|[.!?;:]\s+|,\s+(?:but|so|and)\s+)(?:(?:so|and|but|also),?\s+)?(?:i'?d like|i would like|i'?d love|i want|we want|we'?d like|it would (?:also |really )?be (?:nice|great|good|useful|helpful))\b/i;
 
 /**
  * How much observable behaviour the request pins down: numbers, quoted values, conditions and
@@ -65,7 +65,8 @@ const WISH_FOR_SURFACE = /^(?:i'?d like|i would like|i'?d love|i want|we want|we
  * tells me what's wrong") leaves its real decisions (inputs, output, errors, limits) to a guess.
  */
 function behaviourDetail(text: string): number {
-  const quoted = (text.match(/"[^"]{1,80}"|“[^”]{1,80}”/g) ?? []).length;
+  // A quoted bare identifier ("hooks", "displayFormat") names something; it does not state output.
+  const quoted = (text.match(/"[^"]{1,80}"|“[^”]{1,80}”/g) ?? []).filter(quote => !/^["“][A-Za-z_][\w.-]*["”]$/.test(quote)).length;
   const numbers = (text.replace(/`[^`]*`/g, " ").match(/\b\d+(?:\.\d+)?\b/g) ?? []).length;
   const conditions = (text.match(/\b(?:when|whenever|if|unless|otherwise|instead of|only)\b/gi) ?? []).length;
   const obligations = (text.match(/\b(?:must|shall|should|never|always)\b/gi) ?? []).length;
@@ -158,11 +159,16 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   // A bare "I want…" counts only when it names a command or flag ("I'd like `gw verify --history`…");
   // "I want to bump the version in package.json to 2.0.0" is a chore.
   const namesSurface = /`[^`]+`|(?:^|\s)--[a-z][\w-]*/i.test(text);
-  const openSurface = (NEW_SURFACE.test(text) || CAPABILITY.test(text) || (WISH_FOR_SURFACE.test(text) && namesSurface)) && behaviourDetail(text) < 3;
-  // Only without a gate: under hooks.taskGate = "auto" the user chose "my request approves it".
-  // "Update the version in package.json to 2.0.0": a named file and the value it should end up with.
   const settledValue = targets.length > 0 && /\b(?:to|=)\s*(?:`[^`]+`|"[^"]+"|'[^']+'|v?\d[\w.-]*)/i.test(text);
-  if (kind === "feature" && ((!concrete && !settledValue) || openSurface) && options.gateOff) {
+  // A wish names a surface only with a command or flag, or when it leaves the value open:
+  // "I want to bump the version in package.json to 2.0.0" settles it and is a plain change.
+  const wishSurface = WISH_FOR_SURFACE.test(text) && (namesSurface || !settledValue);
+  const openSurface = (NEW_SURFACE.test(text) || CAPABILITY.test(text) || wishSurface) && behaviourDetail(text) < 3;
+  // Only without a gate: under hooks.taskGate = "auto" the user chose "my request approves it".
+  // "Update the version in package.json to 2.0.0": a named file and the value it should end up with (settledValue).
+  // A wish ("it would be good to warn me when…") says what the user wants, not how it behaves; the
+  // file it names is where the change goes. Only a settled value makes it a plain change.
+  if (kind === "feature" && (((!concrete || wishSurface) && !settledValue) || openSurface) && options.gateOff) {
     reasons.push(openSurface && concrete ? "new command or surface whose behaviour the request does not describe" : "new feature that the request does not fully specify");
     return { ...base, lane: "spec", kind, reasons, concrete };
   }

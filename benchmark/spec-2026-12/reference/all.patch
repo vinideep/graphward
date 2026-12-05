@@ -1,5 +1,5 @@
 diff --git a/src/claims/index.ts b/src/claims/index.ts
-index 88cf5ec..d50dbf7 100644
+index 88cf5ec..54865fa 100644
 --- a/src/claims/index.ts
 +++ b/src/claims/index.ts
 @@ -65,6 +65,8 @@ export interface ClaimStore {
@@ -20,7 +20,7 @@ index 88cf5ec..d50dbf7 100644
    for (const c of store.claims) {
      const m = c.id.match(/CLM-(\d+)/);
      if (m) max = Math.max(max, parseInt(m[1], 10));
-@@ -189,10 +191,26 @@ export async function addClaim(root: string, input: NewClaim): Promise<Claim> {
+@@ -189,10 +191,43 @@ export async function addClaim(root: string, input: NewClaim): Promise<Claim> {
      author: input.author.trim(),
    };
    store.claims.push(claim);
@@ -29,6 +29,23 @@ index 88cf5ec..d50dbf7 100644
    return claim;
  }
  
++/** Replace an existing claim's evidence and author in place (`claims add --clobber`); the ID stays. */
++export async function replaceClaim(root: string, id: string, input: NewClaim): Promise<Claim> {
++  if (!input.author?.trim()) throw new Error("An asserted claim needs --author: unchecked statements must have an owner.");
++  const store = await loadClaims(root);
++  const claim = store.claims.find(c => c.id === id);
++  if (!claim) throw new Error(`Claim ${id} not found.`);
++  const evidence: ClaimEvidence[] = [];
++  for (const ev of input.evidence) {
++    const contentHash = await hashSpan(root, ev);
++    if (contentHash === null) throw new Error(`Evidence not found or out of range: ${evLabel(ev)}`);
++    evidence.push({ path: ev.path.replace(/\\/g, "/"), lines: ev.lines, contentHash });
++  }
++  Object.assign(claim, { kind: "asserted", statement: input.statement, evidence, confidence: "unknown", lastVerified: new Date().toISOString(), author: input.author.trim() });
++  await writeClaims(root, store);
++  return claim;
++}
++
 +/** Remove asserted claims by id. All or nothing: an unknown or derived id removes none. */
 +export async function removeClaims(root: string, ids: string[]): Promise<{ removed: string[]; notFound: string[]; derived: string[] }> {
 +  const store = await loadClaims(root);
@@ -48,7 +65,7 @@ index 88cf5ec..d50dbf7 100644
  // Verification
  // ---------------------------------------------------------------------------
 diff --git a/src/cli/app.ts b/src/cli/app.ts
-index 63aa1b8..1cca59b 100644
+index 63aa1b8..f0bdd6d 100644
 --- a/src/cli/app.ts
 +++ b/src/cli/app.ts
 @@ -15,9 +15,9 @@ export { createPromptOverwrite };
@@ -75,7 +92,23 @@ index 63aa1b8..1cca59b 100644
    full?: boolean;
    impactOnly?: boolean;
    transitive?: boolean;
-@@ -196,6 +201,11 @@ function parseArgs(args: string[]): Options {
+@@ -49,6 +54,7 @@ interface Options {
+   author?: string;
+   budget: number;
+   strict: boolean;
++  clobber?: boolean;
+   host: string;
+   failOn?: string;
+   providerPolicy?: ProviderPolicy;
+@@ -185,6 +191,7 @@ function parseArgs(args: string[]): Options {
+   let author: string | undefined;
+   let budget = 2000;
+   let strict = false;
++  let clobber = false;
+   let host = "claude-code";
+   let failOn: string | undefined;
+   let providerPolicy: ProviderPolicy | undefined;
+@@ -196,6 +203,11 @@ function parseArgs(args: string[]): Options {
    const positionals: string[] = [];
    let intent: string | undefined;
    let id: string | undefined;
@@ -87,7 +120,7 @@ index 63aa1b8..1cca59b 100644
    let full = false;
    let impactOnly = false;
    let transitive = false;
-@@ -266,6 +276,16 @@ function parseArgs(args: string[]): Options {
+@@ -266,6 +278,16 @@ function parseArgs(args: string[]): Options {
        intent = remaining[++index];
      } else if (arg.startsWith("--intent=")) {
        intent = arg.slice("--intent=".length);
@@ -104,7 +137,16 @@ index 63aa1b8..1cca59b 100644
      } else if (arg === "--id") {
        id = remaining[++index];
      } else if (arg.startsWith("--id=")) {
-@@ -400,7 +420,7 @@ function parseArgs(args: string[]): Options {
+@@ -324,6 +346,8 @@ function parseArgs(args: string[]): Options {
+       budget = parseInt(arg.slice("--budget=".length), 10);
+     } else if (arg === "--strict") {
+       strict = true;
++    } else if (arg === "--clobber") {
++      clobber = true;
+     } else if (arg === "--host") {
+       host = remaining[++index] ?? host;
+     } else if (arg.startsWith("--host=")) {
+@@ -400,7 +424,7 @@ function parseArgs(args: string[]): Options {
        hookEvent = arg;
      } else if (command === "gate" && gateName === undefined) {
        gateName = arg;
@@ -113,7 +155,7 @@ index 63aa1b8..1cca59b 100644
        positional = arg;
      } else if (command === "providers" && providerAction === undefined) {
        if (!["status", "install", "repair", "upgrade", "expose", "hide", "purge", "index"].includes(arg)) throw new Error(`Unknown providers action "${arg}".`);
-@@ -444,6 +464,11 @@ function parseArgs(args: string[]): Options {
+@@ -444,11 +468,17 @@ function parseArgs(args: string[]): Options {
      impactOnly,
      transitive,
      statement,
@@ -125,7 +167,13 @@ index 63aa1b8..1cca59b 100644
      evidence,
      confidence,
      author,
-@@ -591,7 +616,22 @@ export async function main(): Promise<void> {
+     budget: Number.isNaN(budget) ? 2000 : budget,
+     strict,
++    clobber,
+     host,
+     failOn,
+     providerPolicy,
+@@ -591,7 +621,22 @@ export async function main(): Promise<void> {
      output.write(`${await packageVersion()}\n`);
      return;
    }
@@ -148,7 +196,7 @@ index 63aa1b8..1cca59b 100644
  
    if (options.command === "hook") {
      const { runHook, normalizeInput, isHookEvent, isHookHost } = await import("../hooks/index.js");
-@@ -818,6 +858,22 @@ export async function main(): Promise<void> {
+@@ -818,6 +863,22 @@ export async function main(): Promise<void> {
      return;
    }
  
@@ -171,7 +219,17 @@ index 63aa1b8..1cca59b 100644
    if (options.command === "verify") {
      const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV, VERIFY_ORIGIN_ENV } = await import("../verify/index.js");
      const { loadHookConfig } = await import("../hooks/index.js");
-@@ -934,6 +990,18 @@ export async function main(): Promise<void> {
+@@ -879,7 +940,8 @@ export async function main(): Promise<void> {
+         if (failing?.outputTail) output.write(`${failing.outputTail.trimEnd()}\n`);
+       }
+     }
+-    process.exitCode = record.verdict === "pass" ? 0 : 1;
++    // 1: a check failed. 8: nothing failed, but nothing could be verified (2 is the usage-error code).
++    process.exitCode = record.verdict === "pass" ? 0 : noCommands ? 8 : 1;
+     if (readline) readline.close();
+     return;
+   }
+@@ -934,6 +996,18 @@ export async function main(): Promise<void> {
      return;
    }
  
@@ -190,7 +248,27 @@ index 63aa1b8..1cca59b 100644
    if (options.command === "claims") {
      const claims = await import("../claims/index.js");
      const action = options.positional ?? "verify";
-@@ -957,12 +1025,72 @@ export async function main(): Promise<void> {
+@@ -945,6 +1019,19 @@ export async function main(): Promise<void> {
+         return;
+       }
+       try {
++        const existing = (await claims.loadClaims(options.root)).claims.find(c => c.statement.trim() === options.statement!.trim());
++        if (existing && !options.clobber) {
++          output.write(`Could not add claim: "${options.statement}" is already claimed by ${existing.id}; use the --clobber flag to overwrite it.\n`);
++          process.exitCode = 1;
++          if (readline) readline.close();
++          return;
++        }
++        if (existing) {
++          const changed = await claims.replaceClaim(options.root, existing.id, { statement: options.statement!, evidence: claims.parseEvidenceSpec(options.evidence!), author: options.author! });
++          output.write(options.json ? `${JSON.stringify(changed, null, 2)}\n` : `Changed ${changed.id}\n`);
++          if (readline) readline.close();
++          return;
++        }
+         const claim = await claims.addClaim(options.root, {
+           statement: options.statement,
+           evidence: claims.parseEvidenceSpec(options.evidence),
+@@ -957,12 +1044,72 @@ export async function main(): Promise<void> {
          output.write(`${error instanceof Error ? error.message : String(error)}\n`);
          process.exitCode = 1;
        }

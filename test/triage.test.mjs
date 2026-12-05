@@ -133,3 +133,15 @@ test('under auto-low-risk, fully specified features and renames go straight to t
   assert.equal(auto('Add a --fail-on-stale flag to the CLI').lane, 'confirm');
   assert.equal(auto('Add an endpoint `/v1/report` that returns the report').lane, 'confirm');
 });
+
+test('a wish or "can you add…" later in a real request reaches the spec lane (jrnl-style wording)', () => {
+  const lane = prompt => triageRequest(prompt, [], { autoApproveConcrete: true, autoApproveAll: true, gateOff: true }).lane;
+  assert.equal(lane('Rather than asking users to check their Node version, GraphWard version, operating system, etc., it would be nice to have a general diagnostic dump that outputs all these values. Can you create a diagnostic command line argument?'), 'spec');
+  assert.equal(lane('Some users always want output in a specific format. They can add --json to each command, but this is tedious. So it would be nice to be able to specify a default format in the config file.'), 'spec');
+  assert.equal(lane('If there are duplicate keys on the same level of gw.config.json (e.g. "hooks" shows up twice), GraphWard just picks one. That is fine, but it would also be good to give some feedback. Warn me when there are duplicate keys in the config file.'), 'spec');
+  // Still not features: a question, a follow-up naming its file, a settled value.
+  assert.equal(lane('It would be nice to know why the build is slow'), 'answer');
+  assert.equal(lane('Rather than grep, can you explain how who-calls works?'), 'answer');
+  assert.equal(lane('Thanks, that works. Could you add the same check to src/b.ts?'), 'direct');
+  assert.equal(lane('I want to bump the version in package.json to 2.0.0'), 'direct');
+});

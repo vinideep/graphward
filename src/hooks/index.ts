@@ -837,7 +837,7 @@ interface SessionState {
   /** Hosts without a prompt-submit event: digest of the last prompt already observed from a tool event. */
   observedPrompt?: string;
   /** Set when triage sent the latest prompt to the spec/clarify lane; the first edit is reminded once. */
-  specPending?: { at: string; lane: string; asked?: boolean };
+  specPending?: { at: string; lane: string; asked?: boolean; request?: string };
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
@@ -997,6 +997,49 @@ async function specSessionSince(root: string, at: string): Promise<boolean> {
 }
 
 /**
+ * Starts the spec session for a request the agent began asking about without one: the agent's own
+ * questions, the code-grounded suggestions and the contract questions, and returns the first round
+ * to ask in their place.
+ */
+async function startSessionForAsk(root: string, request: string, asked: unknown): Promise<string | undefined> {
+  const spec = await import("../spec/session.js");
+  const { groundRequest, contractQuestions } = await import("../spec/grounding.js");
+  const session = await spec.startSession(root, request);
+  const resumed = session.nodes.length > 0; // the same request was started before: hand over its next round
+  const own = (Array.isArray(asked) ? asked : []).flatMap((item): import("../spec/session.js").CandidateQuestion[] => {
+    const question = typeof item?.question === "string" ? item.question.trim() : "";
+    const options = (Array.isArray(item?.options) ? item.options : []).map((option: unknown) => typeof option === "string" ? option : (option as { label?: unknown })?.label).filter((label: unknown): label is string => typeof label === "string" && label.trim().length > 0).slice(0, 4);
+    return question && options.length >= 2 ? [{ category: "behaviour", kind: "decision", question, options }] : [];
+  });
+  let suggested: import("../spec/session.js").CandidateQuestion[] = [];
+  if (!resumed) try {
+    const { searchCodeContext } = await import("../providers/cce.js");
+    const search = searchCodeContext(root, request, [], { topK: 8 }).then(result => result.chunks.map(chunk => chunk.path));
+    const files = await Promise.race([search, new Promise<string[]>(resolve => setTimeout(() => resolve([]), 8_000).unref())]);
+    // Without the agent's exploration the files are retrieval's guess, so their "may callers see a
+    // change" questions are mostly noise here; tests and glossary conflicts still apply.
+    suggested = (await groundRequest(root, request, files)).suggested.filter(question => !/^May code that uses /.test(question.question));
+  } catch { /* no index: contract questions below still apply */ }
+  // The contract questions come first: the graph's "may callers see a change" questions are about
+  // files retrieval guessed at, and four of them filled the whole first round in a trial run.
+  const contract = resumed ? [] : await contractQuestions(root, request, [], { always: true });
+  let current = session;
+  for (const candidate of resumed ? own : [...own, ...contract, ...suggested]) {
+    try { current = (await spec.addQuestions(root, session.slug, [candidate])).session; } catch { /* one malformed question does not stop the rest */ }
+  }
+  const step = spec.nextStep(current);
+  if (!step.ask.length) return undefined;
+  const round = step.ask.map(question => `- ${question.question} Options: ${question.options.map(option => option.label).join(" | ")}`).join("\n");
+  return [
+    resumed
+      ? `GraphWard resumed spec session "${session.slug}" for this request and added your questions. Ask this round instead, in one AskUserQuestion call, as given:`
+      : `GraphWard started spec session "${session.slug}" for this request, with your questions and the ones the code raises. Ask this round instead, in one AskUserQuestion call, as given:`,
+    round,
+    `Then record what the user chose with spec_session (action "answer", slug "${session.slug}"), add follow-ups and skip what does not apply in the same call, and call "next" until readyToConfirm. Never answer for the user.`,
+  ].join("\n");
+}
+
+/**
  * Once per request: AskUserQuestion after a prompt triaged as spec or clarify, with no spec session
  * started. In the 2026-12 benchmark 7 of 12 agents asked their own questions this way, so the
  * grounded and contract questions never reached the user (requirements drawn out: 0.43–0.57 vs
@@ -1009,6 +1052,10 @@ async function askReminder(root: string, input: HookInput): Promise<string | und
   if (!pending || pending.asked) return undefined;
   await writeState(root, input, { ...state, specPending: { ...pending, asked: true } });
   if (await specSessionSince(root, pending.at)) return undefined;
+  // Round 4 of the benchmark: agents sent back with directions simply asked again, so the
+  // session never started. The hook starts it here and hands over the round to ask instead.
+  const started = pending.request ? await startSessionForAsk(root, pending.request, input.tool_input?.questions).catch(() => undefined) : undefined;
+  if (started) return started;
   return "GraphWard: not yet. Start a spec_session first (action start, the user's request verbatim). It returns questions grounded in the code, including the contract ones these questions tend to miss (exact output and --json shape, exit codes, ID reuse, order and limits). Add your questions to it in the same call, call next, and ask what next returns in one AskUserQuestion. This note appears once; asking again goes through.";
 }
 
@@ -1672,7 +1719,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             // Remembered so the first edit can point out that the questions were skipped.
             if (input.session_id) {
               const state = await readState(root, input);
-              const pending = triage.lane === "spec" || triage.lane === "clarify" ? { at: new Date().toISOString(), lane: triage.lane } : undefined;
+              const pending = triage.lane === "spec" || triage.lane === "clarify" ? { at: new Date().toISOString(), lane: triage.lane, request: promptText.slice(0, 4000) } : undefined;
               if (pending || state.specPending) await writeState(root, input, { ...state, specPending: pending });
             }
             if (triage.trivial) packText = undefined; // the request already names its target

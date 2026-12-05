@@ -28,7 +28,9 @@ Requirements have one of two sources:
 | `s6_claims_edit` | "Add a way to fix a typo in a claim" (no command named) | 8 (7 user, 1 code) |
 | `s7_config_duplicate_keys` | Warn about duplicate keys in gw.config.json (jrnl-org/jrnl#1415) | 5 (4 user, 1 code) |
 | `s8_diagnostic` | A diagnostic dump of versions (jrnl-org/jrnl#727) | 5 (user) |
-| `s9_display_format` | A default output format in the config (jrnl-org/jrnl#1014) | 4 (3 user, 1 code) |
+| `s9_display_format` | A default output format in the config (jrnl-org/jrnl#1014) | 3 (user) |
+| `s10_claims_clobber` | Refuse a duplicate claim unless `--clobber` (cli/cli#7780) | 4 (user) |
+| `s11_verify_exit_codes` | A distinct exit code when nothing could be verified (cli/cli#7848) | 2 (1 user, 1 code) |
 
 s4–s6 are held out: they were written after the contract questions in `src/spec/grounding.ts`, which were prompted by what s1 missed.
 
@@ -36,6 +38,8 @@ s7–s9 are real feature requests from another project, [jrnl](https://github.co
 - The prompt is the requester's own wording, with names changed to GraphWard's.
 - The hidden requirements are what the issue thread and the merged pull request settled (each scenario's `source` names both), not choices made by the author of the contract questions.
 - The mapping is still ours: the command each test runs, and the GraphWard spelling of values (`graphward:` and `Node:` in place of `jrnl:` and `Python:`).
+
+s10–s11 come the same way from a second project, the [GitHub CLI](https://github.com/cli/cli). They were added after GraphWard's triage and send-back were changed in response to s7–s9 (round 5), so they are the held-out check for those changes. In s11 the requester proposed exit code 2, which the maintainers rejected because 2 was taken; in GraphWard 2 is the usage-error code, so the code itself answers that part.
 
 ## Metrics (per run)
 

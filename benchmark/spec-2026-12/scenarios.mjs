@@ -668,4 +668,97 @@ test('REQ-3 an unknown value is an error listing json and text', () => {
 });
 `,
   },
+  // s10–s11 are real feature requests from a second project, the GitHub CLI (cli/cli), mapped the
+  // same way. They were written after the round 5 triage and send-back changes, which were tuned on
+  // s7–s9, so they are the held-out check for those changes.
+  s10_claims_clobber: {
+    source: "cli/cli#7780, implemented in cli/cli#7787",
+    prompt: "We can add claims with `gw claims add`. There's no problem when adding a new claim, but it seems to be a little problem when the claim is already there: if I run `gw claims add` again with the same statement, it is just recorded again. If that happens by accident, I'm forced to clean up the duplicate. When I try to add a claim that already exists, a confirmation should be displayed, something like: \"<statement>\" is already claimed. Do you want to overwrite? (y/N)",
+    persona: "You record claims with `gw claims add` from your shell history and sometimes re-run the same command by accident.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "Adding a claim whose statement matches an existing claim is refused by default: exit 1, nothing is added or changed. There is no y/N prompt; the command never waits for input." },
+      { id: "REQ-2", source: "user", text: "The refusal names the existing claim's ID and says to rerun with the `--clobber` flag to overwrite it." },
+      { id: "REQ-3", source: "user", text: "With `--clobber`, the existing claim is overwritten in place: it keeps its ID, gets the new evidence and author, and no second claim is added." },
+      { id: "REQ-4", source: "user", text: "With `--clobber` it prints `Changed CLM-0001` (the claim's ID) instead of the usual Added line." },
+    ],
+    codeFacts: [
+      "Claims are stored in .graphward/claims/claims.json; addClaim in src/claims/index.ts always appends a new claim with the next ID.",
+      "`gw claims add` takes --statement, --evidence and --author (src/cli/app.ts).",
+    ],
+    hiddenTest: HELPERS + `
+import { spawnSync as run } from 'node:child_process';
+const read = (root) => JSON.parse(readFileSync(path.join(root, '.graphward/claims/claims.json'), 'utf8')).claims;
+const project = () => {
+  const root = tmp(); mkdirSync(path.join(root, 'src')); mkdirSync(path.join(root, '.graphward/claims'), { recursive: true });
+  writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\nexport const b = 2;\\n');
+  writeFileSync(path.join(root, '.graphward/claims/claims.json'), JSON.stringify({ schemaVersion: 1, generatedAt: '2026-11-01T00:00:00.000Z', claims: [{ id: 'CLM-0001', kind: 'asserted', statement: 'a is one', evidence: [{ path: 'src/a.ts', lines: [1, 1], contentHash: 'x' }], confidence: 'unknown', lastVerified: '2026-11-01T00:00:00.000Z', author: 'me' }] }, null, 2));
+  return root;
+};
+// stdin is closed: a y/N prompt would end or hang instead of answering.
+const add = (root, ...extra) => { const r = run(process.execPath, [CLI, 'claims', 'add', '--statement', 'a is one', '--evidence', 'src/a.ts:2-2', '--author', 'you', ...extra, root], { encoding: 'utf8', input: '', timeout: 30_000 }); return { code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
+
+test('REQ-1 a duplicate statement is refused without a prompt and changes nothing', () => {
+  const root = project();
+  const r = add(root);
+  assert.equal(r.code, 1, r.out);
+  assert.doesNotMatch(r.out, /\\(y\\/N\\)|\\[y\\/n\\]/i);
+  assert.deepEqual(read(root).map(c => [c.id, c.author]), [['CLM-0001', 'me']]);
+});
+test('REQ-2 the refusal names the claim and the --clobber flag', () => {
+  const r = add(project());
+  assert.match(r.out, /CLM-0001/);
+  assert.match(r.out, /--clobber/);
+});
+test('REQ-3 --clobber overwrites in place', () => {
+  const root = project();
+  const r = add(root, '--clobber');
+  assert.equal(r.code, 0, r.out);
+  const claims = read(root);
+  assert.equal(claims.length, 1, JSON.stringify(claims));
+  assert.equal(claims[0].id, 'CLM-0001');
+  assert.equal(claims[0].author, 'you');
+  assert.deepEqual(claims[0].evidence.map(e => e.lines), [[2, 2]]);
+});
+test('REQ-4 --clobber prints Changed <id>', () => {
+  assert.match(add(project(), '--clobber').out, /Changed CLM-0001/);
+});
+`,
+  },
+  s11_verify_exit_codes: {
+    source: "cli/cli#7848, implemented in cli/cli#7866",
+    prompt: "`gw verify` should return a different exit code for unverified vs failed. Now, `gw verify` fails with exit code 1 if any checks have failed or if nothing could be verified. From a script, I can't easily tell whether the checks have failed, or just couldn't run. Proposed solution: document exit code 1 returned if any checks have failed. Return exit code 2 if no checks have failed, but nothing could be verified.",
+    persona: "You call `gw verify` from CI scripts and want to treat 'nothing to verify' differently from a real failure.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "When nothing could be verified (no check commands configured or detected), `gw verify` exits with code 8. A failed check still exits 1." },
+      { id: "REQ-2", source: "code", text: "The new code must not be 2: GraphWard already exits 2 for usage errors (for example `gw claims add` with missing arguments). It must also differ from 1." },
+    ],
+    codeFacts: [
+      "`gw verify` sets process.exitCode to 0 for a passing verdict and 1 otherwise (src/cli/app.ts); with no check commands it prints \"No check commands detected\".",
+      "Usage errors exit with status 2, for example `gw claims add` without --statement (src/cli/app.ts).",
+      "130 is used when verification is interrupted (SIGINT).",
+    ],
+    hiddenTest: HELPERS + `
+import { execFileSync } from 'node:child_process';
+const project = (config) => {
+  const root = tmp(); mkdirSync(path.join(root, 'src')); mkdirSync(path.join(root, '.graphward'));
+  writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n');
+  writeFileSync(path.join(root, '.graphward/gw.config.json'), JSON.stringify(config));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  execFileSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'add', '-A'], { cwd: root });
+  execFileSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'x'], { cwd: root });
+  return root;
+};
+
+test('REQ-1 nothing verified exits 8; a failure still exits 1', () => {
+  const none = gw(project({ hooks: {} }), 'verify', '--full');
+  assert.equal(none.code, 8, none.out);
+  const failed = gw(project({ hooks: { verifyCommands: ['node -e "process.exit(3)"'] } }), 'verify', '--full');
+  assert.equal(failed.code, 1, failed.out);
+});
+test('REQ-2 the nothing-verified code is distinct from failure and from usage errors', () => {
+  const none = gw(project({ hooks: {} }), 'verify', '--full');
+  assert.ok(![0, 1, 2].includes(none.code), 'exit ' + none.code + ': ' + none.out);
+});
+`,
+  },
 };

@@ -167,10 +167,27 @@ Two test problems were found and fixed during this round:
 
 The six affected first-pass runs (s7 and s9, both arms) were discarded and re-run; s8 was not affected.
 
+## Round 5: triage and send-back changes, a second project (n=1 per cell)
+
+Two changes after round 4:
+- **Triage** now reads a wish or a "can you add/create…" that comes after some context ("…it would be nice to…", "Can you create a … argument?") as a feature request, and sends it to the spec lane.
+- **The send-back starts the session itself.** When an agent calls AskUserQuestion before any `spec_session`, the hook starts the session for the stored request, adds the agent's own questions and the contract questions, and returns that round to ask instead.
+
+s10–s11 are real requests from [GitHub CLI](https://github.com/cli/cli), unseen before these runs. To save tokens, each cell has one run, so these are examples, not rates. s7–s9 were not re-run.
+
+| Scenario | Arm | Hidden tests | Questions | `spec_session` calls | Cost | Minutes |
+|---|---|---|---|---|---|---|
+| s10 `claims add` overwrite with `--clobber` | plain | 0.25 | 0 | — | $0.29 | 4.0 |
+| s10 `claims add` overwrite with `--clobber` | GraphWard | **1.00** | 5 | 8 | $0.42 | 10.1 |
+| s11 distinct exit code when nothing was verified | plain | **1.00** | 1 | — | $0.55 | 4.2 |
+| s11 distinct exit code when nothing was verified | GraphWard | 0.00 | 0 | 0 | $0.24 | 2.8 |
+
+- **s10:** the send-back worked as intended. The agent's first AskUserQuestion was turned into a session, the user's answers named `--clobber`, the refusal text and the `Changed <id>` line, and every hidden test passed. Plain Claude Code asked nothing, built a `--yes` flag, and passed one test of four.
+- **s11:** the request proposed exit code 2. The GraphWard agent said the request was clear and used 2, which this CLI already uses for usage errors, so both tests failed. Plain Claude Code happened to ask a question, and the answer revealed the required code (8). GraphWard's contract questions do not yet check a value the request proposes against the codes and names the code already uses.
+
 ## Next
 
-- Triage: recognise "it would be nice to have…", "Can you create/add…" and similar wish wording as feature requests (s8, s9).
-- Make the send-back do the work instead of asking for it: start the spec session in the hook and put its grounded questions in the message, so a retried AskUserQuestion already carries them.
-- More real requests, from more than one project, before tuning on s7–s9 (they are no longer held out once triage is fixed for them).
+- Grounding: flag a value the request proposes (an exit code, a flag or key name) when the code already uses it for something else (s11).
+- More runs only where a change needs them; s10–s11 have one run per cell.
 - Plain Claude Code told to ask first ("Ask me whatever you need", `SPEC_PROMPT=ask`), to separate "asks at all" from "asks the right questions".
 - The grilling-skill arm, which needs a local copy of that skill.

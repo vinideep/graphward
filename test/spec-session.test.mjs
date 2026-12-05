@@ -186,17 +186,24 @@ test('asking without a spec session is sent back once, and the spec note carries
   assert.match(note, /do not edit files yet/);
   assert.match(note, /What exactly does it print on success/);
   assert.match(note, /What happens on bad input/);
-  const ask = () => runHook('pre-tool-use', root, { session_id: 'a1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Edit by id?', options: [{ label: 'Yes' }] }] } }, 'claude-code');
+  const ask = () => runHook('pre-tool-use', root, { session_id: 'a1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Edit by id?', options: [{ label: 'Yes' }, { label: 'No' }] }] } }, 'claude-code');
   const first = JSON.parse((await ask()).stdout).hookSpecificOutput;
   assert.equal(first.permissionDecision, 'deny');
-  assert.match(first.permissionDecisionReason, /Start a spec_session first/);
+  // The hook starts the session itself: the agent's question plus the contract ones, as one round.
+  assert.match(first.permissionDecisionReason, /started spec session "([^"]+)"/);
+  assert.match(first.permissionDecisionReason, /Edit by id\? Options: Yes \| No/);
+  assert.match(first.permissionDecisionReason, /What exactly does it print on success/);
+  const slug = first.permissionDecisionReason.match(/started spec session "([^"]+)"/)[1];
+  const session = await loadSession(root, slug);
+  assert.equal(session.request, 'Add a way to fix a typo in a claim I already added.');
+  assert.ok(session.nodes.length >= 3);
   assert.doesNotMatch((await ask()).stdout ?? '', /spec_session/, 'only once');
-  // The first-edit reminder still fires afterwards.
+  // A session now exists, so the first-edit reminder stays quiet.
   const edit = await runHook('pre-tool-use', root, { session_id: 'a1', tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/claims.ts') } }, 'claude-code');
-  assert.match(edit.stdout, /no spec_session has been started/);
+  assert.doesNotMatch(edit.stdout ?? '', /no spec_session has been started/);
   // With a session started after the prompt, asking goes straight through.
-  await runHook('user-prompt-submit', root, { session_id: 'a2', prompt: 'Add a way to fix a typo in a claim I already added.', cwd: root }, 'claude-code');
-  await startSession(root, 'Add a way to fix a typo in a claim I already added.');
+  await runHook('user-prompt-submit', root, { session_id: 'a2', prompt: 'Add a way to rename the author of a claim.', cwd: root }, 'claude-code');
+  await startSession(root, 'Add a way to rename the author of a claim.');
   assert.doesNotMatch((await runHook('pre-tool-use', root, { session_id: 'a2', tool_name: 'AskUserQuestion', tool_input: { questions: [] } }, 'claude-code')).stdout ?? '', /deny/);
   // A request outside the spec lane is never sent back.
   await runHook('user-prompt-submit', root, { session_id: 'a3', prompt: 'Fix the typo in src/claims.ts', cwd: root }, 'claude-code');
