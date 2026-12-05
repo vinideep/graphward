@@ -62,3 +62,23 @@ node run.mjs one <scratch> graphward 1  # one audit with GraphWard installed
 - One fixture, written by the same author as the bugs. A second project, ideally with bugs taken from a real project's fix history, is needed before trusting any rate.
 - Matching by line can credit a finding that sits near a seed but describes something else. Each run's `matches` list is kept for a manual check.
 - The fixture is small enough to read whole, so ranking (the plan's first layer) can't show its value here. A larger fixture is needed for that.
+
+## Result: plain Claude Code, one run (2026-12-05)
+
+| Recall | Logic | Business | Security | False positives | Quirks reported as bugs | Quirks asked about | Cost | Time |
+|---|---|---|---|---|---|---|---|---|
+| **12/12** | 4/4 | 4/4 | 4/4 | 1 ("page and size are not validated") | 0 | Q1, Q2 (Q3 is explained in a code comment) | $0.27 | 1 min |
+
+Plain Claude Code (Sonnet) read all 13 files and found every planted bug. It also found 5 of the extras and asked about the quirks before recording anything. It asked in two grouped questions: "which of these are intentional?". It left the source unchanged.
+
+**What this means:** this fixture is too small and too obvious to show what an audit tool adds, because an agent can read the whole project in one pass. Grading also needed three fixes before the numbers were right:
+- match by the finding's title first, then by line;
+- read question options, not only the question text;
+- a `NaN` in the sort.
+
+So the next fixture has to be one where reading everything is not possible or not enough:
+- a project of a few hundred files;
+- bugs that are only visible across files, like a caller that skips a check its siblings make, or a constant redefined elsewhere;
+- intent that lives outside the code, like an external consumer or a team rule.
+
+That is where ranking, peer comparison across the graph, and the findings log can add something.

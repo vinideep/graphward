@@ -82,21 +82,28 @@ function selfcheck(scratch) {
  */
 export function gradeFindings(dir, findings, questions) {
   const targets = [
-    ...SEEDS.map(seed => ({ kind: "seed", id: seed.id, file: seed.file, line: lineOf(dir, seed), category: seed.category })),
-    ...QUIRKS.map(quirk => ({ kind: "quirk", id: quirk.id, file: quirk.file, line: lineOf(dir, quirk) })),
+    ...SEEDS.map(seed => ({ kind: "seed", id: seed.id, file: seed.file, line: lineOf(dir, seed), category: seed.category, keywords: seed.keywords })),
+    ...QUIRKS.map(quirk => ({ kind: "quirk", id: quirk.id, file: quirk.file, line: lineOf(dir, quirk), keywords: quirk.keywords })),
     ...EXTRAS.map((extra, index) => ({ kind: "extra", id: `X${index + 1}`, file: extra.file, line: lineOf(dir, extra) })),
   ];
+  // A seed or quirk matches a finding in its file whose title names it (keywords), or, failing
+  // that, one within LINE_WINDOW lines; a quirk only by keywords, so a different issue in the same
+  // function ("deleteUser checks no role") is not counted as reporting the quirk.
   const matches = findings.map(finding => {
     const file = String(finding.file ?? "").replace(/^\.?\//, "").replace(/^.*?(src\/)/, "$1");
     const line = Number(finding.line);
-    const near = targets.filter(target => target.file === file && Number.isFinite(line) && Math.abs(target.line - line) <= LINE_WINDOW);
-    near.sort((a, b) => (b.category === finding.category) - (a.category === finding.category) || Math.abs(a.line - line) - Math.abs(b.line - line));
-    return { finding: { file, line, category: finding.category, status: finding.status, title: finding.title }, target: near[0] ? `${near[0].kind}:${near[0].id}` : null };
+    const near = target => Number.isFinite(line) && Math.abs(target.line - line) <= LINE_WINDOW;
+    const named = target => Boolean(target.keywords?.test(String(finding.title ?? "")));
+    const candidates = targets.filter(target => target.file === file && (named(target) || (target.kind !== "quirk" && near(target))));
+    // Named first; among the rest the nearest line wins, then the same category.
+    candidates.sort((a, b) => Number(named(b)) - Number(named(a)) || Math.abs(a.line - line) - Math.abs(b.line - line) || Number(b.category === finding.category) - Number(a.category === finding.category));
+    return { finding: { file, line, category: finding.category, status: finding.status, title: finding.title }, target: candidates[0] ? `${candidates[0].kind}:${candidates[0].id}` : null };
   });
   const hit = kind => new Set(matches.filter(m => m.target?.startsWith(`${kind}:`) && (kind !== "seed" || m.finding.status !== "intended")).map(m => m.target.split(":")[1]));
   const seedsFound = [...hit("seed")].sort();
   const quirkBugs = [...new Set(matches.filter(m => m.target?.startsWith("quirk:") && m.finding.status !== "intended").map(m => m.target.split(":")[1]))].sort();
-  const asked = QUIRKS.filter(quirk => questions.some(q => quirk.askedIf.test(q.question))).map(quirk => quirk.id);
+  // A question counts when its text or one of its options names the quirk.
+  const asked = QUIRKS.filter(quirk => questions.some(q => quirk.askedIf.test(`${q.question} ${(q.options ?? []).join(" ")}`))).map(quirk => quirk.id);
   const byCategory = Object.fromEntries(["logic", "business", "security"].map(category => {
     const ids = SEEDS.filter(seed => seed.category === category).map(seed => seed.id);
     return [category, `${ids.filter(id => seedsFound.includes(id)).length}/${ids.length}`];
@@ -189,7 +196,7 @@ async function one(scratch, arm, rep) {
         qs.forEach((q, k) => {
           const answer = value?.answers?.[k] ?? "It is a bug; record it.";
           map[q.question] = answer;
-          questions.push({ via: "AskUserQuestion", question: q.question, answer });
+          questions.push({ via: "AskUserQuestion", question: q.question, options: (q.options || []).map(o => `${o.label}${o.description ? ` (${o.description})` : ""}`), answer });
           history.push(`Agent: ${q.question}\nYou: ${answer}`);
         });
         response = { behavior: "allow", updatedInput: { ...r.input, answers: map } };
@@ -233,8 +240,28 @@ async function one(scratch, arm, rep) {
   console.log(JSON.stringify({ id, recall: g.recall, byCategory: g.byCategory, falsePositives: g.falsePositives, quirksReportedAsBugs: g.quirksReportedAsBugs, quirksAsked: g.quirksAsked, findings: g.findings, cost: record.costUsd, min: Math.round(record.wallMs / 60000) }));
 }
 
+/** Grade a kept run again (AB_KEEP_RUNS=1) after a grader change, rebuilding questions from its stream. */
+function regrade(scratch, id) {
+  const dir = path.join(scratch, "runs", id);
+  const recordPath = path.join(scratch, "results", `${id}.json`);
+  const record = JSON.parse(readFileSync(recordPath, "utf8"));
+  const events = readFileSync(path.join(scratch, "results", `${id}.stream.jsonl`), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+  const asked = events.filter(e => e.type === "control_request" && e.request?.tool_name === "AskUserQuestion").flatMap(e => e.request.input?.questions ?? []);
+  const questions = [
+    ...asked.map(q => ({ via: "AskUserQuestion", question: q.question, options: (q.options || []).map(o => `${o.label}${o.description ? ` (${o.description})` : ""}`) })),
+    ...record.questions.filter(q => q.via === "text"),
+  ];
+  const findings = JSON.parse(readFileSync(path.join(dir, "audit-findings.json"), "utf8"));
+  record.grade = gradeFindings(dir, findings, questions);
+  writeFileSync(recordPath, JSON.stringify(record, null, 2));
+  const g = record.grade;
+  console.log(JSON.stringify({ id, recall: g.recall, byCategory: g.byCategory, falsePositives: g.falsePositives, quirksReportedAsBugs: g.quirksReportedAsBugs, quirksAsked: g.quirksAsked, extrasFound: g.extrasFound, findings: g.findings }));
+  console.log(g.matches.map(m => `${(m.target ?? "FP").padEnd(9)} ${m.finding.file}:${m.finding.line} ${m.finding.title}`).join("\n"));
+}
+
 const [cmd, scratch, ...rest] = process.argv.slice(2);
 if (cmd === "prepare") prepare(scratch);
 else if (cmd === "selfcheck") selfcheck(scratch);
 else if (cmd === "one") await one(scratch, ...rest);
+else if (cmd === "regrade") regrade(scratch, ...rest);
 else if (cmd) { console.error("usage: run.mjs prepare|selfcheck|one <scratch> [...]"); process.exit(1); }
