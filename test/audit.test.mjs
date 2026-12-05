@@ -239,3 +239,47 @@ test('access rules: unchecked ownership, shared users destroying, disabled users
   const dismissed = await dismissFinding(root, finding.id, 'it trims', 'src/files.js:7');
   assert.match(dismissed.dismissal.cite.code, /name\.trim\(\)/);
 });
+
+test('audit plan: review slices with a model each, then proving, then searching for repeats', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-audit-plan-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (file, content) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), content); };
+  await write('package.json', '{"type":"module"}\n');
+  const { GW_CONFIG_PATH } = await import('../dist/config/index.js');
+  await write(GW_CONFIG_PATH, JSON.stringify({ audit: { models: { review: 'claude-sonnet-5-5' }, parallel: 2 } }));
+  for (const name of ['orders', 'users', 'notes']) {
+    await write(`src/${name}.js`, ['import express from "express";', 'const app = express();', `app.get("/${name}/:id", (req, res) => res.send(db.get(req.params.id)));`, `app.post("/${name}/:id/delete", (req, res) => { db.remove(req.params.id); res.send("ok"); });`, 'export { app };', ''].join('\n'));
+  }
+  const body = Array.from({ length: 20 }, (_, index) => `  total += price * quantity * ${index}; // refund discount balance`).join('\n');
+  await write('src/billing/payments.js', `export function charge(price, quantity) {\n  let total = 0;\n${body}\n  return total;\n}\n`);
+  await write('src/util/strings.js', `export function pad(text) {\n${Array.from({ length: 20 }, () => '  text = " " + text;').join('\n')}\n  return text;\n}\n`);
+  const { planAudit, auditScope } = await import('../dist/audit/index.js');
+  const scope = await auditScope(root, 'all');
+  const review = await planAudit(root, scope, 'review');
+  assert.equal(review.tasks.length, 2, 'no more slices than audit.parallel');
+  assert.deepEqual(review.models, { review: 'claude-sonnet-5-5', verify: 'opus', search: 'haiku' });
+  assert.ok(review.tasks.every(task => task.role === 'review' && task.model === 'claude-sonnet-5-5'));
+  const prompts = review.tasks.map(task => task.prompt).join('\n');
+  for (const name of ['orders', 'users', 'notes']) assert.match(prompts, new RegExp(`src/${name}\\.js POST /${name}/:id/delete`));
+  assert.match(prompts, /- src\/billing\/payments\.js/, 'risky non-route files are reviewed too');
+  assert.doesNotMatch(prompts, /strings\.js/, 'files with nothing risky are left out');
+  assert.match(prompts, /do not ask the user/);
+  assert.match(review.how, /Agent tool.*model/);
+  assert.match(review.how, /without subagents.*yourself/);
+  // Verify: findings without a pending question, strongest model.
+  const { finding } = await recordFinding(root, { category: 'business', severity: 'high', file: 'src/billing/payments.js', line: 4, title: 'refund multiplies by the line index' });
+  await recordFinding(root, { category: 'business', severity: 'low', file: 'src/billing/payments.js', line: 5, title: 'maybe intended', ask: 'Is this on purpose?' });
+  const verify = await planAudit(root, scope, 'verify');
+  assert.equal(verify.tasks.length, 1);
+  assert.equal(verify.tasks[0].model, 'opus');
+  assert.match(verify.tasks[0].prompt, new RegExp(`${finding.id} high business src/billing/payments\\.js:4`));
+  assert.doesNotMatch(verify.tasks[0].prompt, /maybe intended/, 'a finding waiting for the user is not proven yet');
+  assert.equal((await planAudit(root, scope, 'search')).tasks.length, 0);
+  // Search: once proven, the cheapest model looks for the same bug elsewhere.
+  await write('test/charge.test.js', 'process.exit(1);\n');
+  await proveFinding(root, finding.id, 'test/charge.test.js', 'node test/charge.test.js');
+  const search = await planAudit(root, scope, 'search');
+  assert.deepEqual(search.tasks.map(task => [task.id, task.model]), [[`search-${finding.id}`, 'haiku']]);
+  assert.match(search.tasks[0].prompt, /Do not record findings/);
+  assert.equal((await planAudit(root, scope, 'verify')).tasks.length, 0, 'proven findings are not proven again');
+});

@@ -393,14 +393,15 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
 
   registry.register({
     name: "audit",
-    description: "Find logic, business-logic and security problems in existing code, and keep the answers. scan runs model-free rules (a route without the permission check its siblings make, a lookup without the tenant filter, an event nobody listens for, a constant that drifted from config, unawaited async calls, unescaped HTML, shell injection, hard-coded secrets) and merges them into .graphward/findings/: findings the user already answered for unchanged code are not raised again. Findings with a question need the user's intent before they count as bugs. record adds a finding from your own reading (file:line checked); answer records the user's verdict (checked against what they said); dismiss drops a finding with the reason and the line that makes it safe (findings that ask for intent go to the user instead); routes lists every route with its login, role, owner checks and review state, and reviewed marks routes you have reviewed; prove runs a test that must fail while the bug exists (confirmed) and pass after a fix (fixed); list shows the log.",
+    description: "Find logic, business-logic and security problems in existing code, and keep the answers. scan runs model-free rules (a route without the permission check its siblings make, a lookup without the tenant filter, an event nobody listens for, a constant that drifted from config, unawaited async calls, unescaped HTML, shell injection, hard-coded secrets) and merges them into .graphward/findings/: findings the user already answered for unchanged code are not raised again. Findings with a question need the user's intent before they count as bugs. record adds a finding from your own reading (file:line checked); answer records the user's verdict (checked against what they said); dismiss drops a finding with the reason and the line that makes it safe (findings that ask for intent go to the user instead); plan splits the work into tasks with a model tier each (review: mid tier, verify: strongest, search: cheapest; set in gw.config.json audit.models) to run as parallel subagents; routes lists every route with its login, role, owner checks and review state, and reviewed marks routes you have reviewed; prove runs a test that must fail while the bug exists (confirmed) and pass after a fix (fixed); list shows the log.",
     inputSchema: {
       type: "object",
       required: ["action"],
       additionalProperties: false,
       properties: {
         root: rootProperty,
-        action: { type: "string", enum: ["scan", "record", "answer", "dismiss", "prove", "list", "routes", "reviewed"], description: "scan {area?} · record {finding} · answer {id, verdict, reason?, question?, quote?} · dismiss {id, reason, cite} · prove {id, test, command?} · list {status?} · routes {area?} · reviewed {routes, area?}" },
+        action: { type: "string", enum: ["scan", "plan", "record", "answer", "dismiss", "prove", "list", "routes", "reviewed"], description: "scan {area?} · plan {phase?, area?} · record {finding} · answer {id, verdict, reason?, question?, quote?} · dismiss {id, reason, cite} · prove {id, test, command?} · list {status?} · routes {area?} · reviewed {routes, area?}" },
+        phase: { type: "string", enum: ["review", "verify", "search"], description: "plan: review (routes and risky files, default), verify (prove findings), search (repeats of proven bugs)." },
         area: { type: "string", description: "scan: a folder or file prefix, \"all\", or empty for the files changed on this branch." },
         id: { type: "string", description: "Finding id, e.g. FND-0003." },
         verdict: { type: "string", enum: ["bug", "intended", "external", "unsure"], description: "answer: the user's verdict. external = another system relies on it." },
@@ -437,9 +438,13 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
             findings: scan.active.map(brief), remembered: scan.remembered, reopened: scan.reopened, gone: scan.gone,
             askNext: scan.toAsk.slice(0, 4),
             next: scan.toAsk.length
-              ? "Read each finding's code first. Dismiss (reason plus cite file:line) only findings without a question that the code shows are safe; findings with a question go to the user. Ask the askNext questions in ONE AskUserQuestion call (options as given), then record each choice with answer. Then review every route in routeChecklist (who may call it, on whose records, what it changes), record problems, and mark routes with reviewed."
-              : "Read each finding's code; dismiss (reason plus cite file:line) any the code shows are safe. Then review every route in routeChecklist, record problems, and mark routes with reviewed.",
+              ? "Read each finding's code first. Dismiss (reason plus cite file:line) only findings without a question that the code shows are safe; findings with a question go to the user. Ask the askNext questions in ONE AskUserQuestion call (options as given), then record each choice with answer. Then call plan and run its review tasks (parallel subagents with each task's model, or yourself in order); they review every route in routeChecklist, record problems and mark routes reviewed."
+              : "Read each finding's code; dismiss (reason plus cite file:line) any the code shows are safe. Then call plan and run its review tasks (parallel subagents with each task's model, or yourself in order).",
           };
+        }
+        case "plan": {
+          const scope = await audit.auditScope(root, args.area as string | undefined ?? "all");
+          return audit.planAudit(root, scope, (args.phase as import("../audit/index.js").AuditPhase | undefined) ?? "review");
         }
         case "record": return audit.recordFinding(root, args.finding as import("../audit/index.js").ModelFinding);
         case "answer": return audit.answerFinding(root, need("id"), need("verdict") as import("../audit/index.js").Verdict, { reason: args.reason as string | undefined, question: args.question as string | undefined, quote: args.quote as string | undefined });

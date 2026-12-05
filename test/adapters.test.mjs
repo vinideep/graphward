@@ -24,7 +24,7 @@ process.on("exit", () => rmSync(fullRoot, { recursive: true, force: true }));
 test("canonical mode selection preserves original strict bytes and handles CRLF before projection", async () => {
   const originalHashes = [
     // Intentional: the task-contract step applies only when hooks.taskGate is configured.
-    ["workflows", "graphward", "a80d590d19ed0451e4da9d707695c7213ad9587ac5e0bdd4f742954f518ebc1f"],
+    ["workflows", "graphward", "40479d40043efa03fa329022dbdb6fe70aaed6a4525663d889f2cf1e3672dde6"],
     ["skills", "graphward-skill", "0e4eba067d5c50b50f1a7e7355b2f165a0dbd1bdc4b65171e2c87ebaa2165148"],
     ["skills", "aidlc-lifecycle-engine", "6a2a8df3fec54ad1bb58bc99387f22be69b7cd9bb741d229b9b077252e24eb1f"],
     ["skills", "context-budget-optimizer", "282725b55c87ab6b102bc2307e64bec9c07fb31840db2cc78edb6f703c78a2c3"],

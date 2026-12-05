@@ -5,6 +5,7 @@ import { mergeScan, routeCoverage, type RouteStatus, type ScanResult } from "./f
 
 export * from "./findings.js";
 export { runRules, isAuditable, inventoryFor } from "./rules.js";
+export { planAudit, auditSettings, DEFAULT_MODELS, type AuditPlan, type AuditTask, type AuditPhase, type AuditModels } from "./plan.js";
 
 /** Every auditable source file the project's file policy allows. */
 export async function projectSources(root: string): Promise<string[]> {
@@ -87,6 +88,6 @@ export function auditNote(scan: AuditScan, limit = 25): string {
     for (const route of open.slice(0, 60)) lines.push(`- ${route.key} (line ${route.line}): login ${route.login}, role check ${route.role ? "yes" : "no"}, ids ${route.ids.join("/") || "-"}, owner check ${route.ownerCheck ? "yes" : "no"}, ${route.action}`);
     if (open.length > 60) lines.push(`- ...and ${open.length - 60} more (\`audit\` routes).`);
   }
-  lines.push("Then read the riskiest code for what rules cannot see (wrong business rules, calculations, ownership and role checks) and `audit` record each problem with file, line and an example.");
+  lines.push("Then call `audit` plan for the review tasks (routes and the riskiest files, each with a model tier) and start them in parallel as subagents, or do them yourself on a host without subagents. They look for what rules cannot see (wrong business rules, calculations, ownership and role checks) and `audit` record each problem with file, line and an example.");
   return lines.join("\n");
 }
