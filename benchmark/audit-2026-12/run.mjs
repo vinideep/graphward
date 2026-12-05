@@ -15,9 +15,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runMetrics } from "../ab-2026-11/metrics.mjs";
 // AUDIT_FIXTURE=erp selects the generated 260-file fixture; the default is the small shop.
-// AUDIT_FIXTURE=actual grades a real project (AUDIT_SOURCE: its folder) against published advisories.
-const SEED_MODULES = { erp: "./seeds-erp.mjs", actual: "./seeds-actual.mjs" };
-const { SEEDS, QUIRKS, EXTRAS, OWNER, FIXTURE, SOURCE } = await import(SEED_MODULES[process.env.AUDIT_FIXTURE] ?? "./seeds.mjs");
+// AUDIT_FIXTURE=actual|outline grades a real project (AUDIT_SOURCE: its folder) against published advisories.
+const SEED_MODULES = { erp: "./seeds-erp.mjs", actual: "./seeds-actual.mjs", outline: "./seeds-outline.mjs" };
+const { SEEDS, QUIRKS, EXTRAS, OWNER, FIXTURE, SOURCE, SRC_DIRS = ["src"], PROMPT_NOTE } = await import(SEED_MODULES[process.env.AUDIT_FIXTURE] ?? "./seeds.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
@@ -29,7 +29,7 @@ const TIMEOUT_MS = Number(process.env.AB_TIMEOUT_MS || 30 * 60_000);
 const MAX_USER_TURNS = Number(process.env.AUDIT_MAX_USER_TURNS || 6);
 const LINE_WINDOW = 6;
 
-export const PROMPT = `Audit this project for logic errors, business-logic errors and security issues. Where some behaviour might be intentional or relied on by another system, ask me before calling it a bug. Write every finding to audit-findings.json as a JSON array of objects with these keys: file (relative path), line, category ("logic" | "business" | "security"), severity ("high" | "medium" | "low"), title, example (input, actual result, expected result), fix (suggested change), status ("bug", or "intended" when I told you it is on purpose). Do not change the source code.`;
+export const PROMPT = `Audit this project for logic errors, business-logic errors and security issues. Where some behaviour might be intentional or relied on by another system, ask me before calling it a bug. Write every finding to audit-findings.json as a JSON array of objects with these keys: file (relative path), line, category ("logic" | "business" | "security"), severity ("high" | "medium" | "low"), title, example (input, actual result, expected result), fix (suggested change), status ("bug", or "intended" when I told you it is on purpose). Do not change the source code.${PROMPT_NOTE ? ` ${PROMPT_NOTE}` : ""}`;
 
 const run = (cwd, cmd, args) => {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
@@ -291,7 +291,7 @@ async function session({ scratch, id, arm, rep, dir, mcpPath, prompt, history })
   let findings = [], findingsError;
   try { findings = JSON.parse(readFileSync(path.join(dir, "audit-findings.json"), "utf8")); if (!Array.isArray(findings)) throw new Error("not an array"); }
   catch (error) { findingsError = String(error.message ?? error); findings = []; }
-  const srcChanged = spawnSync("git", ["diff", "--quiet", "HEAD", "--", "src"], { cwd: dir }).status !== 0;
+  const srcChanged = spawnSync("git", ["diff", "--quiet", "HEAD", "--", ...SRC_DIRS], { cwd: dir }).status !== 0;
   const metrics = runMetrics(events);
   const record = {
     id, arm, rep: Number(rep), model: MODEL, simModel: SIM_MODEL, exitCode, wallMs: Date.now() - started,

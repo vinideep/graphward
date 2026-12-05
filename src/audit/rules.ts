@@ -269,11 +269,14 @@ function localPatterns(files: ParsedFile[], asyncNames: Set<string>): RuleFindin
     };
     // Names a bare call can refer to: imports and this file's own function declarations.
     const visibleHere = new Set<string>();
+    // A method call reaches a top-level async function only through `import * as ns`.
+    const namespaces = new Set<string>();
     for (const statement of source.statements) {
       if (ts.isImportDeclaration(statement)) {
         const clause = statement.importClause;
         if (clause?.name) visibleHere.add(clause.name.text);
         if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) clause.namedBindings.elements.forEach(element => visibleHere.add(element.name.text));
+        if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) namespaces.add(clause.namedBindings.name.text);
       }
     }
     const declare = (node: ts.Node): void => { if (ts.isFunctionDeclaration(node) && node.name) visibleHere.add(node.name.text); ts.forEachChild(node, declare); };
@@ -301,7 +304,9 @@ function localPatterns(files: ParsedFile[], asyncNames: Set<string>): RuleFindin
         const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
         // A bare name must be the async function itself (imported or declared here), not a
         // parameter that shares its name, such as a Promise's `resolve`.
-        const bound = !ts.isIdentifier(callee) || (visibleHere.has(name) && !shadowed(node, name));
+        // `router.post(...)` is not a call to some async `post` declared elsewhere.
+        const bound = ts.isIdentifier(callee) ? visibleHere.has(name) && !shadowed(node, name)
+          : ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && namespaces.has(callee.expression.text);
         if (bound && asyncNames.has(name)) add("unawaited-async", "logic", "medium", node, `\`${name}\` is async but its result is not awaited`, "The caller continues before it finishes, and a failure becomes an unhandled rejection.");
       }
       if (ts.isBinaryExpression(node)) {

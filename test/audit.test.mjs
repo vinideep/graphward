@@ -31,6 +31,8 @@ async function project(t) {
   await write('src/billing/capture.js', 'import { recordEntry } from "../lib/ledger.js";\nexport async function capture(p) {\n  recordEntry({ p });\n  return p;\n}\n');
   // A Promise's resolve shares a name with an async `resolve` elsewhere (a Node loader hook): not a finding.
   await write('src/lib/loader.js', 'export async function resolve(spec) { return spec; }\n');
+  await write('src/lib/http.js', 'export async function post(url) { await null; return url; }\n');
+  await write('src/lib/api.js', 'import * as ledger from "./ledger.js";\nexport function mount(router, handler) {\n  router.post("/x", handler);\n  ledger.recordEntry({});\n}\n');
   await write('src/lib/fetch.js', 'export function get() {\n  return new Promise((resolve) => {\n    resolve(1);\n  });\n}\n');
   await write('src/misc/util.js', [
     'import { execSync } from "node:child_process";',
@@ -46,7 +48,7 @@ async function project(t) {
   return { root, write };
 }
 
-const files = () => [...RESOURCES.flatMap(name => [`src/${name}/repo.js`, `src/${name}/service.js`, `src/${name}/routes.js`]), 'src/lib/config.js', 'src/lib/ledger.js', 'src/jobs/billing.js', 'src/billing/discounts.js', 'src/billing/capture.js', 'src/misc/util.js', 'src/lib/loader.js', 'src/lib/fetch.js'];
+const files = () => [...RESOURCES.flatMap(name => [`src/${name}/repo.js`, `src/${name}/service.js`, `src/${name}/routes.js`]), 'src/lib/config.js', 'src/lib/ledger.js', 'src/jobs/billing.js', 'src/billing/discounts.js', 'src/billing/capture.js', 'src/misc/util.js', 'src/lib/loader.js', 'src/lib/fetch.js', 'src/lib/http.js', 'src/lib/api.js'];
 
 test('rules: peer deviations, drift, events and single-file patterns, without a model', async t => {
   const { root } = await project(t);
@@ -58,6 +60,8 @@ test('rules: peer deviations, drift, events and single-file patterns, without a 
   assert.ok(has('constant-drift', 'src/billing/discounts.js', /MAX_DISCOUNT_PERCENT = 30/));
   assert.ok(has('unawaited-async', 'src/billing/capture.js', /recordEntry/));
   assert.ok(!has('unawaited-async', 'src/lib/fetch.js'), 'a Promise resolve parameter is not the async resolve');
+  assert.ok(!has('unawaited-async', 'src/lib/api.js', /`post`/), 'router.post is not the async post in http.js');
+  assert.ok(has('unawaited-async', 'src/lib/api.js', /recordEntry/), 'a namespace import still counts');
   for (const rule of ['hardcoded-secret', 'unit-mismatch', 'boolean-comparator', 'pagination-off-by-one', 'shell-injection', 'unescaped-html']) assert.ok(has(rule, 'src/misc/util.js'), rule);
   // A deviation might be deliberate, so it carries a question; a sensitive one is high severity.
   const route = found.find(finding => finding.file === 'src/notes/routes.js');
