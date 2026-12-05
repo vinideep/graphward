@@ -117,3 +117,34 @@ So the next fixture has to be one where reading everything is not possible or no
 - intent that lives outside the code, like an external consumer or a team rule.
 
 That is where ranking, peer comparison across the graph, and the findings log can add something.
+
+## Result: plain Claude Code on erp, one run (2026-12-05)
+
+| Recall | Logic | Business | Security | Other findings | Quirks reported as bugs | Quirks asked about | Cost | Time |
+|---|---|---|---|---|---|---|---|---|
+| **12/12** | 4/4 | 4/4 | 4/4 | 14 | 0 | Q4, recorded as intended; Q1–Q3 left alone | $0.35 | 2 min |
+
+The 14 findings that matched no seed were reviewed by hand. They are real issues that the generated pattern brings with it, not false alarms:
+- the webhook secret is returned by the read routes;
+- purchases and refunds can be settled or issued twice;
+- refund amounts are not checked against the payment;
+- approvals store `state` while the state machine reads `status`, so they can never be decided;
+- unbounded page sizes;
+- `requireFields` accepts `null`;
+- and others.
+
+Only "`toCents` rounds wrongly" is debatable.
+
+Plain Claude Code asked about 4 things, one question each, and each question named the file it was comparing with:
+- the quote discount against `lib/pricing.js`;
+- the 50% subscription cap against config;
+- the missing employee audit log against the other resources;
+- the singular event name against the billing listener.
+
+It recorded the owner's answers correctly.
+
+**What this means:** a generated fixture does not separate an audit tool from a strong model. Code generated from one pattern makes every deviation stand out, and Sonnet compares files on its own. Size alone did not change that: 260 files cost $0.08 more than 13. Recall on planted bugs is the wrong measure for what GraphWard can add here. What a single plain session cannot do:
+- **remember** answers across sessions and people: the next audit asks about the employee audit log again;
+- **prove** a finding with a failing test;
+- **run without a model** in CI;
+- **find bugs real code hides**, which needs a real project's fix history, not generated code.
