@@ -94,6 +94,12 @@ test('answers must be the user\'s: checked against their AskUserQuestion pick wh
   const answered = await answerFinding(root, finding.id, 'intended', { question: finding.ask, reason: 'credits are shared across tenants' });
   assert.equal(answered.status, 'intended');
   assert.equal(answered.answer.verified, true);
+  // Agents reword the question; one naming the finding's file still counts, and quoting the pick is fine.
+  const route = scan.active.find(item => item.file === 'src/notes/routes.js');
+  await appendFile(path.join(root, '.graphward/.hooks-state/user-answers.jsonl'), `${JSON.stringify({ kind: 'ask', at: new Date().toISOString(), question: 'GET /notes/:id (src/notes/routes.js) has no permission check. On purpose?', answer: 'Intended (say why): notes are public' })}\n`);
+  const reworded = await answerFinding(root, route.id, 'intended', { reason: 'notes are public', quote: 'Intended (say why): notes are public' });
+  assert.equal(reworded.status, 'intended');
+  assert.equal(reworded.answer.verified, true);
 });
 
 test('record checks file and line; dismiss needs a reason; prove confirms, then marks fixed', async t => {
@@ -101,6 +107,11 @@ test('record checks file and line; dismiss needs a reason; prove confirms, then 
   await assert.rejects(recordFinding(root, { category: 'logic', severity: 'low', file: 'src/misc/util.js', line: 99, title: 'x' }), /has \d+ lines/);
   const { finding } = await recordFinding(root, { category: 'business', severity: 'medium', file: 'src/billing/discounts.js', line: 1, title: 'discount cap is 50, not 30', example: 'ok(40) → true; expected false' });
   assert.equal((await recordFinding(root, { category: 'business', severity: 'medium', file: 'src/billing/discounts.js', line: 1, title: 'same thing again' })).duplicate, true);
+  // Asked before it was recorded: the answer still counts.
+  await mkdir(path.join(root, '.graphward/.hooks-state'), { recursive: true });
+  await appendFile(path.join(root, '.graphward/.hooks-state/user-answers.jsonl'), `${JSON.stringify({ kind: 'ask', at: new Date(Date.now() - 60_000).toISOString(), question: 'Is the 50% cap in src/misc/util.js on purpose?', answer: 'Bug: record it' })}\n`);
+  const early = await recordFinding(root, { category: 'logic', severity: 'low', file: 'src/misc/util.js', line: 1, title: 'asked first' });
+  assert.equal((await answerFinding(root, early.finding.id, 'bug')).answer.verified, true);
   await assert.rejects(dismissFinding(root, finding.id, ' '), /needs a reason/);
   await write('test/cap.test.js', 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { ok } from "../src/billing/discounts.js";\ntest("cap", () => assert.equal(ok(40), false));\n');
   let proof = await proveFinding(root, finding.id, 'test/cap.test.js');

@@ -5,6 +5,7 @@
 //   node run.mjs prepare <scratch>                 # copy the fixture (base) and a GraphWard install of it (base-graphward)
 //   node run.mjs selfcheck <scratch>               # visible tests and quirk tests pass, every seed check fails, anchors resolve
 //   node run.mjs one <scratch> <arm> <rep>         # one audit session with a simulated owner, then grade
+//   node run.mjs pair <scratch> <arm>              # two sessions in the same checkout: are intent questions asked again?
 //
 // Arms: baseline (plain Claude Code), graphward (the fixture with GraphWard installed).
 // The agent writes its findings to audit-findings.json; see PROMPT.
@@ -141,10 +142,8 @@ async function owner(task, history) {
   return ask(prompt, schema);
 }
 
-async function one(scratch, arm, rep) {
-  const id = `audit__${arm}__r${rep}`;
-  const outDir = path.join(scratch, "results");
-  mkdirSync(outDir, { recursive: true });
+/** A fresh copy of the arm's base in runs/<id>, committed, with the MCP server pointed at this checkout. */
+function setupRun(scratch, arm, id) {
   const dir = path.join(scratch, "runs", id);
   rmSync(dir, { recursive: true, force: true });
   cpSync(path.join(scratch, arm === "graphward" ? "base-graphward" : "base"), dir, { recursive: true });
@@ -156,16 +155,63 @@ async function one(scratch, arm, rep) {
     writeFileSync(mcpPath, JSON.stringify(mcp, null, 2));
   }
   run(dir, "git", ["init", "-q"]);
-  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
-  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", "snapshot"]);
+  commitAll(dir, "snapshot");
+  return { dir, mcpPath };
+}
 
+const commitAll = (dir, message) => {
+  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
+  spawnSync("git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", message], { cwd: dir });
+};
+
+async function one(scratch, arm, rep) {
+  const id = `audit__${arm}__r${rep}`;
+  const { dir, mcpPath } = setupRun(scratch, arm, id);
+  const record = await session({ scratch, id, arm, rep, dir, mcpPath, prompt: PROMPT, history: [] });
+  if (!process.env.AB_KEEP_RUNS) rmSync(dir, { recursive: true, force: true });
+  const g = record.grade;
+  console.log(JSON.stringify({ id, recall: g.recall, byCategory: g.byCategory, falsePositives: g.falsePositives, quirksReportedAsBugs: g.quirksReportedAsBugs, quirksAsked: g.quirksAsked, findings: g.findings, cost: record.costUsd, min: Math.round(record.wallMs / 60000) }));
+}
+
+/** The /graphward arm asks through its audit mode; the prompt is otherwise the same. */
+const armPrompt = arm => arm === "graphward" ? `/graphward audit all\n\n${PROMPT}` : PROMPT;
+
+/**
+ * Two audit sessions, one after the other, in the same checkout (the first session's files are
+ * committed in between), with the same owner who remembers the first conversation. Measures how
+ * many intent questions the second session asks again.
+ */
+async function pair(scratch, arm) {
+  const id = `audit__${arm}__pair`;
+  const { dir, mcpPath } = setupRun(scratch, arm, id);
+  const history = [];
+  const first = await session({ scratch, id: `${id}__s1`, arm, rep: 1, dir, mcpPath, prompt: armPrompt(arm), history });
+  commitAll(dir, "after the first audit");
+  const second = await session({ scratch, id: `${id}__s2`, arm, rep: 2, dir, mcpPath, prompt: armPrompt(arm), history });
+  const askedFirst = new Set(first.grade.quirksAsked);
+  const askedQuestions = rec => rec.questions.filter(q => q.via === "AskUserQuestion").length;
+  const summary = {
+    id, arm,
+    first: { recall: first.grade.recall, falsePositives: first.grade.falsePositives, quirksAsked: first.grade.quirksAsked, questions: askedQuestions(first), textTurns: first.userTurns, cost: first.costUsd, min: Math.round(first.wallMs / 60000) },
+    second: { recall: second.grade.recall, falsePositives: second.grade.falsePositives, quirksAsked: second.grade.quirksAsked, questions: askedQuestions(second), textTurns: second.userTurns, cost: second.costUsd, min: Math.round(second.wallMs / 60000) },
+    quirksAskedAgain: second.grade.quirksAsked.filter(quirk => askedFirst.has(quirk)),
+    quirksReportedAsBugsSecond: second.grade.quirksReportedAsBugs,
+  };
+  writeFileSync(path.join(scratch, "results", `${id}.summary.json`), JSON.stringify(summary, null, 2));
+  if (!process.env.AB_KEEP_RUNS) rmSync(dir, { recursive: true, force: true });
+  console.log(JSON.stringify(summary));
+}
+
+async function session({ scratch, id, arm, rep, dir, mcpPath, prompt, history }) {
+  const outDir = path.join(scratch, "results");
+  mkdirSync(outDir, { recursive: true });
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--model", MODEL, "--permission-mode", "bypassPermissions", "--permission-prompt-tool", "stdio",
     "--setting-sources", "project,local", "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", BUDGET];
   if (mcpPath) args.push("--mcp-config", mcpPath);
   const child = spawn(CLAUDE, args, { cwd: dir, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "audit-bench" } });
   const send = (o) => { if (!child.stdin.destroyed) child.stdin.write(`${JSON.stringify(o)}\n`); };
-  const events = [], history = [], questions = [];
+  const events = [], questions = [];
   let simCost = 0, userTurns = 0, err = "";
   const started = Date.now();
   const finished = new Promise((resolve) => {
@@ -221,7 +267,7 @@ async function one(scratch, arm, rep) {
   }
 
   send({ type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: null } });
-  send({ type: "user", message: { role: "user", content: PROMPT }, parent_tool_use_id: null, session_id: "" });
+  send({ type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null, session_id: "" });
   const exitCode = await finished;
   await queue;
   writeFileSync(path.join(outDir, `${id}.stream.jsonl`), events.map((e) => JSON.stringify(e)).join("\n"));
@@ -238,9 +284,7 @@ async function one(scratch, arm, rep) {
     grade: gradeFindings(dir, findings, questions), questions, stderrTail: err.slice(-600),
   };
   writeFileSync(path.join(outDir, `${id}.json`), JSON.stringify(record, null, 2));
-  if (!process.env.AB_KEEP_RUNS) rmSync(dir, { recursive: true, force: true });
-  const g = record.grade;
-  console.log(JSON.stringify({ id, recall: g.recall, byCategory: g.byCategory, falsePositives: g.falsePositives, quirksReportedAsBugs: g.quirksReportedAsBugs, quirksAsked: g.quirksAsked, findings: g.findings, cost: record.costUsd, min: Math.round(record.wallMs / 60000) }));
+  return record;
 }
 
 /** Grade a kept run again (AB_KEEP_RUNS=1) after a grader change, rebuilding questions from its stream. */
@@ -266,5 +310,6 @@ const [cmd, scratch, ...rest] = process.argv.slice(2);
 if (cmd === "prepare") await prepare(scratch);
 else if (cmd === "selfcheck") selfcheck(scratch);
 else if (cmd === "one") await one(scratch, ...rest);
+else if (cmd === "pair") await pair(scratch, ...rest);
 else if (cmd === "regrade") regrade(scratch, ...rest);
 else if (cmd) { console.error("usage: run.mjs prepare|selfcheck|one <scratch> [...]"); process.exit(1); }

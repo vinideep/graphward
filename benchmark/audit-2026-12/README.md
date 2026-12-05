@@ -148,3 +148,16 @@ It recorded the owner's answers correctly.
 - **prove** a finding with a failing test;
 - **run without a model** in CI;
 - **find bugs real code hides**, which needs a real project's fix history, not generated code.
+
+## Memory across sessions (erp, 2026-12-05)
+
+`node run.mjs pair <scratch> <arm>` runs two audits one after the other in the same checkout, with the first session's files committed in between. The owner remembers the first conversation. The GraphWard arm starts with `/graphward audit all`. Each arm ran one pair.
+
+| | Session 1: recall, questions, cost | Session 2: recall, questions, cost | Asked again in session 2 |
+|---|---|---|---|
+| Plain Claude Code | 12/12, 4, $0.34 | 12/12, 2, $0.27 | none one by one. It read its own `audit-findings.json` and asked once whether to keep all the earlier decisions. One of the two Q2 findings in session 2 is marked a bug. |
+| GraphWard | 12/12, 8, $0.55 | 12/12, 2, $0.37 | none. Both session-2 questions were about new findings. The grader counted the `formatInvoiceV1` question as Q1 asked again, but session 1 had not asked about it; that match came from the word "external" in the webhook question. Q3 was reported as a bug. |
+
+The first GraphWard pair asked all 8 questions again. In that run the log had recorded none of session 1's answers, because the answer check rejected them for two reasons. The agent had reworded the questions, and the quotes it passed were of the user's form picks, which the check looked for only in typed messages. Fixed: a question that names the finding's file counts, and a quote is also checked against form picks. A third problem appeared in the rerun: an answer given before the agent recorded its own finding was refused. Answers from up to an hour earlier now count.
+
+**Reading:** plain Claude Code already avoids asking again by reading the findings file it wrote, so the log alone does not cut questions on this fixture. GraphWard cost more ($0.92 for both sessions against $0.61). What only GraphWard does here: the model-free scan in CI, answers checked against the user's own picks, and proof by test.

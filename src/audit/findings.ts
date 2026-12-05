@@ -175,17 +175,26 @@ export async function recordFinding(root: string, input: ModelFinding): Promise<
  * The user's answer to a finding's intent question. Checked against what the user said when the
  * hooks record it; `quote` is for an answer written in chat.
  */
+const ASK_BEFORE_RECORD_MS = 60 * 60_000;
+
 export async function answerFinding(root: string, id: string, verdict: Verdict, options: { reason?: string; question?: string; quote?: string } = {}): Promise<Finding> {
   const store = await load(root);
   const finding = store.findings.find(entry => entry.id === id);
   if (!finding) throw new Error(`No finding ${id}.`);
   const { readUserWords, matchUserAnswer } = await import("../spec/answers.js");
-  const words = await readUserWords(root, finding.firstSeen);
+  // An agent may ask before it records its own finding, so answers from shortly before count; a
+  // finding reopened after a code change counts only answers given since then.
+  const since = finding.previousAnswer ? finding.firstSeen : new Date(Date.parse(finding.firstSeen) - ASK_BEFORE_RECORD_MS).toISOString();
+  const words = await readUserWords(root, since);
   let verified = false;
   let userSaid: string | undefined;
   if (words) {
-    const matched = matchUserAnswer(words, options.question ?? finding.ask ?? finding.title, options.reason ?? verdict, options.quote);
-    if (!matched) throw new Error(`The user has not answered ${id} yet. Ask them (AskUserQuestion, or quote their own message with "quote"); never answer for them.`);
+    // Agents reword the question when they ask it; a question that names the finding's file is
+    // taken as asking about it, the latest one winning.
+    const aboutFile = words.filter(entry => entry.kind === "ask" && entry.question.includes(finding.file)).at(-1);
+    const matched = matchUserAnswer(words, options.question ?? finding.ask ?? finding.title, options.reason ?? verdict, options.quote)
+      ?? (aboutFile?.kind === "ask" ? matchUserAnswer([aboutFile], aboutFile.question, options.reason ?? verdict) : undefined);
+    if (!matched) throw new Error(`The user has not answered ${id} yet. Ask them with AskUserQuestion, naming ${finding.file} in the question (or pass the exact question you asked as "question", or quote their own message with "quote"); never answer for them.`);
     verified = true;
     userSaid = matched.userSaid;
     // The user's pick decides the verdict: one of the offered options cannot be recorded as another.

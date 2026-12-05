@@ -81,7 +81,7 @@ export function matchUserAnswer(words: UserWords[], question: string, given: str
     if (q.length >= 1 && words.some(entry => entry.kind === "prompt" && norm(entry.text).includes(q))) {
       return { answer: given.trim() || quote.trim(), userSaid: quote.trim(), via: "message" };
     }
-    return undefined;
+    // Agents also quote the user's pick from a question form; the question match below checks it.
   }
   // The tool's own wording starts with the node's question; an agent that rephrased it still shares
   // most of its words.
