@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Category, RuleFinding, Severity } from "./rules.js";
+import type { Category, RouteEntry, RuleFinding, Severity } from "./rules.js";
 
 /**
  * The findings log: `.graphward/findings/findings.json`, committed with the code so the whole team
@@ -44,13 +44,18 @@ export interface Finding {
   answer?: { verdict: Verdict; reason?: string; userSaid?: string; verified: boolean; at: string };
   /** The earlier answer, when the code changed since and the finding was raised again. */
   previousAnswer?: Finding["answer"];
-  dismissal?: { reason: string; at: string };
+  dismissal?: { reason: string; cite?: { path: string; line: number; code: string }; at: string };
   proof?: { test: string; command: string; failedAt?: string; passedAt?: string; lastOutput?: string };
   firstSeen: string;
   lastSeen: string;
 }
 
-interface Store { version: 1; findings: Finding[] }
+interface Store {
+  version: 1;
+  findings: Finding[];
+  /** Routes the agent reviewed, by key, with the hash of the route's code then. */
+  reviewed?: Record<string, { hash: string; at: string }>;
+}
 
 async function load(root: string): Promise<Store> {
   try {
@@ -208,13 +213,24 @@ export async function answerFinding(root: string, id: string, verdict: Verdict, 
   return finding;
 }
 
-/** The agent's own conclusion that a rule finding is not a problem, with the reason (shown in the log). */
-export async function dismissFinding(root: string, id: string, reason: string): Promise<Finding> {
+/**
+ * The agent's own conclusion that a finding is not a problem. It must cite the line that makes it
+ * safe (checked to exist), and it cannot settle a finding that asks for the user's intent: in the
+ * real-project benchmark an agent dismissed a true advisory ("only returns 204/404") on its own.
+ */
+export async function dismissFinding(root: string, id: string, reason: string, cite?: string): Promise<Finding> {
   if (!reason?.trim()) throw new Error("Dismissing a finding needs a reason (what in the code makes it safe).");
   const store = await load(root);
   const finding = store.findings.find(entry => entry.id === id);
   if (!finding) throw new Error(`No finding ${id}.`);
-  finding.dismissal = { reason: reason.trim(), at: now() };
+  if (finding.ask && !finding.answer) throw new Error(`${id} may be deliberate or a bug, which is the user's call: ask them (${finding.ask}) and record their choice with answer, instead of dismissing it.`);
+  const match = /^(.+?):(\d+)$/.exec(cite?.trim() ?? "");
+  if (!match) throw new Error(`Dismissing ${id} needs cite: "file:line" of the code that makes it safe.`);
+  const [, citedFile, citedLine] = match;
+  let lines: string[];
+  try { lines = (await readFile(path.join(root, citedFile), "utf8")).split("\n"); } catch { throw new Error(`cite ${cite}: no such file.`); }
+  if (Number(citedLine) < 1 || Number(citedLine) > lines.length) throw new Error(`cite ${cite}: ${citedFile} has ${lines.length} lines.`);
+  finding.dismissal = { reason: reason.trim(), cite: { path: citedFile, line: Number(citedLine), code: lines[Number(citedLine) - 1].trim().slice(0, 120) }, at: now() };
   finding.status = "dismissed";
   await save(root, store);
   return finding;
@@ -259,4 +275,31 @@ export async function proveFinding(root: string, id: string, test: string, comma
 export async function listFindings(root: string, status?: Status): Promise<Finding[]> {
   const store = await load(root);
   return status ? store.findings.filter(finding => finding.status === status) : store.findings;
+}
+
+export interface RouteStatus extends RouteEntry { reviewed: boolean }
+
+/** The checklist with each route's review state; a review lapses when the route's code changes. */
+export async function routeCoverage(root: string, routes: RouteEntry[]): Promise<RouteStatus[]> {
+  const store = await load(root);
+  return routes.map(route => ({ ...route, reviewed: store.reviewed?.[route.key]?.hash === route.hash }));
+}
+
+/**
+ * Mark routes reviewed. `names` are keys (`src/app.ts POST /x`) or `METHOD /path` when that is
+ * unique. Unknown names are refused, so a typo does not count as coverage.
+ */
+export async function markReviewed(root: string, names: string[], routes: RouteEntry[]): Promise<{ marked: string[]; remaining: number }> {
+  const store = await load(root);
+  const marked: string[] = [];
+  for (const name of names) {
+    const wanted = name.trim();
+    const matches = routes.filter(route => route.key === wanted || route.route === wanted || `${route.file}:${route.line}` === wanted);
+    if (matches.length !== 1) throw new Error(matches.length ? `"${wanted}" names ${matches.length} routes; use the full key, e.g. "${matches[0].key}".` : `No route "${wanted}". Use a key from the route checklist.`);
+    store.reviewed = { ...store.reviewed, [matches[0].key]: { hash: matches[0].hash, at: now() } };
+    marked.push(matches[0].key);
+  }
+  await save(root, store);
+  const remaining = routes.filter(route => store.reviewed?.[route.key]?.hash !== route.hash).length;
+  return { marked, remaining };
 }

@@ -20,9 +20,10 @@ import type { ParsedFile, RuleFinding } from "./rules.js";
  */
 
 const METHOD = /^(?:get|post|put|patch|delete|all)$/;
+const ROUTE_KEY = /^(GET|POST|PUT|PATCH|DELETE)\s+\//i;
 const ROUTER_FACTORY = /^(?:express|express\.Router|Router|new\s+Router|new\s+Hono|Hono)\b/;
 const AUTH_MIDDLEWARE = /auth|session|jwt|passport|requireUser|isAuthenticated|ensureLoggedIn|loggedIn|protect|verifyToken/i;
-const AUTH_CALL = /^(?:validate|verify|require|check|ensure|assert|get)\w*(?:session|auth|user|token|login)\w*$|^authenticate\w*$/i;
+const AUTH_CALL = /^(?:validate|verify|require|check|ensure|assert)\w*(?:session|auth|user|token|login)\w*$|^authenticate\w*$|^get(?:Session|CurrentUser|AuthUser|AuthenticatedUser)$/i;
 const ADMIN_CHECK = /\bis(?:Admin|Owner|SuperUser)\b|\brequire(?:Admin|Owner|Role)\b|\b(?:has|check)Role\b|\bhasPermission\b|\brequirePermission\b|\brole\s*[!=]==?\s*['"`]?\w*admin|['"`]admin['"`]\s*[!=]==?\s*[\w.]*role/i;
 const SENSITIVE_ACTION = /^(?:change|reset|set|update|delete|remove|transfer|rotate)\w*(?:password|secret|role|owner|admin|credential)\w*$/i;
 const CONFIGISH = /config|secret|credential|private_?key|client_?secret/i;
@@ -67,8 +68,17 @@ function routerModules(files: ParsedFile[]): RouterModule[] {
       node.forEachChild(findRouters);
     };
     findRouters(source);
-    if (!routers.size) continue;
     const module: RouterModule = { file: parsed.file, parsed, moduleAuth: [], moduleAdmin: false, mounts: 0, routes: [] };
+    // Route maps: `{ "GET /orders/:id": (user, params) => ... }`.
+    const maps = (node: ts.Node) => {
+      if (ts.isPropertyAssignment(node) && ts.isStringLiteralLike(node.name) && ROUTE_KEY.test(node.name.text) && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) {
+        const [method, routePath] = node.name.text.split(/\s+/, 2);
+        module.routes.push({ file: parsed.file, line: lineOf(source, node), method: method.toUpperCase(), path: routePath, name: `${method.toUpperCase()} ${routePath}`, middleware: [], handler: node.initializer, text: node.getText(source) });
+      }
+      node.forEachChild(maps);
+    };
+    maps(source);
+    if (!routers.size) { if (module.routes.length) modules.push(module); continue; }
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && routers.has(node.expression.expression.text)) {
         const method = node.expression.name.text;
@@ -293,3 +303,159 @@ export function routeRules(files: ParsedFile[]): RuleFinding[] {
   return findings;
 }
 
+
+/** A resource ID taken from the request: `fileId`, `id`, `group_id`. */
+const ID_NAME = /^(?:id|[a-z][\w]*?(?:Id|_id|ID))$/;
+/** Comparing a record with the caller: `file.owner === userId`, `canAccess(user, file)`. */
+const OWNER_CHECK = /\bowner(?:_?id|Id)?\b\s*[!=]==?|[!=]==?\s*[\w.]*\bowner(?:_?id|Id)?\b|\b(?:can|has)(?:Access|Edit|Read|Write|Manage)\w*\(|\bauthori[sz]e\w*\(|\bcheck(?:Access|Owner|Permission)\w*\(|\bisOwner\b/i;
+const SHARED_ACCESS = /user_access|\bshared\b|collaborat|\bmember(?:ship)?s?\b|grantee|\bsharedWith\b/i;
+const DESTROY = /delete|remove|destroy|reset|wipe|purge|revoke|(?:create|rotate|re)-?key/i;
+const USER_FLAG = /\b(enabled|disabled|is_?active|is_?disabled|active|locked|banned|suspended|deleted_?at|blocked)\b/i;
+const LOGIN_FN = /login|sign_?in|authenticat|finali[sz]e|callback|grant/i;
+const SESSION_FN = /^(?:validate|verify|get|find|load|check|lookup|read)\w*Session\w*$|^session\w*(?:Valid|Check)\w*$/i;
+
+export interface RouteEntry {
+  /** `src/app-sync.ts POST /reset-user-file` */
+  key: string;
+  file: string;
+  line: number;
+  route: string;
+  /** Where the login check is: for the whole router, on this route, or nowhere. */
+  login: "router" | "route" | "none";
+  role: boolean;
+  /** Record IDs the route takes from the request. */
+  ids: string[];
+  ownerCheck: boolean;
+  action: "read" | "change" | "destroy";
+  /** Hash of the route's code: a review counts until the code changes. */
+  hash: string;
+}
+
+const routeIds = (route: Route, source: ts.SourceFile): string[] => {
+  if (!route.handler) return [];
+  const names = [...requestNames(route.handler, source)];
+  // Route-map handlers get them as parameters: `(user, { id }) =>`.
+  for (const parameter of route.handler.parameters) if (ts.isObjectBindingPattern(parameter.name)) parameter.name.elements.forEach(element => ts.isIdentifier(element.name) && names.push(element.name.text));
+  const direct = [...route.handler.getText(source).matchAll(/\b(?:req|request)\.(?:params|query|body|headers)(?:\.(\w+)|\[['"]([\w-]+)['"]\])/g)].map(match => match[1] ?? match[2]);
+  return [...new Set([...names, ...direct])].filter(name => ID_NAME.test(name) || /-id$/i.test(name));
+};
+const routeAction = (route: Route): RouteEntry["action"] => DESTROY.test(route.path) || (route.method === "DELETE") ? "destroy" : route.method === "GET" ? "read" : "change";
+
+/** Every route in the project, with what guards it: the audit's checklist. */
+export function routeInventory(files: ParsedFile[]): RouteEntry[] {
+  return routerModules(files).flatMap(module => module.routes.map(route => {
+    const { source } = module.parsed;
+    const login = module.moduleAuth.length ? "router" : routeAuthed(route, source) ? "route" : "none";
+    const body = route.handler?.getText(source) ?? "";
+    return {
+      key: `${module.file} ${route.name}`, file: module.file, line: route.line, route: route.name, login,
+      role: module.moduleAdmin || routeAdmin(route), ids: routeIds(route, source), ownerCheck: OWNER_CHECK.test(body),
+      action: routeAction(route), hash: hash("route", module.file, route.name, route.text),
+    } satisfies RouteEntry;
+  }));
+}
+
+/**
+ * Who may act on which record:
+ * - missing-ownership-check: routes that act on a record ID from the request with no check that
+ *   the record belongs to the caller, in a project that does check ownership elsewhere;
+ * - shared-access-destroys: a destructive route whose check lets shared users through;
+ * - session-ignores-user-flag: login rejects disabled (locked, banned...) users but the session
+ *   check does not, so their existing sessions keep working.
+ */
+export function accessRules(files: ParsedFile[]): RuleFinding[] {
+  const findings: RuleFinding[] = [];
+  const modules = routerModules(files);
+  const entries = new Map(routeInventory(files).map(entry => [entry.key, entry]));
+  const projectChecksOwners = [...entries.values()].some(entry => entry.ownerCheck);
+  for (const module of modules) {
+    const { source } = module.parsed;
+    const unchecked = new Map<Route, string[]>();
+    const checked: Route[] = [];
+    for (const route of module.routes) {
+      const entry = entries.get(`${module.file} ${route.name}`)!;
+      if (entry.ownerCheck && entry.ids.length) checked.push(route);
+      // A destructive route that lets shared users through.
+      const body = route.handler?.getText(source) ?? "";
+      if (route.handler && routeAction(route) === "destroy" && SHARED_ACCESS.test(body)) {
+        findings.push({
+          rule: "shared-access-destroys", category: "security", severity: "high", file: module.file, line: route.line, symbol: route.name,
+          title: `\`${route.name}\` lets users with shared access ${route.path.replace(/^\//, "").split(/[-/]/)[0] || "change"} it, not only the owner`,
+          detail: "The check accepts shared or member access for a destructive action. Shared users usually may use a record, not delete, reset or re-key it.",
+          evidence: [{ path: module.file, line: route.line, note: route.name }],
+          ask: `\`${route.name}\` in ${module.file} accepts shared access for a destructive action. Who may do this: the owner only, or shared users too?`,
+          fingerprint: hash("shared-access-destroys", module.file, route.name, route.text),
+        });
+      }
+      if (!entry.ids.length || entry.ownerCheck || entry.role || entry.login === "none" || !route.handler) continue;
+      // The ID must be used (passed to a call), not only validated or echoed.
+      const used = entry.ids.filter(id => callsIn(route.handler!, source).some(({ name, call }) => !/^(?:res|console)\.|^typeof$/.test(name) && call.arguments.some(argument => new RegExp(`\\b${id}\\b`).test(argument.getText(source)))));
+      if (used.length) unchecked.set(route, used);
+    }
+    if (!projectChecksOwners) continue;
+    if (!unchecked.size) continue;
+    // One finding per router: the routes, and the IDs each takes.
+    const routes = [...unchecked.keys()];
+    const ids = [...new Set([...unchecked.values()].flat())];
+    const idText = ids.map(id => `\`${id}\``).join(" / ");
+    const names = routes.map(route => `\`${route.name}\``);
+    const listed = names.slice(0, 5).join(", ") + (names.length > 5 ? ` and ${names.length - 5} more` : "");
+    const example = checked.find(route => route.handler && ids.some(id => new RegExp(`\\b${id}\\b`).test(route.handler!.getText(source)))) ?? checked[0];
+    const plural = routes.length === 1 ? "route" : "routes";
+    findings.push({
+      rule: "missing-ownership-check", category: "security", severity: "high", file: module.file, line: routes[0].line, symbol: `${module.file} ownership`,
+      title: `${routes.length} ${plural} in ${module.file} act on a ${idText} from the request without checking it belongs to the caller`,
+      detail: `${listed} check that the caller is signed in, not that the record is theirs, so any user who knows or guesses another user's ${idText} can use it${example ? `; \`${example.name}\` does check the owner` : ""}.`,
+      evidence: [{ path: module.file, line: routes[0].line, note: names.slice(0, 5).join(", ") }, ...(example ? [{ path: module.file, line: example.line, note: `${example.name} checks the owner` }] : [])],
+      ask: `${listed} in ${module.file} act on any ${idText} a signed-in user sends, without checking the record is theirs${example ? ` (\`${example.name}\` checks the owner)` : ""}. Who may use them on someone else's record: nobody (owner only), users it is shared with, or anyone signed in?`,
+      fingerprint: hash("missing-ownership-check", module.file, "ownership", routes.map(route => route.text).join("\n")),
+    });
+  }
+
+  // Login checks a user flag that the session check never looks at.
+  const functions: Array<{ name: string; file: string; line: number; body: string; calls: string[] }> = [];
+  for (const parsed of files) {
+    const { source } = parsed;
+    const visit = (node: ts.Node) => {
+      const named = ts.isFunctionDeclaration(node) && node.name ? { name: node.name.text, fn: node as ts.FunctionLikeDeclaration }
+        : ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)) ? { name: node.name.text, fn: node.initializer as ts.FunctionLikeDeclaration }
+        : ts.isMethodDeclaration(node) && ts.isIdentifier(node.name) ? { name: node.name.text, fn: node as ts.FunctionLikeDeclaration } : undefined;
+      if (named?.fn.body) functions.push({ name: named.name, file: parsed.file, line: lineOf(source, node), body: named.fn.body.getText(source), calls: callsIn(named.fn.body, source).map(({ name }) => lastName(name)) });
+      node.forEachChild(visit);
+    };
+    visit(source);
+  }
+  const byName = new Map<string, typeof functions>();
+  for (const fn of functions) byName.set(fn.name, [...(byName.get(fn.name) ?? []), fn]);
+  // Flags checked as a condition at login: `enabled = 1` in SQL, `user.disabled`, `!user.active`.
+  const loginFlags = new Map<string, { name: string; file: string; line: number }>();
+  for (const fn of functions.filter(fn => LOGIN_FN.test(fn.name))) {
+    for (const match of fn.body.matchAll(new RegExp(USER_FLAG.source, "gi"))) {
+      const flag = match[1].toLowerCase();
+      // A condition on a user: `FROM users WHERE ... enabled = 1`, `if (!user.active)`.
+      const around = fn.body.slice(Math.max(0, match.index! - 80), match.index! + flag.length + 40);
+      if (/\buser/i.test(around) && /=\s*[01]\b|[!=]==?|\bWHERE\b|\bAND\b|!\s*[\w.]*$|\bif\s*\(/i.test(around) && !loginFlags.has(flag)) loginFlags.set(flag, fn);
+    }
+  }
+  const sessionFns = functions.filter(fn => SESSION_FN.test(fn.name));
+  if (loginFlags.size && sessionFns.length) {
+    // What a session check reads: its own body and the functions it calls (one hop).
+    const reach = (fn: typeof functions[number]) => [fn.body, ...fn.calls.flatMap(name => (byName.get(name) ?? []).map(callee => callee.body))].join("\n");
+    // The plainest name: validateSession over validateSessionMiddleware.
+    const checker = [...sessionFns].sort((a, b) => Number(/^validate/i.test(b.name)) - Number(/^validate/i.test(a.name)) || a.name.length - b.name.length)[0];
+    const seen = sessionFns.map(reach).join("\n");
+    for (const [flag, login] of loginFlags) {
+      if (new RegExp(`\\b${flag}\\b`, "i").test(seen)) continue;
+      findings.push({
+        rule: "session-ignores-user-flag", category: "security", severity: "high", file: checker.file, line: checker.line, symbol: checker.name,
+        title: `Sessions stay valid for disabled users: \`${login.name}\` checks \`${flag}\`, but \`${checker.name}\` never does`,
+        detail: `Turning \`${flag}\` off stops new logins only; a user who already has a session keeps using it until it expires.`,
+        evidence: [{ path: checker.file, line: checker.line, note: `${checker.name} does not read ${flag}` }, { path: login.file, line: login.line, note: `${login.name} checks ${flag}` }],
+        ask: `Login (\`${login.name}\`) rejects users by \`${flag}\`, but \`${checker.name}\` does not, so a disabled user's existing sessions keep working. Should disabling a user end their sessions too?`,
+        fingerprint: hash("session-ignores-user-flag", checker.file, checker.name, `${flag}\n${checker.body}`),
+      });
+      break;
+    }
+  }
+  return findings;
+}

@@ -99,6 +99,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", { 
       "analyze_change_impact",
       "assess_prompt_clarity",
       "assess_risk",
+      "audit",
       "check_aidlc_gate",
       "create_session_handoff",
       "evaluate_counterfactual",

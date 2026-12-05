@@ -393,18 +393,20 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
 
   registry.register({
     name: "audit",
-    description: "Find logic, business-logic and security problems in existing code, and keep the answers. scan runs model-free rules (a route without the permission check its siblings make, a lookup without the tenant filter, an event nobody listens for, a constant that drifted from config, unawaited async calls, unescaped HTML, shell injection, hard-coded secrets) and merges them into .graphward/findings/: findings the user already answered for unchanged code are not raised again. Findings with a question need the user's intent before they count as bugs. record adds a finding from your own reading (file:line checked); answer records the user's verdict (checked against what they said); dismiss drops a rule finding with the reason; prove runs a test that must fail while the bug exists (confirmed) and pass after a fix (fixed); list shows the log.",
+    description: "Find logic, business-logic and security problems in existing code, and keep the answers. scan runs model-free rules (a route without the permission check its siblings make, a lookup without the tenant filter, an event nobody listens for, a constant that drifted from config, unawaited async calls, unescaped HTML, shell injection, hard-coded secrets) and merges them into .graphward/findings/: findings the user already answered for unchanged code are not raised again. Findings with a question need the user's intent before they count as bugs. record adds a finding from your own reading (file:line checked); answer records the user's verdict (checked against what they said); dismiss drops a finding with the reason and the line that makes it safe (findings that ask for intent go to the user instead); routes lists every route with its login, role, owner checks and review state, and reviewed marks routes you have reviewed; prove runs a test that must fail while the bug exists (confirmed) and pass after a fix (fixed); list shows the log.",
     inputSchema: {
       type: "object",
       required: ["action"],
       additionalProperties: false,
       properties: {
         root: rootProperty,
-        action: { type: "string", enum: ["scan", "record", "answer", "dismiss", "prove", "list"], description: "scan {area?} · record {finding} · answer {id, verdict, reason?, question?, quote?} · dismiss {id, reason} · prove {id, test, command?} · list {status?}" },
+        action: { type: "string", enum: ["scan", "record", "answer", "dismiss", "prove", "list", "routes", "reviewed"], description: "scan {area?} · record {finding} · answer {id, verdict, reason?, question?, quote?} · dismiss {id, reason, cite} · prove {id, test, command?} · list {status?} · routes {area?} · reviewed {routes, area?}" },
         area: { type: "string", description: "scan: a folder or file prefix, \"all\", or empty for the files changed on this branch." },
         id: { type: "string", description: "Finding id, e.g. FND-0003." },
         verdict: { type: "string", enum: ["bug", "intended", "external", "unsure"], description: "answer: the user's verdict. external = another system relies on it." },
         reason: { type: "string", description: "answer: the user's reason (why it is intended, which system relies on it). dismiss: what in the code makes it safe." },
+        cite: { type: "string", description: "dismiss: file:line of the code that makes the finding safe. Findings that ask for intent cannot be dismissed; ask the user." },
+        routes: { type: "array", items: { type: "string" }, description: "reviewed: route keys from the checklist (\"src/app.ts POST /x\")." },
         question: { type: "string", description: "answer: the question as you asked it, if you reworded it." },
         quote: { type: "string", description: "answer: the user's exact words, when they answered in chat rather than through AskUserQuestion." },
         test: { type: "string", description: "prove: project-relative test file." },
@@ -431,16 +433,26 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
           const brief = (finding: import("../audit/index.js").Finding) => ({ id: finding.id, status: finding.status, severity: finding.severity, category: finding.category, where: `${finding.file}:${finding.line}`, title: finding.title, ...(finding.ask && finding.status === "open" ? { needsIntent: true } : {}), ...(finding.previousAnswer ? { previousAnswer: finding.previousAnswer } : {}) });
           return {
             area: scan.area, files: scan.files, ms: scan.ms,
+            routeChecklist: { total: scan.routes.length, reviewed: scan.routes.filter(route => route.reviewed).length, unreviewed: scan.routes.filter(route => !route.reviewed).slice(0, 60).map(route => `${route.key} (line ${route.line}): login ${route.login}, role ${route.role ? "yes" : "no"}, ids ${route.ids.join("/") || "-"}, owner check ${route.ownerCheck ? "yes" : "no"}, ${route.action}`) },
             findings: scan.active.map(brief), remembered: scan.remembered, reopened: scan.reopened, gone: scan.gone,
             askNext: scan.toAsk.slice(0, 4),
             next: scan.toAsk.length
-              ? "Read each finding's code first; dismiss with a reason any that the code shows are safe. Ask the askNext questions in ONE AskUserQuestion call (options as given), then record each choice with answer. Then read the riskiest code in the area for problems rules cannot see (wrong business rules, calculations, missing checks) and record them."
-              : "Read each finding's code; dismiss with a reason any the code shows are safe. Then read the riskiest code in the area for problems rules cannot see and record them.",
+              ? "Read each finding's code first. Dismiss (reason plus cite file:line) only findings without a question that the code shows are safe; findings with a question go to the user. Ask the askNext questions in ONE AskUserQuestion call (options as given), then record each choice with answer. Then review every route in routeChecklist (who may call it, on whose records, what it changes), record problems, and mark routes with reviewed."
+              : "Read each finding's code; dismiss (reason plus cite file:line) any the code shows are safe. Then review every route in routeChecklist, record problems, and mark routes with reviewed.",
           };
         }
         case "record": return audit.recordFinding(root, args.finding as import("../audit/index.js").ModelFinding);
         case "answer": return audit.answerFinding(root, need("id"), need("verdict") as import("../audit/index.js").Verdict, { reason: args.reason as string | undefined, question: args.question as string | undefined, quote: args.quote as string | undefined });
-        case "dismiss": return audit.dismissFinding(root, need("id"), need("reason"));
+        case "dismiss": return audit.dismissFinding(root, need("id"), need("reason"), args.cite as string | undefined);
+        case "routes": {
+          const scope = await audit.auditScope(root, args.area as string | undefined);
+          const routes = await audit.routeCoverage(root, await audit.inventoryFor(root, scope.files));
+          return { total: routes.length, reviewed: routes.filter(route => route.reviewed).length, routes };
+        }
+        case "reviewed": {
+          const scope = await audit.auditScope(root, args.area as string | undefined ?? "all");
+          return audit.markReviewed(root, (args.routes as string[] | undefined) ?? [], await audit.inventoryFor(root, scope.files));
+        }
         case "prove": return audit.proveFinding(root, need("id"), need("test"), args.command as string | undefined);
         case "list": return { findings: await audit.listFindings(root, args.status as import("../audit/index.js").Status | undefined) };
         default: throw new Error(`Unknown audit action ${String(args.action)}.`);

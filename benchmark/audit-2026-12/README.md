@@ -194,3 +194,9 @@ The first GraphWard pair asked all 8 questions again. In that run the log had re
 - The clear win is the model-free rules. They find 6 of 9 real advisories in CI, for free, on every change.
 - With an agent, GraphWard's recall is within the plain runs' range (4–7). What it adds is a findings log in which every finding is answered and proven.
 - Proving costs about 3× as much; it should be offered, not done by default.
+
+### Access rules and the route checklist (2026-12-05)
+
+New model-free rules check record ownership, shared access to destructive actions, and user flags at login that the session check ignores. Together with the route rules they flag 8 of the 9 Actual advisories: GHSA-qmjj and GHSA-cq9c are new; GHSA-23vm's reset and re-key routes fall under the ownership finding. That is 16 findings and a 50-route checklist, in 0.3 s. There are still no new findings on the erp and shop fixtures; erp's 163 route-map routes are now on the checklist.
+
+**Overfitting caveat:** these rules were written after reading Actual's advisories, so 8/9 here is an upper bound. The real test is a held-out project.

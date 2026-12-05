@@ -12,6 +12,14 @@
 - **AI-DLC is opt-in.** By default setup installs only the six core workflows: `graphward`, `initialize-graphward`, `sync-graphward`, `analyze-impact`, `review-engineering-change` and `map-architecture`. The nine AI-DLC workflows (`scope-requirement`, `discover-codebase`, `create-project`, `decompose-backlog`, `deliver-backlog`, `grill-me`, `handoff`, `tdd`, `design-an-interface`) and the 15 specialist agents are installed only with `"aidlc": "on"` in `gw.config.json`. Hosts list every installed command, skill and agent to the model on each request, so a Claude Code install now adds 6 commands and no agents to that list, instead of 15 commands, 15 workflow skills and 15 agents. Internal engines are still installed, hidden from the model. Codex keeps its `graphward` agent. On `gw update`, managed AI-DLC files you have not edited are removed unless the project opts in.
 
 ### Added
+- **The audit checks who may act on which record, and works through every route.**
+  - **Route checklist:** each route with its login check, role check, the record IDs it takes from the request, whether it checks the record's owner, and what it does (read, change, destroy). Express routers and route maps (`{ "GET /x/:id": handler }`) are covered. `audit` `reviewed` marks routes as reviewed; a review lapses when the route's code changes. The scan note lists unreviewed routes, and the workflow is not done while any remain.
+  - **New rules:**
+    - `missing-ownership-check`: routes that act on a record ID from the request without checking that it belongs to the caller, in a project that checks ownership elsewhere; one finding per router.
+    - `shared-access-destroys`: delete, reset or re-key allowed through shared access.
+    - `session-ignores-user-flag`: login rejects disabled users, but the session check does not, so their sessions keep working.
+  - **Dismissing needs a cited line** (`cite: "file:line"`, which must exist and is stored with the dismissal). A finding that asks for the user's intent cannot be dismissed at all; it goes to the user. In the real-project run, an agent had dismissed a true advisory on its own.
+  - **Result:** on Actual Budget's sync server, the model-free rules now flag 8 of the 9 advisories (before: 6). Those rules were written while looking at this project, so the number needs a held-out project.
 - **Audit route rules and a scan run by the prompt hook.** New model-free rules for Express-style routers:
   - a router with no login check while other routers have one;
   - a route without the admin check its router's other routes make;

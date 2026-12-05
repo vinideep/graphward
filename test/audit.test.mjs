@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, appendFile } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runHook } from '../dist/hooks/index.js';
-import { runRules, scanArea, answerFinding, dismissFinding, recordFinding, proveFinding, listFindings } from '../dist/audit/index.js';
+import { runRules, scanArea, answerFinding, dismissFinding, recordFinding, proveFinding, listFindings, inventoryFor, markReviewed } from '../dist/audit/index.js';
 
 const RESOURCES = ['orders', 'invoices', 'products', 'users', 'credits', 'notes'];
 
@@ -183,4 +183,59 @@ test('/graphward audit: the prompt hook runs the scan and hands the findings to 
   assert.doesNotMatch(note, /underspecified|spec_session/, 'no clarify or spec note for an audit');
   const log = JSON.parse(await readFile(path.join(root, '.graphward/findings/findings.json'), 'utf8'));
   assert.ok(log.findings.length > 0, 'the scan is in the findings log too');
+});
+
+test('access rules: unchecked ownership, shared users destroying, disabled users keeping sessions; the route checklist', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-audit-access-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (file, content) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), content); };
+  await write('package.json', '{"type":"module"}\n');
+  await write('src/files.js', [
+    'import express from "express";', 'import { validateSessionMiddleware } from "./session.js";', 'const app = express();', 'app.use(validateSessionMiddleware);',
+    'app.post("/rename", (req, res) => {', '  const { fileId, name } = req.body;', '  files.rename(fileId, name);', '  res.send("ok");', '});',
+    'app.get("/download", (req, res) => {', '  const fileId = req.headers["x-file-id"];', '  res.send(files.read(fileId));', '});',
+    'app.post("/delete", (req, res) => {', '  const { fileId } = req.body;', '  const file = files.get(fileId);', '  if (file.owner !== res.locals.user_id) return res.sendStatus(403);', '  files.remove(fileId);', '  res.send("ok");', '});',
+    'app.post("/reset", (req, res) => {', '  const { fileId } = req.body;', '  const file = files.get(fileId);', '  if (file.owner !== res.locals.user_id && !hasUserAccess(file, "user_access")) return res.sendStatus(403);', '  files.reset(fileId);', '  res.send("ok");', '});',
+    'app.get("/mine", (req, res) => res.send(files.list(res.locals.user_id)));',
+    'export { app };', '',
+  ].join('\n'));
+  await write('src/session.js', [
+    'export function getSession(token) {', '  return db.first("SELECT * FROM sessions WHERE token = ?", [token]);', '}',
+    'export function validateSession(req, res) {', '  const session = getSession(req.headers["x-token"]);', '  if (!session) { res.sendStatus(401); return null; }', '  return session;', '}',
+    'export function validateSessionMiddleware(req, res, next) {', '  if (validateSession(req, res)) next();', '}',
+    'export function loginFinalize(name) {', '  return db.first("SELECT id FROM users WHERE user_name = ? AND enabled = 1", [name]);', '}', '',
+  ].join('\n'));
+  const files = ['src/files.js', 'src/session.js'];
+  const found = await runRules(root, files);
+  const of = rule => found.filter(finding => finding.rule === rule);
+  const owner = of('missing-ownership-check');
+  assert.equal(owner.length, 1, 'one finding per router');
+  assert.match(owner[0].title, /2 routes in src\/files\.js act on a `fileId`/);
+  assert.match(owner[0].detail, /`POST \/rename`, `GET \/download`.*`POST \/delete` does check the owner/);
+  assert.match(owner[0].ask, /owner only/);
+  assert.deepEqual(of('shared-access-destroys').map(finding => finding.symbol), ['POST /reset']);
+  const session = of('session-ignores-user-flag');
+  assert.equal(session.length, 1);
+  assert.match(session[0].title, /`loginFinalize` checks `enabled`, but `validateSession` never does/);
+  // The checklist: every route, what guards it, and its review state.
+  const routes = await inventoryFor(root, files);
+  assert.deepEqual(routes.map(route => route.route), ['POST /rename', 'GET /download', 'POST /delete', 'POST /reset', 'GET /mine']);
+  const remove = routes.find(route => route.route === 'POST /delete');
+  assert.deepEqual({ login: remove.login, ids: remove.ids, ownerCheck: remove.ownerCheck, action: remove.action }, { login: 'router', ids: ['fileId'], ownerCheck: true, action: 'destroy' });
+  await assert.rejects(markReviewed(root, ['POST /nope'], routes), /No route/);
+  assert.deepEqual(await markReviewed(root, ['POST /rename', 'src/files.js GET /download'], routes), { marked: ['src/files.js POST /rename', 'src/files.js GET /download'], remaining: 3 });
+  let scan = await scanArea(root, 'all');
+  assert.equal(scan.routes.filter(route => route.reviewed).length, 2);
+  // A review lapses when the route's code changes.
+  await write('src/files.js', (await readFile(path.join(root, 'src/files.js'), 'utf8')).replace('files.rename(fileId, name);', 'files.rename(fileId, name.trim());'));
+  scan = await scanArea(root, 'all');
+  assert.deepEqual(scan.routes.filter(route => route.reviewed).map(route => route.route), ['GET /download']);
+  // Findings that ask for intent are the user's call; others need the line that makes them safe.
+  const ownership = scan.active.find(finding => finding.rule === 'missing-ownership-check');
+  await assert.rejects(dismissFinding(root, ownership.id, 'files are shared by design', 'src/files.js:5'), /the user's call: ask them/);
+  const { finding } = await recordFinding(root, { category: 'logic', severity: 'low', file: 'src/files.js', line: 7, title: 'rename trims nothing' });
+  await assert.rejects(dismissFinding(root, finding.id, 'it trims'), /needs cite/);
+  await assert.rejects(dismissFinding(root, finding.id, 'it trims', 'src/files.js:999'), /has \d+ lines/);
+  const dismissed = await dismissFinding(root, finding.id, 'it trims', 'src/files.js:7');
+  assert.match(dismissed.dismissal.cite.code, /name\.trim\(\)/);
 });

@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { isAuditable, runRules } from "./rules.js";
-import { mergeScan, type ScanResult } from "./findings.js";
+import { inventoryFor, isAuditable, runRules } from "./rules.js";
+import { mergeScan, routeCoverage, type RouteStatus, type ScanResult } from "./findings.js";
 
 export * from "./findings.js";
-export { runRules, isAuditable } from "./rules.js";
+export { runRules, isAuditable, inventoryFor } from "./rules.js";
 
 /** Every auditable source file the project's file policy allows. */
 export async function projectSources(root: string): Promise<string[]> {
@@ -26,15 +26,15 @@ function changedFiles(root: string): string[] | undefined {
   return [...names];
 }
 
-export interface AuditScan extends ScanResult { area: string; files: number; ms: number }
+export interface AuditScan extends ScanResult { area: string; files: number; ms: number; routes: RouteStatus[] }
 
 /**
  * Run the model-free rules over an area and merge them into the findings log. `area` is a path
  * prefix, "all", or empty for the files changed on this branch (all files when there are none).
  * Peer comparison always uses the whole project, so a changed file is compared with its siblings.
  */
-export async function scanArea(root: string, area?: string): Promise<AuditScan> {
-  const started = Date.now();
+/** The files an area covers, and the whole project for peer comparison. */
+export async function auditScope(root: string, area?: string): Promise<{ files: string[]; sources: string[]; label: string }> {
   const sources = await projectSources(root);
   let scope: string[];
   let label: string;
@@ -51,9 +51,16 @@ export async function scanArea(root: string, area?: string): Promise<AuditScan> 
     label = "changed files";
     if (!scope.length) { scope = sources; label = "all (no changed files)"; }
   }
+  return { files: scope, sources, label };
+}
+
+export async function scanArea(root: string, area?: string): Promise<AuditScan> {
+  const started = Date.now();
+  const { files: scope, sources, label } = await auditScope(root, area);
   const results = await runRules(root, scope, sources);
   const merged = await mergeScan(root, results, scope);
-  return { ...merged, area: label, files: scope.length, ms: Date.now() - started };
+  const routes = await routeCoverage(root, await inventoryFor(root, scope));
+  return { ...merged, area: label, files: scope.length, ms: Date.now() - started, routes };
 }
 
 /**
@@ -62,7 +69,7 @@ export async function scanArea(root: string, area?: string): Promise<AuditScan> 
  * real-project benchmark the agent twice read the code with Bash and never called `audit`.
  */
 export function auditNote(scan: AuditScan, limit = 25): string {
-  const lines = [`GraphWard audit scan of ${scan.area} (${scan.files} files, ${scan.ms} ms, no model). These are leads from rules, not verdicts: read each one's code, and \`audit\` dismiss (with the reason) any the code shows are safe.`];
+  const lines = [`GraphWard audit scan of ${scan.area} (${scan.files} files, ${scan.ms} ms, no model). These are leads from rules, not verdicts: read each one's code. \`audit\` dismiss (reason plus cite file:line of the code that makes it safe) only findings with no question; findings with a question go to the user.`];
   if (scan.active.length) {
     lines.push("Findings:");
     for (const finding of scan.active.slice(0, limit)) lines.push(`- ${finding.id} ${finding.severity} ${finding.category} ${finding.file}:${finding.line}: ${finding.title}`);
@@ -74,6 +81,12 @@ export function auditNote(scan: AuditScan, limit = 25): string {
     for (const item of scan.toAsk.slice(0, 4)) lines.push(`- ${item.id}: ${item.question}`);
   }
   if (scan.remembered.length) lines.push(`Already answered for unchanged code (do not ask again): ${scan.remembered.slice(0, 8).map(item => `${item.id} ${item.status}${item.reason ? ` (${item.reason})` : ""}`).join("; ")}.`);
+  if (scan.routes.length) {
+    const open = scan.routes.filter(route => !route.reviewed);
+    lines.push(`Route checklist: ${scan.routes.length} routes, ${scan.routes.length - open.length} reviewed. Review every route (who may call it, on whose records, what it changes), then mark it with \`audit\` reviewed {routes: [key, ...]}; the audit is not done while any is unreviewed.`);
+    for (const route of open.slice(0, 60)) lines.push(`- ${route.key} (line ${route.line}): login ${route.login}, role check ${route.role ? "yes" : "no"}, ids ${route.ids.join("/") || "-"}, owner check ${route.ownerCheck ? "yes" : "no"}, ${route.action}`);
+    if (open.length > 60) lines.push(`- ...and ${open.length - 60} more (\`audit\` routes).`);
+  }
   lines.push("Then read the riskiest code for what rules cannot see (wrong business rules, calculations, ownership and role checks) and `audit` record each problem with file, line and an example.");
   return lines.join("\n");
 }

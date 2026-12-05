@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
-import { routeRules } from "./routes.js";
+import { accessRules, routeInventory, routeRules, type RouteEntry } from "./routes.js";
 
 /**
  * Model-free audit rules (Phase 1 of docs/plans/2026-12-audit-and-model-routing.md). They run in
@@ -418,8 +418,16 @@ export async function runRules(root: string, files: string[], peers: string[] = 
     ...localPatterns(parsed.filter(file => inScope.has(file.file)), asyncNames),
     ...eventMismatches(parsed),
     ...routeRules(parsed),
+    ...accessRules(parsed),
   ].filter(finding => inScope.has(finding.file));
   const unique = new Map(findings.map(finding => [`${finding.rule}:${finding.fingerprint}:${finding.line}`, finding]));
   const order: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
   return [...unique.values()].sort((a, b) => order[a.severity] - order[b.severity] || a.file.localeCompare(b.file) || a.line - b.line);
 }
+
+/** The route checklist for these files (routes defined in them). */
+export async function inventoryFor(root: string, files: string[]): Promise<RouteEntry[]> {
+  const parsed = (await Promise.all(files.filter(isAuditable).map(file => parseFile(root, file)))).filter((file): file is ParsedFile => !!file);
+  return routeInventory(parsed);
+}
+export type { RouteEntry };
