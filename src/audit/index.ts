@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { inventoryFor, isAuditable, runRules } from "./rules.js";
-import { mergeScan, routeCoverage, type RouteStatus, type ScanResult } from "./findings.js";
+import { mergeScan, routeCoverage, type Finding, type RouteStatus, type ScanResult } from "./findings.js";
 
 export * from "./findings.js";
 export { runRules, isAuditable, inventoryFor } from "./rules.js";
@@ -70,12 +70,27 @@ export async function scanArea(root: string, area?: string): Promise<AuditScan> 
  * real-project benchmark the agent twice read the code with Bash and never called `audit`.
  */
 export function auditNote(scan: AuditScan, limit = 25): string {
-  const lines = [`GraphWard audit scan of ${scan.area} (${scan.files} files, ${scan.ms} ms, no model). These are leads from rules, not verdicts: read each one's code. \`audit\` dismiss (reason plus cite file:line of the code that makes it safe) only findings with no question; findings with a question go to the user.`];
-  if (scan.active.length) {
-    lines.push("Findings:");
-    for (const finding of scan.active.slice(0, limit)) lines.push(`- ${finding.id} ${finding.severity} ${finding.category} ${finding.file}:${finding.line}: ${finding.title}`);
-    if (scan.active.length > limit) lines.push(`- ...and ${scan.active.length - limit} more (\`audit\` list).`);
-  } else lines.push("The rules found nothing in this area.");
+  const lines = [`GraphWard audit scan of ${scan.area} (${scan.files} files, ${scan.ms} ms, no model).`];
+  const checked = scan.active.filter(finding => finding.source === "model" || finding.status === "confirmed");
+  const leads = scan.active.filter(finding => !checked.includes(finding));
+  const line = (finding: Finding) => `${finding.id} ${finding.severity} ${finding.category} ${finding.file}:${finding.line}: ${finding.title}`;
+  if (checked.length) {
+    lines.push("Findings already checked:");
+    for (const finding of checked.slice(0, limit)) lines.push(`- ${line(finding)}`);
+  }
+  if (leads.length) {
+    // On a held-out project most leads were false alarms, and an agent that saw them as a list of
+    // findings restated them; grouped by rule they read as what they are.
+    lines.push(`Rule leads: ${leads.length} pattern matches, often false alarms. Never report one before reading its code; the review tasks from \`audit\` plan check the leads in their files.`);
+    const byRule = new Map<string, Finding[]>();
+    for (const finding of leads) byRule.set(finding.rule ?? finding.category, [...(byRule.get(finding.rule ?? finding.category) ?? []), finding]);
+    const severity = { high: 0, medium: 1, low: 2 } as const;
+    for (const [rule, items] of [...byRule].sort((a, b) => Math.min(...a[1].map(f => severity[f.severity])) - Math.min(...b[1].map(f => severity[f.severity])) || b[1].length - a[1].length)) {
+      const shown = [...items].sort((a, b) => severity[a.severity] - severity[b.severity]).slice(0, 2);
+      lines.push(`- ${rule} (${items.length}): ${shown.map(line).join("; ")}${items.length > shown.length ? "; ..." : ""}`);
+    }
+  }
+  if (!scan.active.length) lines.push("The rules found nothing in this area.");
   if (scan.toAsk.length) {
     lines.push("These may be deliberate; ask them in ONE AskUserQuestion call with these options, then record each choice with `audit` answer:");
     lines.push(`Options: ${scan.toAsk[0].options.join(" | ")}`);
@@ -84,10 +99,17 @@ export function auditNote(scan: AuditScan, limit = 25): string {
   if (scan.remembered.length) lines.push(`Already answered for unchanged code (do not ask again): ${scan.remembered.slice(0, 8).map(item => `${item.id} ${item.status}${item.reason ? ` (${item.reason})` : ""}`).join("; ")}.`);
   if (scan.routes.length) {
     const open = scan.routes.filter(route => !route.reviewed);
-    lines.push(`Route checklist: ${scan.routes.length} routes, ${scan.routes.length - open.length} reviewed. Review every route (who may call it, on whose records, what it changes), then mark it with \`audit\` reviewed {routes: [key, ...]}; the audit is not done while any is unreviewed.`);
-    for (const route of open.slice(0, 60)) lines.push(`- ${route.key} (line ${route.line}): login ${route.login}, role check ${route.role ? "yes" : "no"}, ids ${route.ids.join("/") || "-"}, owner check ${route.ownerCheck ? "yes" : "no"}, ${route.action}`);
-    if (open.length > 60) lines.push(`- ...and ${open.length - 60} more (\`audit\` routes).`);
+    lines.push(`Route checklist: ${scan.routes.length} routes, ${scan.routes.length - open.length} reviewed; the audit is not done while any is unreviewed. \`audit\` plan hands them out (\`audit\` routes lists them all).`);
+    for (const route of open.slice(0, 15)) lines.push(`- ${route.key} (line ${route.line}): login ${route.login}, role check ${route.role ? "yes" : "no"}, ids ${route.ids.join("/") || "-"}, owner check ${route.ownerCheck ? "yes" : "no"}, ${route.action}`);
+    if (open.length > 15) lines.push(`- ...and ${open.length - 15} more.`);
   }
-  lines.push("Then call `audit` plan for the review tasks (routes and the riskiest files, each with a model tier) and start them in parallel as subagents, or do them yourself on a host without subagents. They look for what rules cannot see (wrong business rules, calculations, ownership and role checks) and `audit` record each problem with file, line and an example.");
+  lines.push(
+    "Steps:",
+    "1. `audit` plan: review tasks for the routes and the riskiest files, each with a model. Start them all in one message as foreground subagents with each task's model and its prompt unchanged; on a host without subagents, do them yourself in order.",
+    "2. Ask the user the questions the tasks recorded, in ONE AskUserQuestion call; record each answer.",
+    "3. `audit` plan {phase: \"verify\"}: run those tasks to prove the findings with failing tests, or dismiss what they show is safe. Do this before reporting.",
+    "4. `audit` plan {phase: \"search\"}: look for repeats of each proven bug.",
+    "5. Report the findings by severity; fix only what the user picks.",
+  );
   return lines.join("\n");
 }

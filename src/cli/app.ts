@@ -83,6 +83,7 @@ Usage:
   graphward update          Refresh the agent integration and the code graph
   graphward verify          Run the tests affected by your changes (--full for everything)
   graphward audit [area]    Find logic, business and security problems without a model (CI)
+  graphward audit record|reviewed|prove|dismiss …  Write to the findings log from a shell
   graphward uninstall       Remove GraphWard from this project
 
 Options:
@@ -1084,6 +1085,35 @@ export async function main(): Promise<void> {
       if (result.direct.length === 0 && result.indirect.length === 0) {
         output.write("  No dependents found (or no graph — run `map` first).\n");
       }
+    }
+    if (readline) readline.close();
+    return;
+  }
+
+  if (options.command === "audit" && ["record", "reviewed", "prove", "dismiss"].includes(options.positionals[0] ?? "")) {
+    // The same log writes as the MCP tool, for agents that only have a shell (subagents, other IDEs).
+    const audit = await import("../audit/index.js");
+    const [action, ...rest] = options.positionals;
+    try {
+      let result: unknown;
+      if (action === "record") {
+        if (!rest[0]) throw new Error("Usage: graphward audit record '<finding JSON: category, severity, file, line, title, example?, fix?, ask?>'");
+        result = await audit.recordFinding(options.root, JSON.parse(rest[0]) as import("../audit/index.js").ModelFinding);
+      } else if (action === "reviewed") {
+        if (!rest.length) throw new Error("Usage: graphward audit reviewed '<route key>' ['<route key>' ...]");
+        const scope = await audit.auditScope(options.root, "all");
+        result = await audit.markReviewed(options.root, rest, await audit.inventoryFor(options.root, scope.files));
+      } else if (action === "prove") {
+        if (rest.length < 2) throw new Error("Usage: graphward audit prove <id> <test file> ['<command>']");
+        result = await audit.proveFinding(options.root, rest[0], rest[1], rest[2]);
+      } else {
+        if (rest.length < 3) throw new Error("Usage: graphward audit dismiss <id> <file:line> '<reason>'");
+        result = await audit.dismissFinding(options.root, rest[0], rest.slice(2).join(" "), rest[1]);
+      }
+      output.write(`${JSON.stringify(result, null, 2)}\n`);
+    } catch (error) {
+      output.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
     }
     if (readline) readline.close();
     return;

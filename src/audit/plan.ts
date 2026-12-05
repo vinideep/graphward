@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { listFindings, routeCoverage, type Finding, type RouteStatus } from "./findings.js";
 import { inventoryFor } from "./rules.js";
 
@@ -65,29 +66,39 @@ function balance<T>(units: T[], weight: (unit: T) => number, count: number): T[]
   return groups.map(group => group.items).filter(items => items.length);
 }
 
-const RULES = [
-  "Rules: do not edit source files and do not ask the user anything (you cannot reach them).",
-  "Record each problem with the GraphWard `audit` tool, action record: category, severity, file, line, title, and an example (input, actual result, expected result). When the behaviour might be on purpose or relied on by another system, put the question in `ask`; the main agent asks the user.",
-  "Record only what you read in the code; a guess is not a finding. Finish with a short list of the ids you recorded and anything you could not check.",
-].join("\n");
+/** The CLI next to this module, so a subagent with only a shell can write to the log. */
+const CLI = `node ${JSON.stringify(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../cli/index.js"))}`;
 
-function reviewPrompt(area: string, routes: RouteStatus[], files: string[]): string {
+function rules(): string {
+  return [
+    "Rules: do not edit source files and do not ask the user anything (you cannot reach them).",
+    "Record each problem as soon as you have checked it, with the GraphWard MCP tool `mcp__graphward__audit` (load it with ToolSearch if it is deferred), action record, finding {category, severity, file, line, title, example, fix?, ask?}. The example is input, actual result, expected result. When the behaviour might be on purpose or relied on by another system, put the question in `ask`; the main agent asks the user.",
+    `Without that tool, run from the project root: ${CLI} audit record '<the same finding as JSON>'.`,
+    "Record only what you read in the code; a guess is not a finding. Finish with the ids you recorded and anything you could not check.",
+  ].join("\n");
+}
+
+function reviewPrompt(area: string, routes: RouteStatus[], files: string[], leads: Finding[]): string {
   const lines = [`You are reviewing part of a GraphWard audit of ${area}. Find logic, business-logic and security problems that rules cannot see: wrong business rules and calculations, missing ownership, role and tenant checks, state changes without a guard, unsafe input handling.`];
   if (routes.length) {
     lines.push("", "Routes (review every one: who may call it, on whose records, what it changes; check the login, role and owner facts below against the code):");
     for (const route of routes) lines.push(`- ${route.key} (line ${route.line}): login ${route.login}, role check ${route.role ? "yes" : "no"}, ids ${route.ids.join("/") || "-"}, owner check ${route.ownerCheck ? "yes" : "no"}, ${route.action}`);
-    lines.push("When you have reviewed them, mark them with `audit` action reviewed, routes: the keys above (the text before the line number).");
+    lines.push(`When you have reviewed them, mark them with \`audit\` action reviewed, routes: the keys above (the text before the line number); without the tool: ${CLI} audit reviewed '<key>' '<key>' ...`);
   }
   if (files.length) {
     lines.push("", "Files (read each in full, and follow its calls one level where a rule or check lives):");
     for (const file of files) lines.push(`- ${file}`);
   }
-  lines.push("", RULES);
+  if (leads.length) {
+    lines.push("", "Rule leads in your files (from pattern rules, often false alarms; do not copy them as findings). Check each: when the code shows it is safe, dismiss it with `audit` dismiss {id, reason, cite: file:line}; when it is a real bug, say so in your reply with the reason.");
+    for (const lead of leads) lines.push(`- ${lead.id} ${lead.file}:${lead.line}: ${lead.title}`);
+  }
+  lines.push("", rules());
   return lines.join("\n");
 }
 
 function verifyPrompt(findings: Finding[]): string {
-  const lines = ["You are proving GraphWard audit findings. For each finding below: read its code; write the smallest test, in the project's own test style and folder, that fails while the bug is there and would pass once it is fixed; then run `audit` action prove {id, test, command?} (command: how this project runs that one test). Do not fix the bug and do not edit source files other than the new test.", "If the code shows the finding is wrong, do not prove it: say why with the file:line that makes it safe, so the main agent can dismiss it. Do not ask the user anything.", ""];
+  const lines = [`You are proving GraphWard audit findings. For each finding below: read its code; write the smallest test, in the project's own test style and folder, that fails while the bug is there and would pass once it is fixed; then run \`mcp__graphward__audit\` action prove {id, test, command?} (command: how this project runs that one test), or without the tool ${CLI} audit prove <id> <test> '<command>'. Do not fix the bug and do not edit source files other than the new test.`, "If the code shows the finding is wrong, do not prove it: say why with the file:line that makes it safe, so the main agent can dismiss it. Do not ask the user anything.", ""];
   for (const finding of findings) lines.push(`- ${finding.id} ${finding.severity} ${finding.category} ${finding.file}:${finding.line}: ${finding.title}${finding.example ? ` Example: ${finding.example}` : ""}`);
   lines.push("", "Finish with each id and its outcome (proven, test passes, or wrong with the cite).");
   return lines.join("\n");
@@ -101,7 +112,7 @@ function searchPrompt(finding: Finding): string {
   ].join("\n");
 }
 
-const HOW = "Start every task at once as a subagent with its model (Claude Code: the Agent tool with subagent_type general-purpose, model = the task's model, prompt = the task's prompt, all in one message). On a host without subagents, or when a model is not available, do each task yourself in order. Subagents cannot ask the user: when they finish, ask the user the open `ask` questions in ONE AskUserQuestion call and record the answers.";
+const HOW = "Start every task at once as a subagent with its model, in the foreground so their reports come back before you go on (Claude Code: in one message, one Agent call per task with subagent_type general-purpose, model = the task's model, run_in_background false, prompt = the task's prompt exactly as given: it says how to record findings and mark routes, so do not rewrite or shorten it). On a host without subagents, or when a model is not available, do each task yourself in order. Subagents cannot ask the user: when they finish, ask the user the open `ask` questions in ONE AskUserQuestion call and record the answers.";
 
 export async function planAudit(root: string, scope: { files: string[]; label: string }, phase: AuditPhase = "review"): Promise<AuditPlan> {
   const { models, parallel } = await auditSettings(root);
@@ -114,20 +125,27 @@ export async function planAudit(root: string, scope: { files: string[]; label: s
     const routeFiles = new Set(routes.map(route => route.file));
     const open = all.filter(finding => finding.status === "open" && inScope.has(finding.file));
     const risky = await riskyFiles(root, scope.files, routeFiles, open);
+    const leadsIn = (files: Set<string>) => open.filter(finding => finding.source === "rule" && files.has(finding.file));
     const byFile = [...routeFiles].map(file => ({ routes: routes.filter(route => route.file === file), files: [] as string[], weight: routes.filter(route => route.file === file).length * 40 }));
     const units = [...byFile, ...risky.map(item => ({ routes: [] as RouteStatus[], files: [item.file], weight: item.lines }))];
     // A file with many routes is split so one slice does not hold the whole router.
     const split = units.flatMap(unit => unit.routes.length > 25 ? Array.from({ length: Math.ceil(unit.routes.length / 25) }, (_, index) => ({ ...unit, routes: unit.routes.slice(index * 25, index * 25 + 25), weight: 1000 })) : [unit]);
+    const handed = new Set<string>();
     balance(split, unit => unit.weight, parallel).forEach((group, index) => {
       const groupRoutes = group.flatMap(unit => unit.routes);
       const groupFiles = group.flatMap(unit => unit.files);
-      tasks.push({ id: `review-${index + 1}`, role: "review", model: models.review, title: `${groupRoutes.length} route(s), ${groupFiles.length} file(s)`, prompt: reviewPrompt(scope.label, groupRoutes, groupFiles) });
+      const files = new Set([...groupRoutes.map(route => route.file), ...groupFiles]);
+      // A router split across slices hands its leads to the first slice only.
+      const leads = leadsIn(files).filter(lead => !handed.has(lead.id));
+      leads.forEach(lead => handed.add(lead.id));
+      tasks.push({ id: `review-${index + 1}`, role: "review", model: models.review, title: `${groupRoutes.length} route(s), ${groupFiles.length} file(s), ${leads.length} lead(s)`, prompt: reviewPrompt(scope.label, groupRoutes, groupFiles, leads) });
     });
-    next = "When the review tasks finish: ask the user the open questions, then call audit plan {phase: \"verify\"} to prove the findings.";
+    next = "When the review tasks finish: ask the user the open questions, then call audit plan {phase: \"verify\"} before you report: the audit is not done until its findings are proven or dismissed.";
   } else if (phase === "verify") {
     const severity = { high: 0, medium: 1, low: 2 } as const;
     const ready = all
-      .filter(finding => !finding.proof?.failedAt && (finding.status === "confirmed" || (finding.status === "open" && (!finding.ask || finding.answer?.verdict === "bug"))))
+      // A rule lead is proven only once someone confirmed it; an unchecked lead is not worth a strong model.
+      .filter(finding => !finding.proof?.failedAt && (finding.status === "confirmed" || (finding.status === "open" && finding.source === "model" && !finding.ask)))
       .filter(finding => !scope.files.length || inScope.has(finding.file))
       .sort((a, b) => severity[a.severity] - severity[b.severity]);
     for (let index = 0; index < ready.length && tasks.length < parallel * 2; index += VERIFY_PER_TASK) {

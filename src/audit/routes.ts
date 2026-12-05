@@ -339,7 +339,9 @@ const routeIds = (route: Route, source: ts.SourceFile): string[] => {
   const direct = [...route.handler.getText(source).matchAll(/\b(?:req|request)\.(?:params|query|body|headers)(?:\.(\w+)|\[['"]([\w-]+)['"]\])/g)].map(match => match[1] ?? match[2]);
   return [...new Set([...names, ...direct])].filter(name => ID_NAME.test(name) || /-id$/i.test(name));
 };
-const routeAction = (route: Route): RouteEntry["action"] => DESTROY.test(route.path) || (route.method === "DELETE") ? "destroy" : route.method === "GET" ? "read" : "change";
+/** Taking a member out of a group or collection changes who has access; it destroys no record. */
+const MEMBERSHIP = /remove[_-]?(?:users?|groups?|members?|memberships?)\b|leave\b/i;
+const routeAction = (route: Route): RouteEntry["action"] => MEMBERSHIP.test(route.path) ? "change" : DESTROY.test(route.path) || (route.method === "DELETE") ? "destroy" : route.method === "GET" ? "read" : "change";
 
 /** Every route in the project, with what guards it: the audit's checklist. */
 export function routeInventory(files: ParsedFile[]): RouteEntry[] {

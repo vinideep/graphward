@@ -268,14 +268,23 @@ test('audit plan: review slices with a model each, then proving, then searching 
   assert.match(prompts, /- src\/billing\/payments\.js/, 'risky non-route files are reviewed too');
   assert.doesNotMatch(prompts, /strings\.js/, 'files with nothing risky are left out');
   assert.match(prompts, /do not ask the user/);
-  assert.match(review.how, /Agent tool.*model/);
+  assert.match(review.how, /Agent call per task.*model = the task's model, run_in_background false, prompt = the task's prompt exactly as given/);
+  assert.match(prompts, /mcp__graphward__audit/, 'the subagent is told which tool records');
+  const cli = prompts.match(/(node "[^"]+cli\/index\.js") audit record/);
+  assert.ok(cli, 'and the shell command for agents without it');
   assert.match(review.how, /without subagents.*yourself/);
+  // A subagent with only a shell records through the CLI the prompt names.
+  const { execSync } = await import('node:child_process');
+  const viaShell = JSON.parse(execSync(`${cli[1]} audit record '${JSON.stringify({ category: 'security', severity: 'medium', file: 'src/orders.js', line: 4, title: 'delete takes any id' })}'`, { cwd: root, encoding: 'utf8' }));
+  assert.equal(viaShell.finding.source, 'model');
+  assert.deepEqual(JSON.parse(execSync(`${cli[1]} audit reviewed 'src/orders.js GET /orders/:id'`, { cwd: root, encoding: 'utf8' })).marked, ['src/orders.js GET /orders/:id']);
   // Verify: findings without a pending question, strongest model.
   const { finding } = await recordFinding(root, { category: 'business', severity: 'high', file: 'src/billing/payments.js', line: 4, title: 'refund multiplies by the line index' });
   await recordFinding(root, { category: 'business', severity: 'low', file: 'src/billing/payments.js', line: 5, title: 'maybe intended', ask: 'Is this on purpose?' });
   const verify = await planAudit(root, scope, 'verify');
   assert.equal(verify.tasks.length, 1);
   assert.equal(verify.tasks[0].model, 'opus');
+  assert.match(verify.tasks[0].prompt, new RegExp(viaShell.finding.id));
   assert.match(verify.tasks[0].prompt, new RegExp(`${finding.id} high business src/billing/payments\\.js:4`));
   assert.doesNotMatch(verify.tasks[0].prompt, /maybe intended/, 'a finding waiting for the user is not proven yet');
   assert.equal((await planAudit(root, scope, 'search')).tasks.length, 0);
@@ -285,5 +294,41 @@ test('audit plan: review slices with a model each, then proving, then searching 
   const search = await planAudit(root, scope, 'search');
   assert.deepEqual(search.tasks.map(task => [task.id, task.model]), [[`search-${finding.id}`, 'haiku']]);
   assert.match(search.tasks[0].prompt, /Do not record findings/);
-  assert.equal((await planAudit(root, scope, 'verify')).tasks.length, 0, 'proven findings are not proven again');
+  assert.ok(!(await planAudit(root, scope, 'verify')).tasks.some(task => task.prompt.includes(`${finding.id} `)), 'proven findings are not proven again');
+});
+
+test('audit leads: rule findings are handed to the slice that owns the file, grouped in the note, never sent to proof unchecked', async t => {
+  const { root } = await project(t);
+  const { planAudit, auditScope, auditNote } = await import('../dist/audit/index.js');
+  const scan = await scanArea(root, 'all');
+  const lead = scan.active.find(finding => finding.source === 'rule' && finding.file === 'src/notes/routes.js');
+  assert.ok(lead);
+  const note = auditNote(scan);
+  assert.match(note, /Rule leads: \d+ pattern matches, often false alarms/);
+  assert.match(note, /Steps:[\s\S]*phase: "verify"[\s\S]*Do this before reporting/);
+  const review = await planAudit(root, await auditScope(root, 'all'), 'review');
+  const owners = review.tasks.filter(task => task.prompt.includes(lead.id));
+  assert.equal(owners.length, 1, 'each lead goes to exactly one slice');
+  assert.match(owners[0].prompt, /Rule leads in your files[\s\S]*do not copy them as findings/);
+  const verify = await planAudit(root, await auditScope(root, 'all'), 'verify');
+  assert.ok(!verify.tasks.some(task => task.prompt.includes(lead.id)), 'an unchecked rule lead is not proven');
+});
+
+test('noise cuts: dev scripts, server config in HTML, and membership removals', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-audit-noise-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (file, content) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), content); };
+  await write('package.json', '{"type":"module"}\n');
+  await write('scripts/release.js', 'import { execSync } from "child_process";\nexport function tag(v) { execSync(`git tag ${v}`); }\n');
+  await write('src/run.js', 'import { execSync } from "child_process";\nexport function tag(v) { execSync(`git tag ${v}`); }\n');
+  await write('src/page.js', 'export function page(ctx, env, MAX_ITEMS, title) {\n  return `<script nonce="${ctx.state.cspNonce}" src="${env.CDN_URL}"></script><p>${MAX_ITEMS}</p><h1>${title}</h1>`;\n}\n');
+  const files = ['scripts/release.js', 'src/run.js', 'src/page.js'];
+  const found = await runRules(root, files);
+  assert.deepEqual(found.filter(f => f.rule === 'shell-injection').map(f => f.file), ['src/run.js'], 'release scripts take no request input');
+  assert.deepEqual(found.filter(f => f.rule === 'unescaped-html').map(f => f.title), ['`title` is put into HTML without escaping']);
+  await write('src/groups.js', ['import express from "express";', 'const app = express();', 'app.use(requireSession);',
+    'app.post("/groups.remove_user", (req, res) => { if (!can(req.user, "manageUsers", group) && !hasUserAccess(group, "user_access")) return res.sendStatus(403); group.removeUser(req.body.userId); res.send("ok"); });',
+    'app.post("/groups.delete", (req, res) => { if (!hasUserAccess(group, "user_access")) return res.sendStatus(403); group.destroy(); res.send("ok"); });', 'export { app };', ''].join('\n'));
+  const routes = await inventoryFor(root, ['src/groups.js']);
+  assert.deepEqual(routes.map(route => [route.route, route.action]), [['POST /groups.remove_user', 'change'], ['POST /groups.delete', 'destroy']]);
 });

@@ -251,6 +251,11 @@ function constantDrift(files: ParsedFile[]): RuleFinding[] {
 }
 
 /** Single-file patterns that are wrong whatever the intent. */
+/** Folders of scripts developers run (builds, releases, migrations, seeds), not request handlers. */
+const DEV_TOOLING = /(?:^|\/)(?:migrations?|scripts?|seeds?|seeders?|fixtures?|tools)\//i;
+const SERVER_VALUE = /(?:^|\.)env\.|^process\.env|nonce/i;
+const CONSTANT_NAME = /^[A-Z][A-Z0-9_]+$/;
+
 function localPatterns(files: ParsedFile[], asyncNames: Set<string>): RuleFinding[] {
   const findings: RuleFinding[] = [];
   for (const file of files) {
@@ -267,6 +272,7 @@ function localPatterns(files: ParsedFile[], asyncNames: Set<string>): RuleFindin
       const symbol = enclosing(node);
       findings.push({ rule, category, severity, file: file.file, line, symbol, title, detail, evidence: [{ path: file.file, line, note: node.getText(source).slice(0, 100) }], fingerprint: fingerprint(rule, file.file, symbol, node.getText(source)) });
     };
+    const devTooling = DEV_TOOLING.test(file.file);
     // Names a bare call can refer to: imports and this file's own function declarations.
     const visibleHere = new Set<string>();
     // A method call reaches a top-level async function only through `import * as ns`.
@@ -327,15 +333,17 @@ function localPatterns(files: ParsedFile[], asyncNames: Set<string>): RuleFindin
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && /(?:token|secret|password|passwd|api_?key|private_?key)$/i.test(node.name.text) && node.initializer && ts.isStringLiteral(node.initializer) && node.initializer.text.length >= 8) {
         add("hardcoded-secret", "security", "high", node, `${node.name.text} is hard-coded in the source`, "Anyone with the code has the secret, and rotating it needs a release. Read it from the environment or a secret store.");
       }
-      // exec/execSync with an interpolated template: shell injection.
-      if (ts.isCallExpression(node) && /^(?:exec|execSync)$/.test(node.expression.getText(source).replace(/^.*\./, "")) && node.arguments[0] && ts.isTemplateExpression(node.arguments[0])) {
+      // exec/execSync with an interpolated template: shell injection. Build and migration scripts
+      // run by developers take no request input, so they are left out.
+      if (!devTooling && ts.isCallExpression(node) && /^(?:exec|execSync)$/.test(node.expression.getText(source).replace(/^.*\./, "")) && node.arguments[0] && ts.isTemplateExpression(node.arguments[0])) {
         add("shell-injection", "security", "high", node, "a shell command is built from interpolated values", "Values reach the shell unquoted: `;`, `$()` or backticks in them run commands. Use execFile/spawn with an argument array.");
       }
       // HTML built from a template whose interpolations are raw data (no escaping call).
-      if (ts.isTemplateExpression(node) && /<[a-z][\w-]*[\s>]/i.test(node.head.text + node.templateSpans.map(span => span.literal.text).join(""))) {
+      if (!devTooling && ts.isTemplateExpression(node) && /<[a-z][\w-]*[\s>]/i.test(node.head.text + node.templateSpans.map(span => span.literal.text).join(""))) {
         for (const span of node.templateSpans) {
           const expression = span.expression;
-          if (ts.isPropertyAccessExpression(expression) || ts.isIdentifier(expression)) {
+          // Server configuration and CSP nonces are not user data.
+          if ((ts.isPropertyAccessExpression(expression) || ts.isIdentifier(expression)) && !SERVER_VALUE.test(expression.getText(source)) && !CONSTANT_NAME.test(expression.getText(source).replace(/^.*\./, ""))) {
             add("unescaped-html", "security", "high", expression, `\`${expression.getText(source)}\` is put into HTML without escaping`, "If the value can contain markup it runs in the reader's browser (XSS). Escape it like the other interpolations.");
           }
         }

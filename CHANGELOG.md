@@ -11,6 +11,22 @@
 - **The `/graphward` workflow skips the task contract unless a gate is configured.**
 - **AI-DLC is opt-in.** By default setup installs only the six core workflows: `graphward`, `initialize-graphward`, `sync-graphward`, `analyze-impact`, `review-engineering-change` and `map-architecture`. The nine AI-DLC workflows (`scope-requirement`, `discover-codebase`, `create-project`, `decompose-backlog`, `deliver-backlog`, `grill-me`, `handoff`, `tdd`, `design-an-interface`) and the 15 specialist agents are installed only with `"aidlc": "on"` in `gw.config.json`. Hosts list every installed command, skill and agent to the model on each request, so a Claude Code install now adds 6 commands and no agents to that list, instead of 15 commands, 15 workflow skills and 15 agents. Internal engines are still installed, hidden from the model. Codex keeps its `graphward` agent. On `gw update`, managed AI-DLC files you have not edited are removed unless the project opts in.
 
+### Fixed
+- **Audit fixes from the held-out Outline test** (`benchmark/audit-2026-12/README.md`):
+  - **Subagents run in the foreground with GraphWard's prompts.** In the test, the main agent started its subagents in the background and wrote its own shorter prompts. One run then sat idle until the time limit, and no subagent recorded anything. `plan` now says: one Agent call per task, `run_in_background` false, and each task's prompt exactly as given.
+  - **Subagents can record from a shell.** Review prompts name the tool (`mcp__graphward__audit`) and give the exact command for agents that only have a shell: `graphward audit record '<finding JSON>'`, plus `reviewed`, `prove` and `dismiss`.
+  - **Rule findings are leads.**
+    - The scan note groups them by rule with two examples each, under "Rule leads … often false alarms", instead of listing them as findings. In the test, the agent restated 15 of them as its own findings.
+    - Each review task gets the leads in its own files, to check and dismiss with a cite, not to copy.
+    - `verify` no longer sends unchecked rule leads to the strongest model.
+  - **Verify comes before the report.** The scan note ends with the steps: review, ask, verify, search, report.
+  - **Less rule noise:**
+    - Shell-injection and unescaped-HTML skip developer scripts (migrations, scripts, seeds, fixtures, tools).
+    - Unescaped-HTML ignores `env.*`, nonces and CONSTANT_NAMES.
+    - Removing a member from a group or collection counts as a change, not a destroy.
+    - On Outline: 77 findings down to 55. On Actual: the same 8 of 9 advisories flagged.
+  - **`unawaited-async` ignored `router.post(...)` (committed earlier)**. It cut 272 false findings on Outline.
+
 ### Added
 - **The audit splits its work across models.** `audit` action `plan` returns tasks, each with a ready prompt and a model:
   - `review` (Sonnet by default): the unreviewed routes, grouped by file, and up to 12 risky files without routes (ranked by payment, auth, tenant and similar words and by open findings), balanced into at most `audit.parallel` slices (default 4, at most 8).

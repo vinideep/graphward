@@ -438,8 +438,8 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
             findings: scan.active.map(brief), remembered: scan.remembered, reopened: scan.reopened, gone: scan.gone,
             askNext: scan.toAsk.slice(0, 4),
             next: scan.toAsk.length
-              ? "Read each finding's code first. Dismiss (reason plus cite file:line) only findings without a question that the code shows are safe; findings with a question go to the user. Ask the askNext questions in ONE AskUserQuestion call (options as given), then record each choice with answer. Then call plan and run its review tasks (parallel subagents with each task's model, or yourself in order); they review every route in routeChecklist, record problems and mark routes reviewed."
-              : "Read each finding's code; dismiss (reason plus cite file:line) any the code shows are safe. Then call plan and run its review tasks (parallel subagents with each task's model, or yourself in order).",
+              ? "Read each finding's code first. Dismiss (reason plus cite file:line) only findings without a question that the code shows are safe; findings with a question go to the user. Ask the askNext questions in ONE AskUserQuestion call (options as given), then record each choice with answer. Then call plan and run its review tasks (foreground subagents with each task's model and its prompt unchanged, or yourself in order); they review every route in routeChecklist, check the rule leads, record problems and mark routes reviewed. Then plan {phase: verify} before you report."
+              : "Rule findings are leads, often false alarms: read each one's code before reporting it. Call plan and run its review tasks (foreground subagents with each task's model and its prompt unchanged, or yourself in order), then plan {phase: verify} before you report.",
           };
         }
         case "plan": {
