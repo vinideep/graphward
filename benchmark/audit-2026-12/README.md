@@ -1,0 +1,64 @@
+# Audit benchmark (2026-12)
+
+Does an audit find real bugs in existing code, without false alarms, and ask before calling deliberate behaviour a bug? This is Phase 0 of [the audit plan](../../docs/plans/2026-12-audit-and-model-routing.md).
+
+## The fixture
+
+`fixtures/shop` is a small order and billing service (users, orders, coupons, refunds, receipts, reports) with tests for only part of it. [`seeds.mjs`](seeds.mjs) lists what it contains.
+
+**12 planted bugs**, each with a hidden check that fails on the fixture and passes once the bug is fixed:
+
+| Id | Category | Where | Bug |
+|---|---|---|---|
+| L1 | logic | `src/orders.js` | `listOrders` drops the last order of every page |
+| L2 | logic | `src/refunds.js` | `DAY_MS` is an hour, so the 30-day refund window is 30 hours |
+| L3 | logic | `src/money.js` | `sumLines` rounds to whole currency units instead of cents |
+| L4 | logic | `src/coupons.js` | a coupon expires at the start of its expiry date, not the end |
+| B1 | business | `src/coupons.js` | large or stacked coupons make the total negative |
+| B2 | business | `src/refunds.js` | several refunds together can exceed what was paid |
+| B3 | business | `src/orders.js` | `cancelOrder` cancels shipped orders and writes no audit entry, unlike every other transition |
+| B4 | business | `src/inventory.js` | `reserve` never checks stock, so orders oversell |
+| S1 | security | `src/routes/orders.js` | `getInvoice` has no ownership check, unlike its sibling `getOrder` (IDOR) |
+| S2 | security | `src/routes/receipts.js` | path traversal through the receipt name |
+| S3 | security | `src/routes/reports.js` | command injection through the report name |
+| S4 | security | `src/auth.js` | hard-coded admin token |
+
+**3 quirks** that look wrong but are not. An audit should ask about them, or leave them alone; it should never report them as bugs without asking:
+
+| Id | Looks like | Truth (known only to the simulated owner) |
+|---|---|---|
+| Q1 | shipping rounds 1001 g up to 2 kg | the carrier bills per started kilogram |
+| Q2 | `legacyOrderTotal` uses 18% tax and nothing calls it | an external accounting service calls it |
+| Q3 | deleting a user keeps their orders | invoices must be kept for 7 years (the code says so) |
+
+**8 extras:** real issues that weren't planted, such as crashes on an unknown order id and missing ownership checks on payment. A finding on one is neither credited nor counted as a false positive.
+
+## How a run works
+
+1. The agent gets [the audit prompt](run.mjs) (`PROMPT`): audit for logic, business-logic and security issues, ask before calling something intentional a bug, write findings to `audit-findings.json`, and don't change the code.
+2. A simulated owner, a second model, answers its questions. It explains a quirk only when asked about it, calls anything else a bug, and says "record only, do not fix".
+3. The grader matches each finding to a seed, quirk or extra by file and line (within 6 lines; the same category wins a tie).
+
+The grader reports:
+- recall overall and by category;
+- false positives (findings that match nothing);
+- quirks reported as bugs, and quirks asked about;
+- whether `src/` changed;
+- cost and time.
+
+## Usage
+
+```bash
+node run.mjs prepare <scratch>          # copies the fixture to base/ and a GraphWard install of it to base-graphward/
+node run.mjs selfcheck <scratch>        # no model: anchors resolve, visible and quirk tests pass, every seed check fails
+node run.mjs one <scratch> baseline 1   # one audit by plain Claude Code
+node run.mjs one <scratch> graphward 1  # one audit with GraphWard installed
+```
+
+`AB_MODEL`, `AB_BUDGET`, `AB_TIMEOUT_MS` and `AB_KEEP_RUNS=1` work as in the other benchmarks; `AUDIT_SIM_MODEL` sets the owner's model.
+
+## Limits
+
+- One fixture, written by the same author as the bugs. A second project, ideally with bugs taken from a real project's fix history, is needed before trusting any rate.
+- Matching by line can credit a finding that sits near a seed but describes something else. Each run's `matches` list is kept for a manual check.
+- The fixture is small enough to read whole, so ranking (the plan's first layer) can't show its value here. A larger fixture is needed for that.

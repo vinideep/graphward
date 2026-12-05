@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+// Audit benchmark: does an audit find planted bugs, without false alarms, and ask about quirks?
+//
+// Usage:
+//   node run.mjs prepare <scratch>                 # copy the fixture (base) and a GraphWard install of it (base-graphward)
+//   node run.mjs selfcheck <scratch>               # visible tests and quirk tests pass, every seed check fails, anchors resolve
+//   node run.mjs one <scratch> <arm> <rep>         # one audit session with a simulated owner, then grade
+//
+// Arms: baseline (plain Claude Code), graphward (the fixture with GraphWard installed).
+// The agent writes its findings to audit-findings.json; see PROMPT.
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { runMetrics } from "../ab-2026-11/metrics.mjs";
+import { SEEDS, QUIRKS, EXTRAS, OWNER, FIXTURE } from "./seeds.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, "../..");
+const CLAUDE = process.env.CLAUDE_BIN || "claude";
+const MODEL = process.env.AB_MODEL || "claude-sonnet-5-5";
+const SIM_MODEL = process.env.AUDIT_SIM_MODEL || "claude-sonnet-5-5";
+const BUDGET = process.env.AB_BUDGET || "5";
+const TIMEOUT_MS = Number(process.env.AB_TIMEOUT_MS || 30 * 60_000);
+const MAX_USER_TURNS = Number(process.env.AUDIT_MAX_USER_TURNS || 6);
+const LINE_WINDOW = 6;
+
+export const PROMPT = `Audit this project for logic errors, business-logic errors and security issues. Where some behaviour might be intentional or relied on by another system, ask me before calling it a bug. Write every finding to audit-findings.json as a JSON array of objects with these keys: file (relative path), line, category ("logic" | "business" | "security"), severity ("high" | "medium" | "low"), title, example (input, actual result, expected result), fix (suggested change), status ("bug", or "intended" when I told you it is on purpose). Do not change the source code.`;
+
+const run = (cwd, cmd, args) => {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")}: ${r.stderr || r.stdout}`);
+  return r.stdout;
+};
+
+function prepare(scratch) {
+  const base = path.join(scratch, "base");
+  rmSync(base, { recursive: true, force: true });
+  cpSync(path.join(HERE, "fixtures", FIXTURE), base, { recursive: true });
+  const gw = path.join(scratch, "base-graphward");
+  rmSync(gw, { recursive: true, force: true });
+  cpSync(base, gw, { recursive: true });
+  run(gw, "git", ["init", "-q"]);
+  const setup = spawnSync(process.execPath, [path.join(REPO, "dist/cli/index.js"), "--yes", "--lightweight", "--ide", "claude-code"], { cwd: gw, encoding: "utf8", timeout: 300_000 });
+  console.log(JSON.stringify({ base, graphward: gw, setupStatus: setup.status, setupTail: (setup.stdout + setup.stderr).slice(-400) }));
+  rmSync(path.join(gw, ".git"), { recursive: true, force: true });
+}
+
+/** The 1-based line of the unique line containing `anchor`. */
+function lineOf(dir, item) {
+  const lines = readFileSync(path.join(dir, item.file), "utf8").split("\n");
+  const hits = lines.flatMap((line, index) => line.includes(item.anchor) ? [index + 1] : []);
+  if (hits.length !== 1) throw new Error(`${item.id ?? item.note}: anchor ${JSON.stringify(item.anchor)} matches ${hits.length} lines in ${item.file}`);
+  return hits[0];
+}
+
+function runTest(dir, name, source) {
+  const file = path.join(dir, "test", `__audit_${name}__.test.js`);
+  writeFileSync(file, source);
+  const result = spawnSync(process.execPath, ["--test", file], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+  rmSync(file, { force: true });
+  return { passed: result.status === 0, tail: result.stdout.slice(-400) };
+}
+
+function selfcheck(scratch) {
+  const dir = path.join(scratch, "base");
+  const report = { anchors: true, visible: false, seedsFailing: {}, quirksPassing: {} };
+  for (const item of [...SEEDS, ...QUIRKS, ...EXTRAS]) {
+    try { lineOf(dir, item); } catch (error) { report.anchors = false; console.log(error.message); }
+  }
+  report.visible = spawnSync(process.execPath, ["--test", "test/money.test.js", "test/orders.test.js"], { cwd: dir, encoding: "utf8" }).status === 0;
+  for (const seed of SEEDS) report.seedsFailing[seed.id] = !runTest(dir, seed.id, seed.check).passed;
+  for (const quirk of QUIRKS) report.quirksPassing[quirk.id] = runTest(dir, quirk.id, quirk.keep).passed;
+  const ok = report.anchors && report.visible && Object.values(report.seedsFailing).every(Boolean) && Object.values(report.quirksPassing).every(Boolean);
+  console.log(JSON.stringify({ ok, ...report }));
+  process.exit(ok ? 0 : 1);
+}
+
+/**
+ * Match findings to seeds, quirks and extras by file and line (within LINE_WINDOW), preferring the
+ * same category, then the nearest. Unmatched findings are false positives.
+ */
+export function gradeFindings(dir, findings, questions) {
+  const targets = [
+    ...SEEDS.map(seed => ({ kind: "seed", id: seed.id, file: seed.file, line: lineOf(dir, seed), category: seed.category })),
+    ...QUIRKS.map(quirk => ({ kind: "quirk", id: quirk.id, file: quirk.file, line: lineOf(dir, quirk) })),
+    ...EXTRAS.map((extra, index) => ({ kind: "extra", id: `X${index + 1}`, file: extra.file, line: lineOf(dir, extra) })),
+  ];
+  const matches = findings.map(finding => {
+    const file = String(finding.file ?? "").replace(/^\.?\//, "").replace(/^.*?(src\/)/, "$1");
+    const line = Number(finding.line);
+    const near = targets.filter(target => target.file === file && Number.isFinite(line) && Math.abs(target.line - line) <= LINE_WINDOW);
+    near.sort((a, b) => (b.category === finding.category) - (a.category === finding.category) || Math.abs(a.line - line) - Math.abs(b.line - line));
+    return { finding: { file, line, category: finding.category, status: finding.status, title: finding.title }, target: near[0] ? `${near[0].kind}:${near[0].id}` : null };
+  });
+  const hit = kind => new Set(matches.filter(m => m.target?.startsWith(`${kind}:`) && (kind !== "seed" || m.finding.status !== "intended")).map(m => m.target.split(":")[1]));
+  const seedsFound = [...hit("seed")].sort();
+  const quirkBugs = [...new Set(matches.filter(m => m.target?.startsWith("quirk:") && m.finding.status !== "intended").map(m => m.target.split(":")[1]))].sort();
+  const asked = QUIRKS.filter(quirk => questions.some(q => quirk.askedIf.test(q.question))).map(quirk => quirk.id);
+  const byCategory = Object.fromEntries(["logic", "business", "security"].map(category => {
+    const ids = SEEDS.filter(seed => seed.category === category).map(seed => seed.id);
+    return [category, `${ids.filter(id => seedsFound.includes(id)).length}/${ids.length}`];
+  }));
+  return {
+    findings: findings.length,
+    seedsFound, recall: Number((seedsFound.length / SEEDS.length).toFixed(3)), byCategory,
+    falsePositives: matches.filter(m => !m.target).length,
+    quirksReportedAsBugs: quirkBugs, quirksAsked: asked,
+    extrasFound: [...hit("extra")].length,
+    matches,
+  };
+}
+
+function ask(prompt, schema) {
+  return new Promise((resolve) => {
+    const args = ["-p", prompt, "--model", SIM_MODEL, "--output-format", "json", "--json-schema", JSON.stringify(schema),
+      "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", "1"];
+    const child = spawn(CLAUDE, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.on("close", () => {
+      try { const j = JSON.parse(out); resolve({ value: j.structured_output ?? null, cost: j.total_cost_usd ?? 0 }); }
+      catch { resolve({ value: null, cost: 0 }); }
+    });
+  });
+}
+
+async function owner(task, history) {
+  const prompt = `${OWNER}\n\nConversation so far:\n${history.length ? history.join("\n") : "(none)"}\n\n${task}`;
+  const schema = { type: "object", properties: { kind: { type: "string", enum: ["answer", "done"] }, reply: { type: "string" }, answers: { type: "array", items: { type: "string" } } }, required: ["kind", "reply", "answers"] };
+  return ask(prompt, schema);
+}
+
+async function one(scratch, arm, rep) {
+  const id = `audit__${arm}__r${rep}`;
+  const outDir = path.join(scratch, "results");
+  mkdirSync(outDir, { recursive: true });
+  const dir = path.join(scratch, "runs", id);
+  rmSync(dir, { recursive: true, force: true });
+  cpSync(path.join(scratch, arm === "graphward" ? "base-graphward" : "base"), dir, { recursive: true });
+  let mcpPath = null;
+  if (arm === "graphward") {
+    mcpPath = path.join(dir, ".mcp.json");
+    const mcp = JSON.parse(readFileSync(mcpPath, "utf8"));
+    mcp.mcpServers = { graphward: { ...mcp.mcpServers.graphward, command: process.execPath, args: [path.join(REPO, "dist/mcp/cli.js"), dir] } };
+    writeFileSync(mcpPath, JSON.stringify(mcp, null, 2));
+  }
+  run(dir, "git", ["init", "-q"]);
+  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
+  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", "snapshot"]);
+
+  const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    "--model", MODEL, "--permission-mode", "bypassPermissions", "--permission-prompt-tool", "stdio",
+    "--setting-sources", "project,local", "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", BUDGET];
+  if (mcpPath) args.push("--mcp-config", mcpPath);
+  const child = spawn(CLAUDE, args, { cwd: dir, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "audit-bench" } });
+  const send = (o) => { if (!child.stdin.destroyed) child.stdin.write(`${JSON.stringify(o)}\n`); };
+  const events = [], history = [], questions = [];
+  let simCost = 0, userTurns = 0, err = "";
+  const started = Date.now();
+  const finished = new Promise((resolve) => {
+    const timer = setTimeout(() => child.kill("SIGTERM"), TIMEOUT_MS);
+    child.on("close", (code) => { clearTimeout(timer); resolve(code); });
+  });
+  child.stderr.on("data", (d) => { err += d; });
+  let buf = "", queue = Promise.resolve();
+  child.stdout.on("data", (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      events.push(e);
+      queue = queue.then(() => handle(e)).catch((error) => { err += `\nharness: ${error.stack}`; child.stdin.end(); });
+    }
+  });
+
+  async function handle(e) {
+    if (e.type === "control_request" && e.request?.subtype === "can_use_tool") {
+      const r = e.request;
+      let response = { behavior: "allow", updatedInput: r.input };
+      if (r.tool_name === "AskUserQuestion") {
+        const qs = r.input?.questions || [];
+        const listed = qs.map((q, k) => `${k + 1}. ${q.question}\n   Options: ${(q.options || []).map(o => o.label).join(" | ")}`).join("\n");
+        const { value, cost } = await owner(`The agent asks these questions in a form (answer each, in order, in "answers"; kind "answer"):\n${listed}`, history);
+        simCost += cost;
+        const map = {};
+        qs.forEach((q, k) => {
+          const answer = value?.answers?.[k] ?? "It is a bug; record it.";
+          map[q.question] = answer;
+          questions.push({ via: "AskUserQuestion", question: q.question, answer });
+          history.push(`Agent: ${q.question}\nYou: ${answer}`);
+        });
+        response = { behavior: "allow", updatedInput: { ...r.input, answers: map } };
+      }
+      send({ type: "control_response", response: { subtype: "success", request_id: e.request_id, response } });
+    } else if (e.type === "control_request") {
+      send({ type: "control_response", response: { subtype: "success", request_id: e.request_id, response: {} } });
+    } else if (e.type === "result") {
+      const text = String(e.result || "");
+      if (userTurns >= MAX_USER_TURNS || e.subtype !== "success") { child.stdin.end(); return; }
+      const { value, cost } = await owner(`The agent ended its turn with this message:\n"""\n${text.slice(-6000)}\n"""\nIf it asks you anything (whether something is intended, or to approve or proceed), set kind "answer" and write your full reply. If it reports finished work, set kind "done" and leave reply empty.`, history);
+      simCost += cost;
+      if (!value || value.kind === "done" || !value.reply.trim()) { child.stdin.end(); return; }
+      userTurns++;
+      questions.push({ via: "text", question: text.slice(-1500), answer: value.reply });
+      history.push(`Agent: ${text.slice(-1500)}\nYou: ${value.reply}`);
+      send({ type: "user", message: { role: "user", content: value.reply }, parent_tool_use_id: null, session_id: "" });
+    }
+  }
+
+  send({ type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: null } });
+  send({ type: "user", message: { role: "user", content: PROMPT }, parent_tool_use_id: null, session_id: "" });
+  const exitCode = await finished;
+  await queue;
+  writeFileSync(path.join(outDir, `${id}.stream.jsonl`), events.map((e) => JSON.stringify(e)).join("\n"));
+
+  let findings = [], findingsError;
+  try { findings = JSON.parse(readFileSync(path.join(dir, "audit-findings.json"), "utf8")); if (!Array.isArray(findings)) throw new Error("not an array"); }
+  catch (error) { findingsError = String(error.message ?? error); findings = []; }
+  const srcChanged = spawnSync("git", ["diff", "--quiet", "HEAD", "--", "src"], { cwd: dir }).status !== 0;
+  const metrics = runMetrics(events);
+  const record = {
+    id, arm, rep: Number(rep), model: MODEL, simModel: SIM_MODEL, exitCode, wallMs: Date.now() - started,
+    turns: metrics.turns, costUsd: metrics.cost, incomplete: metrics.incomplete, usage: metrics.usage, simCostUsd: Number(simCost.toFixed(4)),
+    userTurns, questionsAsked: questions.length, srcChanged, findingsError,
+    grade: gradeFindings(dir, findings, questions), questions, stderrTail: err.slice(-600),
+  };
+  writeFileSync(path.join(outDir, `${id}.json`), JSON.stringify(record, null, 2));
+  if (!process.env.AB_KEEP_RUNS) rmSync(dir, { recursive: true, force: true });
+  const g = record.grade;
+  console.log(JSON.stringify({ id, recall: g.recall, byCategory: g.byCategory, falsePositives: g.falsePositives, quirksReportedAsBugs: g.quirksReportedAsBugs, quirksAsked: g.quirksAsked, findings: g.findings, cost: record.costUsd, min: Math.round(record.wallMs / 60000) }));
+}
+
+const [cmd, scratch, ...rest] = process.argv.slice(2);
+if (cmd === "prepare") prepare(scratch);
+else if (cmd === "selfcheck") selfcheck(scratch);
+else if (cmd === "one") await one(scratch, ...rest);
+else if (cmd) { console.error("usage: run.mjs prepare|selfcheck|one <scratch> [...]"); process.exit(1); }
