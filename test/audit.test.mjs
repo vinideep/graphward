@@ -289,8 +289,8 @@ test('audit plan: review slices with a model each, then proving, then searching 
   assert.doesNotMatch(verify.tasks[0].prompt, /maybe intended/, 'a finding waiting for the user is not proven yet');
   assert.equal((await planAudit(root, scope, 'search')).tasks.length, 0);
   // Search: once proven, the cheapest model looks for the same bug elsewhere.
-  await write('test/charge.test.js', 'process.exit(1);\n');
-  await proveFinding(root, finding.id, 'test/charge.test.js', 'node test/charge.test.js');
+  await write('test/charge.test.js', 'import test from "node:test";\nimport assert from "node:assert";\ntest("refund", () => assert.equal(1, 2));\n');
+  assert.equal((await proveFinding(root, finding.id, 'test/charge.test.js')).result, 'failed');
   const search = await planAudit(root, scope, 'search');
   assert.deepEqual(search.tasks.map(task => [task.id, task.model]), [[`search-${finding.id}`, 'haiku']]);
   assert.match(search.tasks[0].prompt, /Do not record findings/);
@@ -352,6 +352,70 @@ test('audit plan rounds: riskiest routes first, files remembered, sized to the b
   assert.equal(broke.tasks.length, 0);
   assert.match(broke.next, /too small for another task\. Report now/);
   assert.equal(broke.budget, 0.5);
+});
+
+test('prove: only a test that runs and fails on its check proves a finding', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-audit-prove-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (file, content) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), content); };
+  await write('package.json', '{"type":"module"}\n');
+  await write('src/cap.js', 'export const cap = n => n;\n');
+  const { finding } = await recordFinding(root, { category: 'logic', severity: 'medium', file: 'src/cap.js', line: 1, title: 'cap does not cap' });
+  // Crashes before the test: a missing package, a missing command, a runner that will not start.
+  await write('test/missing.test.js', 'import "not-installed-anywhere";\nimport test from "node:test";\ntest("cap", () => {});\n');
+  let proof = await proveFinding(root, finding.id, 'test/missing.test.js');
+  assert.equal(proof.result, 'broken');
+  assert.match(proof.outcome, /did not run: a module could not be loaded[\s\S]*not proven/);
+  assert.equal(proof.finding.status, 'open');
+  assert.equal(proof.finding.proof.failedAt, undefined);
+  proof = await proveFinding(root, finding.id, 'test/missing.test.js', 'definitely-not-a-test-runner test/missing.test.js');
+  assert.equal(proof.result, 'broken');
+  await write('test/bare.test.js', 'process.exit(1);\n');
+  assert.equal((await proveFinding(root, finding.id, 'test/bare.test.js', 'node test/bare.test.js')).result, 'broken', 'an exit code alone is not a failing check');
+  // The real thing: the test runs and its assertion fails, then passes after the fix.
+  await write('test/cap.test.js', 'import test from "node:test";\nimport assert from "node:assert";\nimport { cap } from "../src/cap.js";\ntest("cap", () => assert.equal(cap(500), 100));\n');
+  proof = await proveFinding(root, finding.id, 'test/cap.test.js');
+  assert.equal(proof.result, 'failed');
+  assert.equal(proof.finding.status, 'confirmed');
+  await write('src/cap.js', 'export const cap = n => Math.min(n, 100);\n');
+  proof = await proveFinding(root, finding.id, 'test/cap.test.js');
+  assert.equal(proof.finding.status, 'fixed');
+  // Other runners' output, as seen on real projects.
+  const { classifyTestRun } = await import('../dist/audit/index.js');
+  const cases = [
+    [1, ' Startup Error \nError: No projects matched the filter "server".', 'broken'],
+    [1, 'FAIL server/x.test.ts\n  ● Test suite failed to run\n    Cannot find module "pg"', 'broken'],
+    [1, 'Error: connect ECONNREFUSED 127.0.0.1:5432', 'broken'],
+    [1, ' FAIL  server/x.test.ts > caps\nAssertionError: expected 500 to be 100\n Tests  1 failed (1)', 'failed'],
+    [1, 'Tests:       1 failed, 3 passed, 4 total', 'failed'],
+    [1, '1 failed, 2 passed in 0.12s', 'failed'],
+    [1, 'Error: something went wrong', 'broken'],
+    [0, ' Tests  3 passed (3)', 'passed'],
+  ];
+  for (const [status, output, expected] of cases) assert.equal(classifyTestRun({ status, output }).result, expected, output);
+  assert.equal(classifyTestRun({ status: null, signal: 'SIGTERM', output: '' }).result, 'broken', 'a timeout proves nothing');
+});
+
+test('findings log: parallel writers do not drop each other\'s findings or reviewed marks', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-audit-lock-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (file, content) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), content); };
+  await write('package.json', '{"type":"module"}\n');
+  for (let index = 0; index < 12; index += 1) await write(`src/f${index}.js`, `export const value${index} = ${index};\n`);
+  // Separate processes, like subagents each running the CLI.
+  const { exec } = await import('node:child_process');
+  const cli = path.join(process.cwd(), 'dist/cli/index.js');
+  const run = args => new Promise((resolve, reject) => exec(`node ${JSON.stringify(cli)} audit ${args}`, { cwd: root }, (error, stdout, stderr) => error ? reject(new Error(stderr || error.message)) : resolve(stdout)));
+  await Promise.all(Array.from({ length: 12 }, (_, index) => index % 2
+    ? run(`record '${JSON.stringify({ category: 'logic', severity: 'low', file: `src/f${index}.js`, line: 1, title: `finding ${index}` })}'`)
+    : run(`reviewed 'src/f${index}.js'`)));
+  const store = JSON.parse(await readFile(path.join(root, '.graphward/findings/findings.json'), 'utf8'));
+  assert.equal(store.findings.length, 6, 'every recorded finding is kept');
+  assert.equal(new Set(store.findings.map(finding => finding.id)).size, 6, 'ids are not handed out twice');
+  assert.equal(Object.keys(store.reviewedFiles).length, 6, 'every reviewed mark is kept');
+  const { readdirSync, existsSync } = await import('node:fs');
+  assert.ok(!existsSync(path.join(root, '.graphward/findings/.lock')), 'the lock is released');
+  assert.deepEqual(readdirSync(path.join(root, '.graphward/findings')).filter(file => file.endsWith('.tmp')), [], 'no temporary files are left');
 });
 
 test('noise cuts: dev scripts, server config in HTML, and membership removals', async t => {

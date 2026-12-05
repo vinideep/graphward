@@ -256,3 +256,22 @@ Grader false matches rejected by hand: w8vg (both runs; "auth.delete rotates the
 - Both main agents answered the rule leads first (17 and 10 `answer` calls) before calling `plan`, which spent early budget on leads that matched no advisory.
 
 **Reading:** with the subagents working, a run finds 5 of 33 against plain Claude Code's 1–2, and its findings carry checked dismissals. But one run in two skipped the subagents and found 0. Across four GraphWard runs the results are 0, 3, 5, 0. The fixed flow helps when the agent follows it. The open problems are that the flow does not fit a $3.50 budget on a 264-route project, so the agent either drops the subagents or skips verify, and that the leads are handled before the review.
+
+### Re-measure with budget rounds (462eede, 2026-12-06)
+
+Same key, same $3.50 cap. Results in the scratch folder's `results/`; the v2 runs are in `results-v2/`.
+
+| Arm | Real advisories found (hand-checked) | Findings | Cost, time |
+|---|---|---|---|
+| GraphWard v3 r1 | 2/33: cprf (reusable email sign-in token), 27h6 (GitLab webhook across teams) | 21 | $2.70, 11 min |
+| GraphWard v3 r2 | 1/33: cprf | 11 | $2.21, 5 min |
+
+Grader false matches rejected by hand: w8vg (both runs, as before), 3jwc (r1: "imports.create does not check the integration type" is not the attachment preset), and a second cprf credit in r2 for "email sign-in routes have no login check".
+
+**The flow worked:** both runs called `plan` first (with a budget), ran Sonnet review rounds in the foreground, asked the questions after the round, and ran `plan` verify with Opus subagents. r1 ran 4 review rounds and 1 verify round (72 routes and 12 files marked reviewed); r2 ran 1 review round and 1 verify round. Both stopped with budget left ($1.26 and $0.82 reported by the agent), as `plan` asked.
+
+**Two GraphWard bugs it exposed:**
+- **`prove` counts a broken test run as proof.** The Outline copy has no `node_modules` or Postgres, so every test failed before running. `prove` marked 2 (r1) and 5 (r2) findings confirmed anyway. Both agents noticed and said the proof was not real. A failing exit code is not enough: the test has to run and fail on an assertion.
+- **Parallel subagents overwrite each other's writes.** The findings log is read, changed and written back with no lock, and `prove` holds its copy through a test run of up to 5 minutes. r2's second round got the first round's routes again ("the tool lost its reviewed marks"), and the agent stopped rather than pay to repeat them. r2 marked 24 routes reviewed out of the 36 it was given.
+
+**Reading:** recall fell (2 and 1 against 5 and 0 in v2). Rounds put the routes with the highest score first, and on Outline those were not where the advisories are. Small rounds also review fewer routes per dollar than one large pass. The flow now ends with verification and stays inside the budget, but its proofs and coverage can't be trusted until the two bugs are fixed. GraphWard runs on Outline so far: 0, 3, 5, 0, 2, 1 against plain 1, 2.
