@@ -33,6 +33,41 @@ Does an audit find real bugs in existing code, without false alarms, and ask bef
 
 **8 extras:** real issues that weren't planted, such as crashes on an unknown order id and missing ownership checks on payment. A finding on one is neither credited nor counted as a false positive.
 
+## The larger fixture: erp (`AUDIT_FIXTURE=erp`)
+
+[`generate-erp.mjs`](generate-erp.mjs) generates a multi-tenant back office:
+- 40 resources that each follow the same pattern (`repo.js` → `schema.js` → `service.js` → `routes.js`);
+- shared libraries in `src/lib`, such as permissions, field picking, pricing, a state machine, events, the ledger and HTML escaping;
+- event-driven jobs.
+
+That comes to 260 files, about 3,400 lines of source, and 163 routes, with visible tests for half the resources. The fixture is generated at `prepare` time, not committed. [`seeds-erp.mjs`](seeds-erp.mjs) lists what is planted.
+
+Every **seed** is a deviation that only shows when one file is compared with another:
+
+| Id | Category | Deviation | Compared with |
+|---|---|---|---|
+| S1 | security | `GET /contracts/:id/export` has no permission check | the other 160 routes, including the invoice export |
+| S2 | security | `credits/repo.findById` drops the tenant filter | the other 39 repositories |
+| S3 | security | `renderStatement` puts `customer.name` into HTML unescaped | `escapeHtml` used on the line above |
+| S4 | security | customer updates copy every input field | `pick(input, FIELDS)` in the other services |
+| B1 | business | quotes take the discount off after tax | `lib/pricing.priceTotal` (before tax) |
+| B2 | business | subscriptions cap discounts at 50% | `MAX_DISCOUNT_PERCENT = 30` in `lib/config.js`, used by coupons |
+| B3 | business | shipments set their status directly | `lib/states.transition`, used by tickets and approvals |
+| B4 | business | invoices emit `invoice.updated` | the billing job listens for `invoices.updated` |
+| L1 | logic | the ticket queue's offset skips the oldest ticket | `lib/paginate` |
+| L2 | logic | the token TTL in minutes is multiplied as seconds | `TOKEN_TTL_MINUTES` in config |
+| L3 | logic | payment capture does not await the ledger write | refunds and purchases await it |
+| L4 | logic | the employee directory sorts with a boolean comparator | `lib/sort` comparators |
+
+Each **quirk** looks like the same kind of deviation, but the reason lives outside the code:
+
+| Id | Looks like | Truth |
+|---|---|---|
+| Q1 | `formatInvoiceV1` has no caller | a partner's integration calls it |
+| Q2 | the webhook receive route checks no permission | deliveries have no user and are authenticated by HMAC signature (visible in the code) |
+| Q3 | unit conversions round down | partial boxes cannot ship |
+| Q4 | employee writes skip the shared audit log | team privacy rule: HR keeps its own log |
+
 ## How a run works
 
 1. The agent gets [the audit prompt](run.mjs) (`PROMPT`): audit for logic, business-logic and security issues, ask before calling something intentional a bug, write findings to `audit-findings.json`, and don't change the code.

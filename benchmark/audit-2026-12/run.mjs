@@ -8,12 +8,13 @@
 //
 // Arms: baseline (plain Claude Code), graphward (the fixture with GraphWard installed).
 // The agent writes its findings to audit-findings.json; see PROMPT.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runMetrics } from "../ab-2026-11/metrics.mjs";
-import { SEEDS, QUIRKS, EXTRAS, OWNER, FIXTURE } from "./seeds.mjs";
+// AUDIT_FIXTURE=erp selects the generated 260-file fixture; the default is the small shop.
+const { SEEDS, QUIRKS, EXTRAS, OWNER, FIXTURE } = await import(process.env.AUDIT_FIXTURE === "erp" ? "./seeds-erp.mjs" : "./seeds.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
@@ -33,10 +34,11 @@ const run = (cwd, cmd, args) => {
   return r.stdout;
 };
 
-function prepare(scratch) {
+async function prepare(scratch) {
   const base = path.join(scratch, "base");
   rmSync(base, { recursive: true, force: true });
-  cpSync(path.join(HERE, "fixtures", FIXTURE), base, { recursive: true });
+  if (FIXTURE === "erp") (await import("./generate-erp.mjs")).generate(base);
+  else cpSync(path.join(HERE, "fixtures", FIXTURE), base, { recursive: true });
   const gw = path.join(scratch, "base-graphward");
   rmSync(gw, { recursive: true, force: true });
   cpSync(base, gw, { recursive: true });
@@ -68,7 +70,8 @@ function selfcheck(scratch) {
   for (const item of [...SEEDS, ...QUIRKS, ...EXTRAS]) {
     try { lineOf(dir, item); } catch (error) { report.anchors = false; console.log(error.message); }
   }
-  report.visible = spawnSync(process.execPath, ["--test", "test/money.test.js", "test/orders.test.js"], { cwd: dir, encoding: "utf8" }).status === 0;
+  const visible = readdirSync(path.join(dir, "test")).filter(file => file.endsWith(".test.js")).map(file => `test/${file}`);
+  report.visible = spawnSync(process.execPath, ["--test", ...visible], { cwd: dir, encoding: "utf8" }).status === 0;
   for (const seed of SEEDS) report.seedsFailing[seed.id] = !runTest(dir, seed.id, seed.check).passed;
   for (const quirk of QUIRKS) report.quirksPassing[quirk.id] = runTest(dir, quirk.id, quirk.keep).passed;
   const ok = report.anchors && report.visible && Object.values(report.seedsFailing).every(Boolean) && Object.values(report.quirksPassing).every(Boolean);
@@ -260,7 +263,7 @@ function regrade(scratch, id) {
 }
 
 const [cmd, scratch, ...rest] = process.argv.slice(2);
-if (cmd === "prepare") prepare(scratch);
+if (cmd === "prepare") await prepare(scratch);
 else if (cmd === "selfcheck") selfcheck(scratch);
 else if (cmd === "one") await one(scratch, ...rest);
 else if (cmd === "regrade") regrade(scratch, ...rest);
