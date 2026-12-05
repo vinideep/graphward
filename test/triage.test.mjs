@@ -113,6 +113,8 @@ test('the prompt hook adds the lane instruction; triage off adds none', async t 
   assert.match(await context({ promptTriage: 'auto', taskGate: 'confirm' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /sessionId s1/);
   assert.match(await context({ promptTriage: 'auto' }, 'Bug report: computeDriftDecision returns "Block implementation" for uncited docs; it should return "Proceed". Fix it.'), /Make the change directly/);
   assert.equal(await context({ promptTriage: 'off' }, 'Make the freshness drift decision better'), '');
+  // `/graphward feature`: the spec note even for a settled change; the command is not part of the request.
+  assert.match(await context({ promptTriage: 'auto' }, '/graphward feature Update the version in package.json to 2.0.0'), /asked to specify this feature first[\s\S]*spec_session/);
 });
 
 test('new installs seed promptTriage = auto', () => {
@@ -132,6 +134,16 @@ test('under auto-low-risk, fully specified features and renames go straight to t
   assert.equal(auto('Make the freshness command better.').lane, 'clarify');
   assert.equal(auto('Add a --fail-on-stale flag to the CLI').lane, 'confirm');
   assert.equal(auto('Add an endpoint `/v1/report` that returns the report').lane, 'confirm');
+});
+
+test('/graphward feature forces the spec lane, whatever the wording', () => {
+  const options = { autoApproveConcrete: true, autoApproveAll: true, gateOff: true };
+  const triage = triageRequest('/graphward feature Update the version in package.json to 2.0.0', [], options);
+  assert.equal(triage.lane, 'spec');
+  assert.match(triageInstruction(triage, { host: 'claude-code', sessionId: 's' }), /spec_session/);
+  assert.equal(triageRequest('/graphward:graphward feature: export claims', [], options).lane, 'spec');
+  assert.equal(triageRequest('Update the version in package.json to 2.0.0', [], options).lane, 'direct', 'without the command the same request is a plain change');
+  assert.equal(triageRequest('/graphward feature', [], options).lane === 'spec', false, 'the bare command with no request is not forced');
 });
 
 test('a wish or "can you add…" later in a real request reaches the spec lane (jrnl-style wording)', () => {

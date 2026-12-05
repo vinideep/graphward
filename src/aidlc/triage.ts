@@ -114,8 +114,23 @@ export function concreteChangeKind(prompt: string): "feature" | "refactor" | und
   return anchors.some(anchor => !TARGET_ANCHORS.has(anchor)) || statesOutput || targets.length >= 2 ? "feature" : undefined;
 }
 
+/**
+ * `/graphward feature <request>`: the user says outright that this is a new feature to specify
+ * before building, so triage does not have to guess from the wording. Returns the request without
+ * the command, or undefined when the prompt is not that command.
+ */
+export function explicitFeature(prompt: string): string | undefined {
+  const match = /^\s*\/(?:graphward:)?graphward\s+feature\b[\s:,-]*/i.exec(prompt);
+  const request = match ? prompt.slice(match[0].length).trim() : "";
+  return request || undefined;
+}
+
 export function triageRequest(prompt: string, pointers: TriagePointer[] = [], options: TriageOptions = {}): Triage {
-  const text = prompt.trim();
+  const explicit = explicitFeature(prompt);
+  if (explicit !== undefined && options.gateOff) {
+    return { anchors: [], vague: [], questions: [], trivial: false, lane: "spec", kind: "feature", concrete: false, reasons: ["the user asked to specify this feature first (/graphward feature)"] };
+  }
+  const text = (explicit ?? prompt).trim();
   const intent = requestIntent(text);
   const anchors = ANCHORS.filter(([pattern]) => pattern.test(text)).map(([, label]) => label);
   const vague = [...new Set((text.match(VAGUE_TERMS) ?? []).map(term => term.toLowerCase()))];

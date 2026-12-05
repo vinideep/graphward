@@ -1696,17 +1696,21 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           await recordUserPrompt(root, input.session_id, input.prompt).catch(() => undefined);
         }
         const confirmedNote = observed.confirmed ? `GraphWard scope confirmed for task ${"taskId" in observed ? observed.taskId : ""}. Prepare current context before implementation.` : "";
-        const promptText = typeof input.prompt === "string" ? input.prompt : "";
+        const rawPrompt = typeof input.prompt === "string" ? input.prompt : "";
+        // `/graphward feature <request>`: triage forces the spec lane; everything else sees the request itself.
+        const { explicitFeature } = await import("../aidlc/triage.js");
+        const featureRequest = explicitFeature(rawPrompt);
+        const promptText = featureRequest ?? rawPrompt;
         const pack = config.promptContext === "auto" && promptText ? await promptContextFor(root, promptText, config) : undefined;
         let guidance: string | undefined;
         let packText = pack?.text;
         if (config.promptTriage === "auto" && promptText && !observed.confirmed) {
           const { triageRequest, triageInstruction } = await import("../aidlc/triage.js");
           const { wantsPromptContext } = await import("../context/prompt-context.js");
-          if (wantsPromptContext(promptText)) {
+          if (featureRequest !== undefined || wantsPromptContext(promptText)) {
             const { taskGateMode } = await import("../aidlc/task-contract.js");
             const gate = await taskGateMode(root);
-            const triage = triageRequest(promptText, pack?.pointers ?? [], { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" });
+            const triage = triageRequest(rawPrompt, pack?.pointers ?? [], { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" });
             guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
             // The contract questions travel with the note too, so they reach the user even when the
             // agent asks without a session (7 of 12 benchmark runs did).

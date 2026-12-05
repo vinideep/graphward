@@ -6,7 +6,7 @@ description: Implement an engineering request with impact analysis, tests, valid
 
 # GraphWard
 
-Use the `graphward-skill` capability for the user's accompanying request. For non-trivial work, use `aidlc-lifecycle-engine` inside this workflow to merge Agile delivery with AI-DLC durable state.
+Use the `graphward-skill` capability for the user's accompanying request. If the request starts with `feature` (`/graphward feature <request>`), the user wants this new feature specified before it is built: settle its behaviour with the `spec_session` tool (start → add → next → AskUserQuestion) before reading widely or editing, then build from the confirmed decisions. For non-trivial work, use `aidlc-lifecycle-engine` inside this workflow to merge Agile delivery with AI-DLC durable state.
 
 ## Pipeline
 

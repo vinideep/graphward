@@ -8,7 +8,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildGraph } from '../dist/graph/index.js';
-import { groundRequest } from '../dist/spec/grounding.js';
+import { groundRequest, proposedValueClashes } from '../dist/spec/grounding.js';
 import { checkSpec } from '../dist/spec/check.js';
 import { writeTickets } from '../dist/spec/tickets.js';
 import { createConsolidatedRegistry } from '../dist/mcp/consolidated.js';
@@ -156,6 +156,17 @@ test('grounding: a new command raises its output, bad-input, ID-reuse and partia
   const output = grounding.suggested.find(question => /--json return/.test(question.question));
   assert.deepEqual(output.evidence[0], { path: 'src/cli.ts', line: 2, note: 'if (argv.includes("--json")) return JSON.stringify({});' }, 'the existing --json convention is cited');
   assert.equal((await groundRequest(root, 'Speed up saveOrder', ['src/store.ts'])).suggested.filter(question => question.category === 'data').length, 0, 'no contract questions without a new surface');
+});
+
+test('grounding: a proposed exit code or flag the code already uses is raised with evidence', async t => {
+  const root = await project(t);
+  await writeFile(path.join(root, 'src/cli.ts'), 'export function main(argv: string[]) {\n  if (argv.includes("--force")) return;\n  // usage error\n  process.exitCode = 2;\n}\n');
+  const request = 'Verify fails with exit code 1 today. Return exit code 2 if nothing could be verified, and add a --force flag.';
+  const clashes = await proposedValueClashes(root, request, ['src/cli.ts']);
+  assert.match(clashes[0].question, /proposes exit code 2, but the code already exits with 2 \(src\/cli\.ts:4: \/\/ usage error process\.exitCode = 2;\)/);
+  assert.match(clashes[1].question, /names --force, which the code already reads \(src\/cli\.ts:2\)/);
+  // Exit 1 means failure everywhere; an unused code, and prose numbers, raise nothing.
+  assert.deepEqual(await proposedValueClashes(root, 'Exit with code 1 on failure and exit 8 when nothing ran. It returns 2 results.', ['src/cli.ts']), []);
 });
 
 test('spec_session batches: facts answered while added, answers and skips in one call', async t => {

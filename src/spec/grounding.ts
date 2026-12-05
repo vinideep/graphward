@@ -141,7 +141,74 @@ export async function contractQuestions(root: string, request: string, files: st
       recommended: 0,
     });
   }
+  questions.push(...await proposedValueClashes(root, request, files));
   return questions;
+}
+
+const MAX_SCAN = 800;
+
+/**
+ * Values the request proposes that the code already uses for something else. A request that says
+ * "return exit code 2 when nothing could be verified" reads as settled, yet if 2 already means
+ * "usage error" scripts can no longer tell the two apart (s11 in the spec benchmark: the agent
+ * took the proposed 2 and failed). Exit codes 0 and 1 mean success and failure everywhere, so only
+ * codes from 2 up are checked; a proposed `--flag` is checked against flags the code already reads.
+ */
+export async function proposedValueClashes(root: string, request: string, files: string[] = []): Promise<CandidateQuestion[]> {
+  const codes = new Set<number>();
+  for (const match of request.matchAll(/\b(?:exit(?:s|ing)?(?:\s+with)?(?:\s+(?:an?|the))?(?:\s+(?:code|status))?|(?:return|use)s?(?:\s+(?:an?|the))?\s+(?:exit\s+)?(?:code|status))\s+(\d{1,3})\b/gi)) {
+    const code = Number(match[1]);
+    if (code >= 2 && code < 256) codes.add(code);
+  }
+  const flags = new Set((request.match(/(?:^|[\s`(])(--[a-z][\w-]+)/gi) ?? []).map(flag => flag.replace(/^[\s`(]/, "")));
+  if (!codes.size && !flags.size) return [];
+  const graph = await loadGraph(root);
+  const sources = [...new Set([...files, ...(graph?.nodes ?? []).filter(node => node.kind === "module" && typeof node.path === "string").map(node => node.path as string)])]
+    .filter(file => SOURCE_FILE.test(file) && !TEST_FILE.test(file)).slice(0, MAX_SCAN);
+  const questions: CandidateQuestion[] = [];
+  for (const code of codes) {
+    const pattern = new RegExp(`(?:exit(?:Code)?\\s*(?:=|\\()\\s*${code}\\b|\\bEXIT_\\w+\\s*[=:]\\s*${code}\\b|sys\\.exit\\(${code}\\)|os\\.Exit\\(${code}\\))`);
+    const hit = await firstUse(root, sources, pattern);
+    if (!hit) continue;
+    questions.push({
+      category: "failure", kind: "decision",
+      question: `The request proposes exit code ${code}, but the code already exits with ${code} (${hit.path}:${hit.line}: ${hit.note}). Which code should the new case use?`,
+      why: `Scripts tell outcomes apart by exit code; if ${code} keeps its current meaning too, they cannot.`,
+      options: [`A code nothing else uses yet, documented next to the existing ones`, `${code}: it means the same thing as the existing use`],
+      recommended: 0,
+      evidence: [hit],
+    });
+  }
+  for (const flag of flags) {
+    const escaped = flag.replace(/[-]/g, "\\-");
+    // Only in the code the request touches: --json and the like exist on many commands.
+    const hit = await firstUse(root, files, new RegExp(`["'\`]${escaped}(?:[="'\`\\s]|$)`));
+    if (!hit) continue;
+    questions.push({
+      category: "interfaces", kind: "decision",
+      question: `The request names ${flag}, which the code already reads (${hit.path}:${hit.line}). Should the change extend that flag or use a new name?`,
+      why: "Giving an existing flag a second meaning changes what current users get.",
+      options: [`Extend ${flag}: the new behaviour fits what it already means`, "Use a new flag name"],
+      recommended: 0,
+      evidence: [hit],
+    });
+  }
+  return questions.slice(0, 2);
+}
+
+/** First line matching the pattern, with the line before it when that says what the code means. */
+async function firstUse(root: string, files: string[], pattern: RegExp): Promise<Evidence | undefined> {
+  for (const file of files) {
+    let text: string;
+    try { text = await readFile(path.join(root, file), "utf8"); } catch { continue; }
+    const lines = text.split("\n");
+    const index = lines.findIndex(line => pattern.test(line));
+    if (index < 0) continue;
+    const before = index > 0 ? lines[index - 1].trim() : "";
+    const note = (/[a-z]{3,}/i.test(before) && !/^[{}]/.test(before) ? `${before} ` : "") + lines[index].trim();
+    return { path: file, line: index + 1, note: note.slice(0, 120) };
+  }
+  return undefined;
 }
 
 /** A word in the request that names two or more different exported symbols ("Order" the model and "Order" the UI type). */

@@ -144,7 +144,7 @@ Open the correct project, reload host configuration as needed, verify skills/MCP
 
 | Host | Workflow entry |
 |---|---|
-| Claude Code | Installed `/graphward <request>` command/skill. |
+| Claude Code | Installed `/graphward <request>` command/skill. `/graphward feature <request>` asks the questions a new feature leaves open before building it. |
 | Codex | Ask to apply GraphWard or select its installed `graphward` skill. Inspect the project's custom-agent manifest; do not assume a desktop slash command exists. |
 | Antigravity IDE / CLI | Installed entry skill or an explicit request to apply GraphWard. Qualify IDE and CLI separately. |
 | Other adapters | Host-discovered skill/command or portable instructions; inspect its capability profile. |
