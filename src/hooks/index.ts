@@ -318,6 +318,7 @@ type ToolEffect =
   | { kind: "shell"; command?: string } // runs a local command; read-only commands pass
   | { kind: "execute" };               // runs local code that cannot be inspected
 
+const AUDIT_SCAN_MS = 20_000;
 const FILE_EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|Delete|apply_patch|write_to_file|replace_file_content|multi_replace_file_content)$/;
 const SHELL_TOOLS = /^(Bash|PowerShell|Shell|Monitor|run_command|exec_command|shell|local_shell|container\.exec)$/;
 
@@ -1748,6 +1749,16 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             }
             if (triage.trivial) packText = undefined; // the request already names its target
           }
+        }
+        // `/graphward audit [area]`: run the model-free scan here, so its findings reach the agent
+        // even if it never calls the audit tool. Bounded, like the other prompt-time work.
+        const { explicitAudit } = await import("../aidlc/triage.js");
+        const auditArea = explicitAudit(rawPrompt);
+        if (auditArea !== undefined) {
+          const { scanArea, auditNote } = await import("../audit/index.js");
+          const scan = await Promise.race([scanArea(root, auditArea).catch(() => undefined), new Promise<undefined>(resolve => { const timer = setTimeout(resolve, AUDIT_SCAN_MS) as unknown as { unref?: () => void }; timer.unref?.(); })]);
+          guidance = scan ? auditNote(scan) : "The GraphWard audit scan did not finish in time; call the `audit` tool with action scan.";
+          packText = undefined;
         }
         const backgroundFailure = await unreportedBackgroundFailure(root, []).catch(() => undefined);
         const note = [backgroundFailure, confirmedNote, guidance, packText].filter(Boolean).join("\n\n");

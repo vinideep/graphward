@@ -12,6 +12,15 @@
 - **AI-DLC is opt-in.** By default setup installs only the six core workflows: `graphward`, `initialize-graphward`, `sync-graphward`, `analyze-impact`, `review-engineering-change` and `map-architecture`. The nine AI-DLC workflows (`scope-requirement`, `discover-codebase`, `create-project`, `decompose-backlog`, `deliver-backlog`, `grill-me`, `handoff`, `tdd`, `design-an-interface`) and the 15 specialist agents are installed only with `"aidlc": "on"` in `gw.config.json`. Hosts list every installed command, skill and agent to the model on each request, so a Claude Code install now adds 6 commands and no agents to that list, instead of 15 commands, 15 workflow skills and 15 agents. Internal engines are still installed, hidden from the model. Codex keeps its `graphward` agent. On `gw update`, managed AI-DLC files you have not edited are removed unless the project opts in.
 
 ### Added
+- **Audit route rules and a scan run by the prompt hook.** New model-free rules for Express-style routers:
+  - a router with no login check while other routers have one;
+  - a route without the admin check its router's other routes make;
+  - changing a password, secret or role with only a login check;
+  - a request value reaching a file path, directly or through a helper, unchecked;
+  - a config or secrets object sent back to the caller;
+  - `startsWith` prefix checks with no boundary.
+
+  On Actual Budget's sync server at v26.1.0 they find 6 of the 9 security advisories fixed later, in 0.2 s; before them the rules found 0. On `/graphward audit [area]` the prompt hook now runs the scan itself and puts the findings and intent questions in the agent's context, so they arrive even if the agent never calls the `audit` tool. `unawaited-async` no longer matches a Promise's `resolve` parameter.
 - **`/graphward audit [area]`: logic, business and security findings that are remembered.** Model-free rules (TypeScript compiler API) flag code that departs from its peers — a lookup without the tenant filter its siblings use, a route without their permission check — plus constant drift, event names nobody listens for, and single-file patterns (boolean sort comparator, unawaited async call, seconds × 1000 on minutes, pagination off by one, hard-coded secret, shell or HTML injection, path traversal). A deviation that might be deliberate carries a question: is it a bug, intended, or relied on by another system? Answers go to a committed log, `.graphward/findings/` (`findings.json` plus a `README.md` summary), and are not asked again while the code is unchanged; when it changes, the finding returns with the earlier answer. Answers are checked against the user's own AskUserQuestion pick when the hooks record it. `prove` runs a failing test to confirm a bug, and marks it fixed when the test later passes. On the 260-file erp fixture the rules find 11 of 12 seeded bugs in under 100 ms.
   - MCP tool `audit` (scan, record, answer, dismiss, prove, list); dismissing needs a reason.
   - CLI `graphward audit [area|all]` for CI: no model, exits 1 on an open or confirmed high-severity finding. With no area it scans the files changed since the merge base.

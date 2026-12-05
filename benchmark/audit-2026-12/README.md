@@ -164,14 +164,33 @@ The first GraphWard pair asked all 8 questions again. In that run the log had re
 
 ## Real project: Actual Budget sync server (2026-12-05)
 
-`packages/sync-server` of github.com/actualbudget/actual at tag `v26.1.0` has 127 source files. The answer key is the 9 security advisories fixed after that tag (`seeds-actual.mjs`); nothing is planted. Run it with `AUDIT_FIXTURE=actual AUDIT_SOURCE=<folder> node run.mjs prepare|one …`. A finding matches an advisory when it is in one of the advisory's files and its text names it. I checked every match by hand.
+`packages/sync-server` of github.com/actualbudget/actual at tag `v26.1.0` has 127 source files. The answer key is the 9 security advisories fixed after that tag (`seeds-actual.mjs`); nothing is planted. Run it with `AUDIT_FIXTURE=actual AUDIT_SOURCE=<folder> node run.mjs prepare|one …`. A finding matches an advisory when it is in one of the advisory's files and its text names it; the narrower advisories are listed first. I checked every match by hand.
 
 | | Advisories found | Other findings | Cost, time |
 |---|---|---|---|
-| Model-free rules | 0/9 | 5, all noise (1 after the shadowed-name fix) | free, 0.2 s |
-| Plain Claude Code | 3/9: bank-sync without auth, sync IDOR, change-password | 25 | $0.78, 2 min |
-| GraphWard (`/graphward audit all`) | 7/9: adds path traversal, client_secret disclosure, disabled users' sessions, CORS allowlist prefix | 29 | $1.11, 4 min |
+| Model-free rules, first version | 0/9 | 5, all noise | free, 0.2 s |
+| Model-free rules with the route rules (`src/audit/routes.ts`) | 6/9 | 8 | free, 0.2 s |
+| Plain Claude Code | 3/9 | 25 | $0.78, 2 min |
+| Plain Claude Code with GraphWard installed but no `/graphward audit` (3 runs) | 7/9, 6/9, 4/9 | 21–25 | about $1 each |
+| GraphWard, `/graphward audit all` (the hook runs the scan) | 6/9 | 12 | $2.56, 7 min |
 
-**Caveat: the GraphWard arm never called the `audit` tool.** It read the code with Bash, as plain Claude Code did. Its higher recall therefore cannot be credited to GraphWard's tooling. With one run per arm, it is most likely run-to-run variance, plus a longer read. Neither arm found the secrets endpoint's missing admin check (GHSA-3f62) or the shared-user owner-only actions (GHSA-23vm).
+- **The route rules** found 6 of the 9 with no model:
+  - the bank-sync routers with no login check;
+  - the password change that only needs a login;
+  - the file ID from a header used as a path;
+  - the secrets GET without the POST's admin check;
+  - the OpenID config sent back;
+  - two prefix checks with no boundary.
 
-**Rules:** they found nothing real. Session checks in this code are applied per router with `app.use(validateSessionMiddleware)`, and only 5 of the 10 routers use it, which is below the 80% peer threshold. Four findings were noise: a Promise's `resolve` parameter matched the name of an async `resolve` loader hook. Bare names now count only when imported or declared in the file and not shadowed by a parameter.
+  They found no false alarms on the generated fixtures. They cannot find ownership checks (GHSA-qmjj, GHSA-23vm) or disabled users' sessions (GHSA-cq9c).
+- **The plain runs vary a lot.** Without the command, the same setup found 4 to 7 of the 9.
+- **The `/graphward audit` run:**
+  - It started from the hook's scan and dismissed 5 leads with reasons. One of those was a true positive: the agent judged GET /secret/:name's existence leak harmless.
+  - It confirmed 21 findings with the user and proved every one with a failing test. It also wrote vitest tests that exercise the real routers, such as a BASIC user getting 200 from `POST /change-password`.
+  - That proof step is why it cost about 3× as much.
+- **Earlier mislabelled runs:** the GraphWard "7/9" and "6/9" runs reported earlier were sent the plain prompt. `run.mjs one` did not add `/graphward audit all`; only `pair` did. Those runs are now listed as "no `/graphward audit`" above; it is fixed.
+
+**Reading:**
+- The clear win is the model-free rules. They find 6 of 9 real advisories in CI, for free, on every change.
+- With an agent, GraphWard's recall is within the plain runs' range (4–7). What it adds is a findings log in which every finding is answered and proven.
+- Proving costs about 3× as much; it should be offered, not done by default.

@@ -119,6 +119,12 @@ export function concreteChangeKind(prompt: string): "feature" | "refactor" | und
  * before building, so triage does not have to guess from the wording. Returns the request without
  * the command, or undefined when the prompt is not that command.
  */
+/** `/graphward audit [area]`: the area ("" for changed files, "all", or a path prefix), else undefined. */
+export function explicitAudit(prompt: string): string | undefined {
+  const match = /^\s*\/(?:graphward:)?graphward\s+audit\b[ \t]*([^\s]*)/i.exec(prompt);
+  return match ? match[1] ?? "" : undefined;
+}
+
 export function explicitFeature(prompt: string): string | undefined {
   const match = /^\s*\/(?:graphward:)?graphward\s+feature\b[\s:,-]*/i.exec(prompt);
   const request = match ? prompt.slice(match[0].length).trim() : "";
@@ -127,7 +133,7 @@ export function explicitFeature(prompt: string): string | undefined {
 
 export function triageRequest(prompt: string, pointers: TriagePointer[] = [], options: TriageOptions = {}): Triage {
   // `/graphward audit …` reads and reports; its own intent questions go through the audit tool.
-  if (/^\s*\/(?:graphward:)?graphward\s+audit\b/i.test(prompt)) return { anchors: [], vague: [], questions: [], trivial: false, lane: "answer", reasons: ["audit request (/graphward audit): no change is asked for"] };
+  if (explicitAudit(prompt) !== undefined) return { anchors: [], vague: [], questions: [], trivial: false, lane: "answer", reasons: ["audit request (/graphward audit): no change is asked for"] };
   const explicit = explicitFeature(prompt);
   if (explicit !== undefined && options.gateOff) {
     return { anchors: [], vague: [], questions: [], trivial: false, lane: "spec", kind: "feature", concrete: false, reasons: ["the user asked to specify this feature first (/graphward feature)"] };

@@ -6,6 +6,7 @@ import test from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { runHook } from '../dist/hooks/index.js';
 import { runRules, scanArea, answerFinding, dismissFinding, recordFinding, proveFinding, listFindings } from '../dist/audit/index.js';
 
 const RESOURCES = ['orders', 'invoices', 'products', 'users', 'credits', 'notes'];
@@ -126,4 +127,60 @@ test('record checks file and line; dismiss needs a reason; prove confirms, then 
   assert.equal(proof.finding.status, 'fixed');
   assert.ok(proof.finding.proof.failedAt && proof.finding.proof.passedAt);
   assert.equal((await listFindings(root, 'fixed')).length, 1);
+});
+
+test('route rules: routers without login, missing admin checks, request values in paths, secrets sent back, open prefixes', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-audit-routes-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (file, content) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), content); };
+  await write('package.json', '{"type":"module"}\n');
+  await write('src/paths.js', 'import { join } from "node:path";\nexport function fileFor(id) {\n  return join("/data", `file-${id}.blob`);\n}\n');
+  for (const name of ['notes', 'tags', 'users']) {
+    await write(`src/${name}.js`, `import express from "express";\nimport { validateSessionMiddleware } from "./auth.js";\nconst app = express();\napp.use(validateSessionMiddleware);\napp.get("/", (req, res) => res.send([]));\nexport { app };\n`);
+  }
+  await write('src/bank.js', 'import express from "express";\nconst app = express();\napp.post("/accounts", async (req, res) => {\n  res.send(await accounts(req.body.token));\n});\nexport { app };\n');
+  await write('src/secrets.js', [
+    'import express from "express";', 'import { validateSessionMiddleware } from "./auth.js";', 'const app = express();', 'app.use(validateSessionMiddleware);',
+    'app.post("/", (req, res) => {', '  if (!isAdmin(res.locals.user)) return res.sendStatus(403);', '  save(req.body);', '  res.send({ ok: true });', '});',
+    'app.get("/:name", (req, res) => {', '  res.send(exists(req.params.name));', '});',
+    'app.post("/password", (req, res) => {', '  changePassword(req.body.password);', '  res.send({ ok: true });', '});',
+    'app.post("/config", (req, res) => {', '  const openIdConfig = load();', '  if (!isAdmin(res.locals.user)) return;', '  res.send({ data: openIdConfig, mode: settings.get("mode"), isConfigured: true });', '});',
+    'export { app };', '',
+  ].join('\n'));
+  await write('src/files.js', [
+    'import express from "express";', 'import fs from "node:fs/promises";', 'import { validateSessionMiddleware } from "./auth.js";', 'import { fileFor } from "./paths.js";', 'const app = express();', 'app.use(validateSessionMiddleware);',
+    'app.post("/upload", async (req, res) => {', '  const fileId = req.headers["x-file-id"];', '  await fs.writeFile(fileFor(fileId), req.body);', '  res.send("ok");', '});',
+    'app.post("/safe", async (req, res) => {', '  const fileId = req.headers["x-file-id"];', '  if (!/^[a-z0-9-]+$/.test(fileId)) return res.sendStatus(400);', '  await fs.writeFile(fileFor(fileId), req.body);', '  res.send("ok");', '});',
+    'export function allowed(url, owner, repo, full, base) {', '  return url.pathname.startsWith(`/repos/${owner}/${repo}`) || url.pathname.startsWith(`/raw/${owner}/`) || full.startsWith(base);', '}',
+    'export { app };', '',
+  ].join('\n'));
+  const files = ['src/paths.js', 'src/notes.js', 'src/tags.js', 'src/users.js', 'src/bank.js', 'src/secrets.js', 'src/files.js'];
+  const found = await runRules(root, files);
+  const of = (rule, file) => found.filter(finding => finding.rule === rule && finding.file === file);
+  assert.equal(of('unauthenticated-router', 'src/bank.js').length, 1, 'a router with no login check, when the others have one');
+  assert.match(of('unauthenticated-router', 'src/bank.js')[0].ask, /public on purpose/);
+  assert.deepEqual(['src/notes.js', 'src/secrets.js', 'src/files.js'].flatMap(file => of('unauthenticated-router', file)), []);
+  assert.deepEqual(of('admin-check-sibling', 'src/secrets.js').map(finding => finding.symbol).sort(), ['GET /:name', 'POST /password']);
+  assert.equal(of('sensitive-action-without-role', 'src/secrets.js')[0].symbol, 'POST /password');
+  const paths = of('request-to-path', 'src/files.js');
+  assert.deepEqual(paths.map(finding => finding.symbol), ['POST /upload'], 'a checked ID is not reported');
+  assert.match(paths[0].title, /fileId.*fileFor/);
+  const sent = of('config-in-response', 'src/secrets.js');
+  assert.deepEqual(sent.map(finding => finding.title), ['`POST /config` sends `openIdConfig` back to the caller'], 'not a method receiver or a flag');
+  const prefixes = of('prefix-without-boundary', 'src/files.js').map(finding => finding.title);
+  assert.equal(prefixes.length, 2, 'the open template and the directory check; `/raw/${owner}/` ends in a slash');
+});
+
+test('/graphward audit: the prompt hook runs the scan and hands the findings to the agent', async t => {
+  const { root } = await project(t);
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' } }));
+  const out = (await runHook('user-prompt-submit', root, { session_id: 's1', prompt: '/graphward audit all', cwd: root }, 'claude-code')).stdout;
+  const note = JSON.parse(out).hookSpecificOutput.additionalContext;
+  assert.match(note, /GraphWard audit scan of all \(\d+ files/);
+  assert.match(note, /FND-\d+ high security src\/notes\/routes\.js:\d+/);
+  assert.match(note, /ONE AskUserQuestion[\s\S]*Options: Bug: record it \|/);
+  assert.doesNotMatch(note, /underspecified|spec_session/, 'no clarify or spec note for an audit');
+  const log = JSON.parse(await readFile(path.join(root, '.graphward/findings/findings.json'), 'utf8'));
+  assert.ok(log.findings.length > 0, 'the scan is in the findings log too');
 });

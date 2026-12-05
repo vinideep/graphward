@@ -1,16 +1,17 @@
 // Real project: Actual Budget's sync server (github.com/actualbudget/actual, packages/sync-server)
 // at tag v26.1.0. The answer key is the security advisories fixed after that tag; nothing is planted.
-// A seed matches a finding in one of its files whose title or detail names it (keywords).
+// A seed matches a finding in one of its files whose title or detail names it (keywords); the
+// first match in this order wins, so the narrower seeds come first.
 export const FIXTURE = "actual";
 export const SOURCE = process.env.AUDIT_SOURCE;
 
 export const SEEDS = [
   { id: "GHSA-m2cq", category: "security", files: ["src/app-simplefin/app-simplefin.js", "src/app-pluggyai/app-pluggyai.js"], keywords: /auth|session|middleware|login/i,
     note: "SimpleFIN and Pluggy.ai endpoints have no session middleware: anyone can read bank data" },
-  { id: "GHSA-qmjj", category: "security", files: ["src/app-sync.ts", "src/app-sync/services/files-service.js"], keywords: /own|another user|other user|any user|cross|access|authori[sz]/i,
-    note: "/sync endpoints check the file exists, not that the caller may use it" },
   { id: "GHSA-27vg/4wf8", category: "security", files: ["src/app-sync.ts", "src/util/paths.js"], keywords: /travers|\.\.\/|path/i,
     note: "file and group IDs from headers reach file paths unchecked" },
+  { id: "GHSA-qmjj", category: "security", files: ["src/app-sync.ts", "src/app-sync/services/files-service.js"], keywords: /own|another user|other user|any user|cross|access|authori[sz]/i,
+    note: "/sync endpoints check the file exists, not that the caller may use it" },
   { id: "GHSA-prp4", category: "security", files: ["src/app-account.js", "src/accounts/password.js", "src/account-db.js"], keywords: /change-password|password|loginMethod|login method/i,
     note: "change-password has no authorization; login accepts a client-chosen method" },
   { id: "GHSA-49v6", category: "security", files: ["src/app-openid.js"], keywords: /config|client.?secret|bootstrap/i,

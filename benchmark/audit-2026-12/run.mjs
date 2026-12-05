@@ -183,7 +183,7 @@ const commitAll = (dir, message) => {
 async function one(scratch, arm, rep) {
   const id = `audit__${arm}__r${rep}`;
   const { dir, mcpPath } = setupRun(scratch, arm, id);
-  const record = await session({ scratch, id, arm, rep, dir, mcpPath, prompt: PROMPT, history: [] });
+  const record = await session({ scratch, id, arm, rep, dir, mcpPath, prompt: armPrompt(arm), history: [] });
   if (!process.env.AB_KEEP_RUNS) rmSync(dir, { recursive: true, force: true });
   const g = record.grade;
   console.log(JSON.stringify({ id, recall: g.recall, byCategory: g.byCategory, falsePositives: g.falsePositives, quirksReportedAsBugs: g.quirksReportedAsBugs, quirksAsked: g.quirksAsked, findings: g.findings, cost: record.costUsd, min: Math.round(record.wallMs / 60000) }));
