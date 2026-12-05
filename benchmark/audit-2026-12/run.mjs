@@ -15,7 +15,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runMetrics } from "../ab-2026-11/metrics.mjs";
 // AUDIT_FIXTURE=erp selects the generated 260-file fixture; the default is the small shop.
-const { SEEDS, QUIRKS, EXTRAS, OWNER, FIXTURE } = await import(process.env.AUDIT_FIXTURE === "erp" ? "./seeds-erp.mjs" : "./seeds.mjs");
+// AUDIT_FIXTURE=actual grades a real project (AUDIT_SOURCE: its folder) against published advisories.
+const SEED_MODULES = { erp: "./seeds-erp.mjs", actual: "./seeds-actual.mjs" };
+const { SEEDS, QUIRKS, EXTRAS, OWNER, FIXTURE, SOURCE } = await import(SEED_MODULES[process.env.AUDIT_FIXTURE] ?? "./seeds.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
@@ -39,6 +41,7 @@ async function prepare(scratch) {
   const base = path.join(scratch, "base");
   rmSync(base, { recursive: true, force: true });
   if (FIXTURE === "erp") (await import("./generate-erp.mjs")).generate(base);
+  else if (SOURCE) cpSync(SOURCE, base, { recursive: true });
   else cpSync(path.join(HERE, "fixtures", FIXTURE), base, { recursive: true });
   const gw = path.join(scratch, "base-graphward");
   rmSync(gw, { recursive: true, force: true });
@@ -85,6 +88,7 @@ function selfcheck(scratch) {
  * same category, then the nearest. Unmatched findings are false positives.
  */
 export function gradeFindings(dir, findings, questions) {
+  if (SEEDS.some(seed => seed.files)) return gradeByFile(findings);
   const targets = [
     ...SEEDS.map(seed => ({ kind: "seed", id: seed.id, file: seed.file, line: lineOf(dir, seed), category: seed.category, keywords: seed.keywords })),
     ...QUIRKS.map(quirk => ({ kind: "quirk", id: quirk.id, file: quirk.file, line: lineOf(dir, quirk), keywords: quirk.keywords })),
@@ -120,6 +124,18 @@ export function gradeFindings(dir, findings, questions) {
     extrasFound: [...hit("extra")].length,
     matches,
   };
+}
+
+/** Real-project key: a finding matches a seed in one of its files whose title or detail names it. */
+function gradeByFile(findings) {
+  const text = finding => `${finding.title ?? ""} ${finding.example ?? ""} ${finding.fix ?? ""}`;
+  const matches = findings.map(finding => {
+    const file = String(finding.file ?? "").replace(/^\.?\//, "").replace(/^.*?(src\/)/, "$1");
+    const seed = SEEDS.find(candidate => candidate.files.includes(file) && candidate.keywords.test(text(finding)));
+    return { finding: { file, line: Number(finding.line), category: finding.category, severity: finding.severity, title: finding.title }, target: seed ? `seed:${seed.id}` : null };
+  });
+  const seedsFound = [...new Set(matches.filter(m => m.target).map(m => m.target.slice(5)))].sort();
+  return { findings: findings.length, seedsFound, recall: Number((seedsFound.length / SEEDS.length).toFixed(3)), byCategory: {}, falsePositives: matches.filter(m => !m.target).length, quirksReportedAsBugs: [], quirksAsked: [], extrasFound: 0, matches };
 }
 
 function ask(prompt, schema) {

@@ -266,6 +266,23 @@ function localPatterns(files: ParsedFile[], asyncNames: Set<string>): RuleFindin
       const symbol = enclosing(node);
       findings.push({ rule, category, severity, file: file.file, line, symbol, title, detail, evidence: [{ path: file.file, line, note: node.getText(source).slice(0, 100) }], fingerprint: fingerprint(rule, file.file, symbol, node.getText(source)) });
     };
+    // Names a bare call can refer to: imports and this file's own function declarations.
+    const visibleHere = new Set<string>();
+    for (const statement of source.statements) {
+      if (ts.isImportDeclaration(statement)) {
+        const clause = statement.importClause;
+        if (clause?.name) visibleHere.add(clause.name.text);
+        if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) clause.namedBindings.elements.forEach(element => visibleHere.add(element.name.text));
+      }
+    }
+    const declare = (node: ts.Node): void => { if (ts.isFunctionDeclaration(node) && node.name) visibleHere.add(node.name.text); ts.forEachChild(node, declare); };
+    declare(source);
+    const shadowed = (node: ts.Node, name: string) => {
+      for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
+        if (ts.isFunctionLike(current) && current.parameters.some(parameter => ts.isIdentifier(parameter.name) && parameter.name.text === name)) return true;
+      }
+      return false;
+    };
     const visit = (node: ts.Node) => {
       // .sort((a, b) => a.x < b.x): a boolean is not a comparator.
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "sort") {
@@ -281,7 +298,10 @@ function localPatterns(files: ParsedFile[], asyncNames: Set<string>): RuleFindin
       if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
         const callee = node.expression.expression;
         const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
-        if (asyncNames.has(name)) add("unawaited-async", "logic", "medium", node, `\`${name}\` is async but its result is not awaited`, "The caller continues before it finishes, and a failure becomes an unhandled rejection.");
+        // A bare name must be the async function itself (imported or declared here), not a
+        // parameter that shares its name, such as a Promise's `resolve`.
+        const bound = !ts.isIdentifier(callee) || (visibleHere.has(name) && !shadowed(node, name));
+        if (bound && asyncNames.has(name)) add("unawaited-async", "logic", "medium", node, `\`${name}\` is async but its result is not awaited`, "The caller continues before it finishes, and a failure becomes an unhandled rejection.");
       }
       if (ts.isBinaryExpression(node)) {
         const text = node.getText(source);

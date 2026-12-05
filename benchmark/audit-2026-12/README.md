@@ -161,3 +161,17 @@ It recorded the owner's answers correctly.
 The first GraphWard pair asked all 8 questions again. In that run the log had recorded none of session 1's answers, because the answer check rejected them for two reasons. The agent had reworded the questions, and the quotes it passed were of the user's form picks, which the check looked for only in typed messages. Fixed: a question that names the finding's file counts, and a quote is also checked against form picks. A third problem appeared in the rerun: an answer given before the agent recorded its own finding was refused. Answers from up to an hour earlier now count.
 
 **Reading:** plain Claude Code already avoids asking again by reading the findings file it wrote, so the log alone does not cut questions on this fixture. GraphWard cost more ($0.92 for both sessions against $0.61). What only GraphWard does here: the model-free scan in CI, answers checked against the user's own picks, and proof by test.
+
+## Real project: Actual Budget sync server (2026-12-05)
+
+`packages/sync-server` of github.com/actualbudget/actual at tag `v26.1.0` has 127 source files. The answer key is the 9 security advisories fixed after that tag (`seeds-actual.mjs`); nothing is planted. Run it with `AUDIT_FIXTURE=actual AUDIT_SOURCE=<folder> node run.mjs prepare|one …`. A finding matches an advisory when it is in one of the advisory's files and its text names it. I checked every match by hand.
+
+| | Advisories found | Other findings | Cost, time |
+|---|---|---|---|
+| Model-free rules | 0/9 | 5, all noise (1 after the shadowed-name fix) | free, 0.2 s |
+| Plain Claude Code | 3/9: bank-sync without auth, sync IDOR, change-password | 25 | $0.78, 2 min |
+| GraphWard (`/graphward audit all`) | 7/9: adds path traversal, client_secret disclosure, disabled users' sessions, CORS allowlist prefix | 29 | $1.11, 4 min |
+
+**Caveat: the GraphWard arm never called the `audit` tool.** It read the code with Bash, as plain Claude Code did. Its higher recall therefore cannot be credited to GraphWard's tooling. With one run per arm, it is most likely run-to-run variance, plus a longer read. Neither arm found the secrets endpoint's missing admin check (GHSA-3f62) or the shared-user owner-only actions (GHSA-23vm).
+
+**Rules:** they found nothing real. Session checks in this code are applied per router with `app.use(validateSessionMiddleware)`, and only 5 of the 10 routers use it, which is below the 80% peer threshold. Four findings were noise: a Promise's `resolve` parameter matched the name of an async `resolve` loader hook. Bare names now count only when imported or declared in the file and not shadowed by a parameter.
