@@ -169,6 +169,12 @@ export class TypeScriptCompilerResolver {
   private program: any = null;
   private checker: any = null;
   private activeConfiguration?: string;
+  /**
+   * Files a rebuild was asked for but the program still does not contain, such as `.js` files
+   * under a tsconfig without `allowJs`. Rebuilding never loads them, so asking again only
+   * rebuilt the whole program per file: 299 JS migrations cost Outline's setup ~10 minutes.
+   */
+  private unloadable = new Set<string>();
 
   /**
    * `targetsOnly`: root the program at the analysed files instead of every file the tsconfig
@@ -234,10 +240,11 @@ export class TypeScriptCompilerResolver {
     };
 
     const configuration = primaryConfig?.configPath ?? "default";
-    if (this.activeConfiguration !== configuration) { this.program = null; this.checker = null; this.activeConfiguration = configuration; }
+    if (this.activeConfiguration !== configuration) { this.program = null; this.checker = null; this.activeConfiguration = configuration; this.unloadable.clear(); }
+    const loaded = (abs: string) => this.unloadable.has(abs) || this.program.getSourceFile(abs);
     // Already in the program: nothing to build. (Building the root set below is O(files) and ran
     // for every analysed file.)
-    if (this.program && (!targetFiles || targetFiles.every(f => this.program.getSourceFile(path.resolve(this.projectRoot, f))))) return this.program;
+    if (this.program && (!targetFiles || targetFiles.every(f => loaded(path.resolve(this.projectRoot, f))))) return this.program;
     const configFiles = primaryConfig?.fileNames ?? [];
     const rootSet = new Set<string>(this.targetsOnly && targetFiles?.length ? [] : configFiles.map((f: string) => path.resolve(this.projectRoot, f)));
     if (targetFiles) {
@@ -257,7 +264,7 @@ export class TypeScriptCompilerResolver {
     } else if (this.program && targetFiles && targetFiles.length > 0) {
       const missing = targetFiles
         .map((f) => path.resolve(this.projectRoot, f))
-        .filter((abs) => !this.program.getSourceFile(abs));
+        .filter((abs) => !loaded(abs));
       if (missing.length > 0) {
         const existingRoots = this.program.getRootFileNames();
         this.program = this.ts.createProgram({
@@ -269,6 +276,7 @@ export class TypeScriptCompilerResolver {
         this.checker = this.program.getTypeChecker();
       }
     }
+    if (this.program) for (const f of targetFiles ?? []) { const abs = path.resolve(this.projectRoot, f); if (!this.program.getSourceFile(abs)) this.unloadable.add(abs); }
 
     return this.program;
   }
