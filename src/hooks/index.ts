@@ -1008,8 +1008,18 @@ async function startSessionForAsk(root: string, request: string, asked: unknown)
   const resumed = session.nodes.length > 0; // the same request was started before: hand over its next round
   const own = (Array.isArray(asked) ? asked : []).flatMap((item): import("../spec/session.js").CandidateQuestion[] => {
     const question = typeof item?.question === "string" ? item.question.trim() : "";
-    const options = (Array.isArray(item?.options) ? item.options : []).map((option: unknown) => typeof option === "string" ? option : (option as { label?: unknown })?.label).filter((label: unknown): label is string => typeof label === "string" && label.trim().length > 0).slice(0, 4);
-    return question && options.length >= 2 ? [{ category: "behaviour", kind: "decision", question, options }] : [];
+    // Keep the agent's labels and descriptions as given ("label — description" is how session options
+    // carry both); its "(Recommended)" marks the recommended option instead of staying in the label.
+    let recommended: number | undefined;
+    const options = (Array.isArray(item?.options) ? item.options : []).flatMap((option: unknown) => {
+      const raw = typeof option === "string" ? { label: option } : option as { label?: unknown; description?: unknown };
+      if (typeof raw?.label !== "string" || !raw.label.trim()) return [];
+      const label = raw.label.replace(/\s*\(recommended\)\s*$/i, "").replace(/\s+[—–-]\s+|:\s+/g, ", ").trim();
+      const description = typeof raw.description === "string" ? raw.description.trim() : "";
+      return [{ text: description ? `${label} — ${description}` : label, recommended: label !== raw.label.trim() }];
+    }).slice(0, 4);
+    options.forEach((option: { recommended: boolean }, index: number) => { if (option.recommended && recommended === undefined) recommended = index; });
+    return question && options.length >= 2 ? [{ category: "behaviour", kind: "decision", question, options: options.map((option: { text: string }) => option.text), ...(recommended !== undefined ? { recommended } : {}) }] : [];
   });
   let suggested: import("../spec/session.js").CandidateQuestion[] = [];
   if (!resumed) try {
@@ -1029,7 +1039,10 @@ async function startSessionForAsk(root: string, request: string, asked: unknown)
   }
   const step = spec.nextStep(current);
   if (!step.ask.length) return undefined;
-  const round = step.ask.map(question => `- ${question.question} Options: ${question.options.map(option => option.label).join(" | ")}`).join("\n");
+  const round = step.ask.map(question => `- ${question.question} Options: ${question.options.map(option => {
+    const label = option.label.replace(/ \(Recommended\)$/, "");
+    return option.description && !option.description.startsWith(label) ? `${option.label} (${option.description})` : option.label;
+  }).join(" | ")}`).join("\n");
   return [
     resumed
       ? `GraphWard resumed spec session "${session.slug}" for this request and added your questions. Ask this round instead, in one AskUserQuestion call, as given:`
@@ -1052,6 +1065,9 @@ async function askReminder(root: string, input: HookInput): Promise<string | und
   if (!pending || pending.asked) return undefined;
   await writeState(root, input, { ...state, specPending: { ...pending, asked: true } });
   if (await specSessionSince(root, pending.at)) return undefined;
+  // A host still running an MCP server from before spec_session cannot follow the send-back: let it ask.
+  const { specSessionAvailable } = await import("../mcp/presence.js");
+  if (!await specSessionAvailable(root)) return undefined;
   // Round 4 of the benchmark: agents sent back with directions simply asked again, so the
   // session never started. The hook starts it here and hands over the round to ask instead.
   const started = pending.request ? await startSessionForAsk(root, pending.request, input.tool_input?.questions).catch(() => undefined) : undefined;
@@ -1719,6 +1735,10 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
               const files = [...new Set((pack?.pointers ?? []).map(pointer => pointer.path))];
               const contract = await contractQuestions(root, promptText, files, { always: true }).catch(() => []);
               if (contract.length) guidance += `\nThe request leaves these open; include them in the session unless the user already answered them:\n${contract.map(question => `- ${question.question} Options: ${(question.options ?? []).join(" | ")}`).join("\n")}`;
+            }
+            if ((triage.lane === "spec" || triage.lane === "clarify") && guidance) {
+              const { specSessionAvailable } = await import("../mcp/presence.js");
+              if (!await specSessionAvailable(root)) guidance += "\nIf this session has no spec_session tool (its GraphWard server predates it), ask these decisions directly in one AskUserQuestion call instead, then build from the user's answers.";
             }
             // Remembered so the first edit can point out that the questions were skipped.
             if (input.session_id) {

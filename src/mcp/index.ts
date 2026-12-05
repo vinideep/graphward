@@ -668,5 +668,7 @@ export async function startMcpServer(projectRoot: string): Promise<void> {
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  const { recordServerPresence } = await import("./presence.js");
+  await recordServerPresence(projectRoot, await packageVersion()).catch(() => undefined);
 }
 import { toCanonicalPath } from "../providers/workspace.js";

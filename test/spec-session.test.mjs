@@ -186,12 +186,19 @@ test('asking without a spec session is sent back once, and the spec note carries
   assert.match(note, /do not edit files yet/);
   assert.match(note, /What exactly does it print on success/);
   assert.match(note, /What happens on bad input/);
-  const ask = () => runHook('pre-tool-use', root, { session_id: 'a1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Edit by id?', options: [{ label: 'Yes' }, { label: 'No' }] }] } }, 'claude-code');
+  // No live GraphWard MCP server with spec_session (a host still on an older server): asking goes through.
+  assert.match(note, /no spec_session tool/);
+  await runHook('user-prompt-submit', root, { session_id: 'a4', prompt: 'Add a way to archive a claim.', cwd: root }, 'claude-code');
+  assert.doesNotMatch((await runHook('pre-tool-use', root, { session_id: 'a4', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Soft archive?', options: [{ label: 'Yes' }, { label: 'No' }] }] } }, 'claude-code')).stdout ?? '', /deny/);
+  const { recordServerPresence } = await import('../dist/mcp/presence.js');
+  await recordServerPresence(root, 'test');
+  const ask = () => runHook('pre-tool-use', root, { session_id: 'a1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Edit by id?', options: [{ label: 'Yes, by id (Recommended)', description: 'Like the remove command' }, { label: 'No' }] }] } }, 'claude-code');
   const first = JSON.parse((await ask()).stdout).hookSpecificOutput;
   assert.equal(first.permissionDecision, 'deny');
   // The hook starts the session itself: the agent's question plus the contract ones, as one round.
   assert.match(first.permissionDecisionReason, /started spec session "([^"]+)"/);
-  assert.match(first.permissionDecisionReason, /Edit by id\? Options: Yes \| No/);
+  // The agent's labels and descriptions arrive as given; its "(Recommended)" stays on its option.
+  assert.match(first.permissionDecisionReason, /Edit by id\? Options: Yes, by id \(Recommended\) \(Like the remove command\) \| No/);
   assert.match(first.permissionDecisionReason, /What exactly does it print on success/);
   const slug = first.permissionDecisionReason.match(/started spec session "([^"]+)"/)[1];
   const session = await loadSession(root, slug);

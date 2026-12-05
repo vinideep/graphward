@@ -295,7 +295,10 @@ function ask(node: DecisionNode): AskQuestion {
     options: order.map(index => {
       const text = node.options[index];
       const [label, ...rest] = text.split(/\s+[—–-]\s+|:\s+/);
-      const short = label.split(/\s+/).slice(0, 5).join(" ");
+      // The session's own options are sentences cut to a short label; a label the agent wrote (up to
+      // 8 words, e.g. "Opus analyse, Sonnet code, Haiku search") is kept as it is.
+      const words = label.split(/\s+/);
+      const short = (words.length > 8 ? words.slice(0, 5) : words).join(" ");
       return { label: `${short}${index === node.recommended ? " (Recommended)" : ""}`, description: (rest.join(" — ") || text).slice(0, 300) };
     }),
     multiSelect: false,
