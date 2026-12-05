@@ -305,13 +305,53 @@ test('audit leads: rule findings are handed to the slice that owns the file, gro
   assert.ok(lead);
   const note = auditNote(scan);
   assert.match(note, /Rule leads: \d+ pattern matches, often false alarms/);
-  assert.match(note, /Steps:[\s\S]*phase: "verify"[\s\S]*Do this before reporting/);
+  assert.match(note, /Steps \(do not check the leads yourself first[\s\S]*1\. `audit` plan[\s\S]*2\. Ask[\s\S]*phase: "verify"[\s\S]*before the next round and before reporting/);
+  assert.doesNotMatch(note.slice(0, note.indexOf('Steps')), /ask them in ONE AskUserQuestion call with these options, then/, 'lead questions wait for the first review round');
   const review = await planAudit(root, await auditScope(root, 'all'), 'review');
   const owners = review.tasks.filter(task => task.prompt.includes(lead.id));
   assert.equal(owners.length, 1, 'each lead goes to exactly one slice');
   assert.match(owners[0].prompt, /Rule leads in your files[\s\S]*do not copy them as findings/);
   const verify = await planAudit(root, await auditScope(root, 'all'), 'verify');
   assert.ok(!verify.tasks.some(task => task.prompt.includes(lead.id)), 'an unchecked rule lead is not proven');
+});
+
+test('audit plan rounds: riskiest routes first, files remembered, sized to the budget', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-audit-rounds-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (file, content) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), content); };
+  await write('package.json', '{"type":"module"}\n');
+  const { GW_CONFIG_PATH } = await import('../dist/config/index.js');
+  await write(GW_CONFIG_PATH, JSON.stringify({ audit: { parallel: 2 } }));
+  for (let index = 0; index < 15; index += 1) {
+    await write(`src/r${index}.js`, ['import express from "express";', 'const app = express();', `app.get("/page${index}", (req, res) => res.send("hi"));`, `app.post("/items${index}/:id/delete", (req, res) => { db.remove(req.params.id); res.send("ok"); });`, 'export { app };', ''].join('\n'));
+  }
+  const body = Array.from({ length: 20 }, (_, index) => `  total += price * ${index}; // refund discount balance`).join('\n');
+  await write('src/billing/payments.js', `export function charge(price) {\n  let total = 0;\n${body}\n  return total;\n}\n`);
+  const { planAudit, auditScope, markReviewed, inventoryFor } = await import('../dist/audit/index.js');
+  const scope = await auditScope(root, 'all');
+  const first = await planAudit(root, scope, 'review');
+  assert.equal(first.tasks.length, 2);
+  assert.deepEqual(first.round, { routes: 24, files: 1, remainingRoutes: 6, remainingFiles: 0 }, '12 routes per task; the rest wait');
+  const prompts = first.tasks.map(task => task.prompt).join('\n');
+  for (let index = 0; index < 15; index += 1) assert.match(prompts, new RegExp(`POST /items${index}/:id/delete`), 'deletes taking ids come first');
+  assert.match(first.next, /phase: "verify"\} to prove this round's findings before reviewing more[\s\S]*6 route\(s\)/);
+  assert.match(prompts, /mark them with `audit` action reviewed, routes: the file paths above/);
+  // Mark this round reviewed (routes and the risky file): the next round holds only what is left.
+  const routes = await inventoryFor(root, scope.files);
+  const keys = [...prompts.matchAll(/^- (src\/r\d+\.js (?:GET|POST) \S+) \(line/gm)].map(match => match[1]);
+  await markReviewed(root, [...keys, 'src/billing/payments.js'], routes);
+  await assert.rejects(markReviewed(root, ['src/missing.js'], routes), /No route or file/);
+  const second = await planAudit(root, scope, 'review');
+  assert.deepEqual(second.round, { routes: 6, files: 0, remainingRoutes: 0, remainingFiles: 0 });
+  assert.doesNotMatch(second.tasks.map(task => task.prompt).join('\n'), /payments\.js/, 'a reviewed file is not handed out again');
+  await write('src/billing/payments.js', 'export const changed = true;\n' + (await import('node:fs')).readFileSync(path.join(root, 'src/billing/payments.js'), 'utf8'));
+  assert.match((await planAudit(root, scope, 'review')).tasks.map(task => task.prompt).join('\n'), /payments\.js/, 'a changed file is reviewed again');
+  // Budget: half is kept for proof; too little for one task means report now.
+  assert.equal((await planAudit(root, scope, 'review', 1)).tasks.length, 1);
+  const broke = await planAudit(root, scope, 'review', 0.5);
+  assert.equal(broke.tasks.length, 0);
+  assert.match(broke.next, /too small for another task\. Report now/);
+  assert.equal(broke.budget, 0.5);
 });
 
 test('noise cuts: dev scripts, server config in HTML, and membership removals', async t => {

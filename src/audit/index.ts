@@ -92,7 +92,7 @@ export function auditNote(scan: AuditScan, limit = 25): string {
   }
   if (!scan.active.length) lines.push("The rules found nothing in this area.");
   if (scan.toAsk.length) {
-    lines.push("These may be deliberate; ask them in ONE AskUserQuestion call with these options, then record each choice with `audit` answer:");
+    lines.push("These leads may be deliberate. Ask them at step 2, after the first review round, skipping any a review task dismissed; in ONE AskUserQuestion call with these options, then record each choice with `audit` answer:");
     lines.push(`Options: ${scan.toAsk[0].options.join(" | ")}`);
     for (const item of scan.toAsk.slice(0, 4)) lines.push(`- ${item.id}: ${item.question}`);
   }
@@ -104,10 +104,11 @@ export function auditNote(scan: AuditScan, limit = 25): string {
     if (open.length > 15) lines.push(`- ...and ${open.length - 15} more.`);
   }
   lines.push(
-    "Steps:",
-    "1. `audit` plan: review tasks for the routes and the riskiest files, each with a model. Start them all in one message as foreground subagents with each task's model and its prompt unchanged; on a host without subagents, do them yourself in order.",
-    "2. Ask the user the questions the tasks recorded, in ONE AskUserQuestion call; record each answer.",
-    "3. `audit` plan {phase: \"verify\"}: run those tasks to prove the findings with failing tests, or dismiss what they show is safe. Do this before reporting.",
+    "Steps (do not check the leads yourself first; the review tasks do):",
+    "1. `audit` plan (pass budget: the USD you have left, when your host shows a cap): one round of review tasks for the riskiest routes and files, each with a model. Start them all in one message as foreground subagents with each task's model and its prompt unchanged; on a host without subagents, do them yourself in order.",
+    "2. Ask the user the questions still open, from the tasks and the leads above, in ONE AskUserQuestion call; record each answer.",
+    "3. `audit` plan {phase: \"verify\"}: prove this round's findings with failing tests, or dismiss what the tasks show is safe. Do this before the next round and before reporting.",
+    "Repeat 1-3 for the next round while budget is left; plan says how many routes and files wait.",
     "4. `audit` plan {phase: \"search\"}: look for repeats of each proven bug.",
     "5. Report the findings by severity; fix only what the user picks.",
   );

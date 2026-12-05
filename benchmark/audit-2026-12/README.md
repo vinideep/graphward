@@ -237,3 +237,22 @@ This is the test the overfitting caveat asked for. [Outline](https://github.com/
 - The rules' leads took up the GraphWard arm's attention: half its findings came from them, and none of those matched an advisory.
 
 **Cost note:** in stream-json mode, `claude` repeats the init event on every user turn of the same session, and `total_cost_usd` is cumulative. The runner treated each init as a new process and added the totals, so multi-turn runs were over-counted (Outline GraphWard r2: $5.85 reported, $3.11 real; Actual GraphWard: $2.56 reported, $1.81 real). `runMetrics(events, { oneProcess: true })` fixes it for this runner. The A/B runner, which starts a new process per `--resume`, is unchanged.
+
+### Re-measure after the fixes (dd86acd + fast setup, 2026-12-05)
+
+Same key, same $3.50 cap, same Sonnet main model. Both arms were prepared again with the current build (setup 20.5 s). The plain runs above were not repeated.
+
+| Arm | Real advisories found (hand-checked) | Findings | Cost, time |
+|---|---|---|---|
+| GraphWard v2 r1 | 5/33: f28f (Azure tenant/email takeover), 27h6 (GitLab webhook across teams), fjc7 (relationships.list), 4x5j (suggestions.mention to guests), 3jwc (attachment preset; same finding credited in v1) | 20 | $3.06, 6 min |
+| GraphWard v2 r2 | 0/33 (px83 partial: it found the share-subscribe resend window but not the per-IP limit bypass) | 17 | $1.79, 6 min |
+
+Grader false matches rejected by hand: w8vg (both runs; "auth.delete rotates the JWT secret" is not the logout/websocket advisory) and x4w3 (promote/demote is not the update_role existence leak).
+
+**What the fixes changed:**
+- r1 followed the flow: `plan`, then 4 Sonnet subagents in the foreground with the prompts unchanged. The subagents recorded through the `audit` tool themselves (14 records, 23 cited dismissals, 4 `reviewed`). No stall.
+- r2 called `plan` and then refused it: "Running four subagents on that would use up the $3.50 budget, so I'll review the highest-risk leads and routes myself". It reviewed 69 of 264 routes inline and found nothing in the key.
+- **Neither run reached verify or search.** r1 ran out of budget after review ($0.45 left) and said so. Nothing was proven.
+- Both main agents answered the rule leads first (17 and 10 `answer` calls) before calling `plan`, which spent early budget on leads that matched no advisory.
+
+**Reading:** with the subagents working, a run finds 5 of 33 against plain Claude Code's 1–2, and its findings carry checked dismissals. But one run in two skipped the subagents and found 0. Across four GraphWard runs the results are 0, 3, 5, 0. The fixed flow helps when the agent follows it. The open problems are that the flow does not fit a $3.50 budget on a 264-route project, so the agent either drops the subagents or skips verify, and that the leads are handled before the review.

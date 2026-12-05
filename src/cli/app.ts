@@ -1100,7 +1100,7 @@ export async function main(): Promise<void> {
         if (!rest[0]) throw new Error("Usage: graphward audit record '<finding JSON: category, severity, file, line, title, example?, fix?, ask?>'");
         result = await audit.recordFinding(options.root, JSON.parse(rest[0]) as import("../audit/index.js").ModelFinding);
       } else if (action === "reviewed") {
-        if (!rest.length) throw new Error("Usage: graphward audit reviewed '<route key>' ['<route key>' ...]");
+        if (!rest.length) throw new Error("Usage: graphward audit reviewed '<route key or file>' ['<route key or file>' ...]");
         const scope = await audit.auditScope(options.root, "all");
         result = await audit.markReviewed(options.root, rest, await audit.inventoryFor(options.root, scope.files));
       } else if (action === "prove") {

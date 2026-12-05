@@ -55,6 +55,8 @@ interface Store {
   findings: Finding[];
   /** Routes the agent reviewed, by key, with the hash of the route's code then. */
   reviewed?: Record<string, { hash: string; at: string }>;
+  /** Non-route files a review task read in full, with the hash of the file then. */
+  reviewedFiles?: Record<string, { hash: string; at: string }>;
 }
 
 async function load(root: string): Promise<Store> {
@@ -285,9 +287,27 @@ export async function routeCoverage(root: string, routes: RouteEntry[]): Promise
   return routes.map(route => ({ ...route, reviewed: store.reviewed?.[route.key]?.hash === route.hash }));
 }
 
+const fileHash = async (root: string, file: string): Promise<string | undefined> => {
+  const { createHash } = await import("node:crypto");
+  const text = await readFile(path.join(root, file), "utf8").catch(() => undefined);
+  return text === undefined ? undefined : createHash("sha1").update(text).digest("hex").slice(0, 16);
+};
+
+/** The files among `files` that a review task read and that have not changed since. */
+export async function reviewedFiles(root: string, files: string[]): Promise<Set<string>> {
+  const store = await load(root);
+  const done = new Set<string>();
+  for (const file of files) {
+    const seen = store.reviewedFiles?.[file];
+    if (seen && seen.hash === await fileHash(root, file)) done.add(file);
+  }
+  return done;
+}
+
 /**
  * Mark routes reviewed. `names` are keys (`src/app.ts POST /x`) or `METHOD /path` when that is
- * unique. Unknown names are refused, so a typo does not count as coverage.
+ * unique, or the path of a non-route file a review task read in full. Unknown names are refused,
+ * so a typo does not count as coverage.
  */
 export async function markReviewed(root: string, names: string[], routes: RouteEntry[]): Promise<{ marked: string[]; remaining: number }> {
   const store = await load(root);
@@ -295,7 +315,15 @@ export async function markReviewed(root: string, names: string[], routes: RouteE
   for (const name of names) {
     const wanted = name.trim();
     const matches = routes.filter(route => route.key === wanted || route.route === wanted || `${route.file}:${route.line}` === wanted);
-    if (matches.length !== 1) throw new Error(matches.length ? `"${wanted}" names ${matches.length} routes; use the full key, e.g. "${matches[0].key}".` : `No route "${wanted}". Use a key from the route checklist.`);
+    if (!matches.length && !/\s/.test(wanted)) {
+      const hash = await fileHash(root, wanted);
+      if (hash) {
+        store.reviewedFiles = { ...store.reviewedFiles, [wanted]: { hash, at: now() } };
+        marked.push(wanted);
+        continue;
+      }
+    }
+    if (matches.length !== 1) throw new Error(matches.length ? `"${wanted}" names ${matches.length} routes; use the full key, e.g. "${matches[0].key}".` : `No route or file "${wanted}". Use a key from the route checklist or a file path from your task.`);
     store.reviewed = { ...store.reviewed, [matches[0].key]: { hash: matches[0].hash, at: now() } };
     marked.push(matches[0].key);
   }

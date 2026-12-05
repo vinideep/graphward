@@ -400,14 +400,15 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
       additionalProperties: false,
       properties: {
         root: rootProperty,
-        action: { type: "string", enum: ["scan", "plan", "record", "answer", "dismiss", "prove", "list", "routes", "reviewed"], description: "scan {area?} · plan {phase?, area?} · record {finding} · answer {id, verdict, reason?, question?, quote?} · dismiss {id, reason, cite} · prove {id, test, command?} · list {status?} · routes {area?} · reviewed {routes, area?}" },
-        phase: { type: "string", enum: ["review", "verify", "search"], description: "plan: review (routes and risky files, default), verify (prove findings), search (repeats of proven bugs)." },
+        action: { type: "string", enum: ["scan", "plan", "record", "answer", "dismiss", "prove", "list", "routes", "reviewed"], description: "scan {area?} · plan {phase?, area?, budget?} · record {finding} · answer {id, verdict, reason?, question?, quote?} · dismiss {id, reason, cite} · prove {id, test, command?} · list {status?} · routes {area?} · reviewed {routes, area?}" },
+        phase: { type: "string", enum: ["review", "verify", "search"], description: "plan: review (the next round of routes and risky files, riskiest first; default), verify (prove findings), search (repeats of proven bugs)." },
+        budget: { type: "number", description: "plan: the USD you have left, when your host shows a spending cap. Rounds are sized to it and half is kept for proving what a review round finds." },
         area: { type: "string", description: "scan: a folder or file prefix, \"all\", or empty for the files changed on this branch." },
         id: { type: "string", description: "Finding id, e.g. FND-0003." },
         verdict: { type: "string", enum: ["bug", "intended", "external", "unsure"], description: "answer: the user's verdict. external = another system relies on it." },
         reason: { type: "string", description: "answer: the user's reason (why it is intended, which system relies on it). dismiss: what in the code makes it safe." },
         cite: { type: "string", description: "dismiss: file:line of the code that makes the finding safe. Findings that ask for intent cannot be dismissed; ask the user." },
-        routes: { type: "array", items: { type: "string" }, description: "reviewed: route keys from the checklist (\"src/app.ts POST /x\")." },
+        routes: { type: "array", items: { type: "string" }, description: "reviewed: route keys from the checklist (\"src/app.ts POST /x\") or paths of files a review task read in full." },
         question: { type: "string", description: "answer: the question as you asked it, if you reworded it." },
         quote: { type: "string", description: "answer: the user's exact words, when they answered in chat rather than through AskUserQuestion." },
         test: { type: "string", description: "prove: project-relative test file." },
@@ -438,13 +439,14 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
             findings: scan.active.map(brief), remembered: scan.remembered, reopened: scan.reopened, gone: scan.gone,
             askNext: scan.toAsk.slice(0, 4),
             next: scan.toAsk.length
-              ? "Read each finding's code first. Dismiss (reason plus cite file:line) only findings without a question that the code shows are safe; findings with a question go to the user. Ask the askNext questions in ONE AskUserQuestion call (options as given), then record each choice with answer. Then call plan and run its review tasks (foreground subagents with each task's model and its prompt unchanged, or yourself in order); they review every route in routeChecklist, check the rule leads, record problems and mark routes reviewed. Then plan {phase: verify} before you report."
-              : "Rule findings are leads, often false alarms: read each one's code before reporting it. Call plan and run its review tasks (foreground subagents with each task's model and its prompt unchanged, or yourself in order), then plan {phase: verify} before you report.",
+              ? "Rule findings are leads, often false alarms: do not check, answer or dismiss them yourself first, the review tasks check the leads in their files. Call plan now (with budget: the USD you have left, when your host shows a cap) and run its review tasks (foreground subagents with each task's model and its prompt unchanged, or yourself in order). After that round, ask the askNext questions still open, together with the tasks' questions, in ONE AskUserQuestion call (options as given) and record each choice with answer. Then plan {phase: verify} before the next round and before you report."
+              : "Rule findings are leads, often false alarms: the review tasks check them. Call plan now (with budget: the USD you have left, when your host shows a cap) and run its review tasks (foreground subagents with each task's model and its prompt unchanged, or yourself in order), then plan {phase: verify} before the next round and before you report.",
           };
         }
         case "plan": {
           const scope = await audit.auditScope(root, args.area as string | undefined ?? "all");
-          return audit.planAudit(root, scope, (args.phase as import("../audit/index.js").AuditPhase | undefined) ?? "review");
+          const budget = typeof args.budget === "number" && args.budget >= 0 ? args.budget : undefined;
+          return audit.planAudit(root, scope, (args.phase as import("../audit/index.js").AuditPhase | undefined) ?? "review", budget);
         }
         case "record": return audit.recordFinding(root, args.finding as import("../audit/index.js").ModelFinding);
         case "answer": return audit.answerFinding(root, need("id"), need("verdict") as import("../audit/index.js").Verdict, { reason: args.reason as string | undefined, question: args.question as string | undefined, quote: args.quote as string | undefined });
