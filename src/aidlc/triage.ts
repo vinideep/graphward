@@ -126,6 +126,8 @@ export function explicitFeature(prompt: string): string | undefined {
 }
 
 export function triageRequest(prompt: string, pointers: TriagePointer[] = [], options: TriageOptions = {}): Triage {
+  // `/graphward audit …` reads and reports; its own intent questions go through the audit tool.
+  if (/^\s*\/(?:graphward:)?graphward\s+audit\b/i.test(prompt)) return { anchors: [], vague: [], questions: [], trivial: false, lane: "answer", reasons: ["audit request (/graphward audit): no change is asked for"] };
   const explicit = explicitFeature(prompt);
   if (explicit !== undefined && options.gateOff) {
     return { anchors: [], vague: [], questions: [], trivial: false, lane: "spec", kind: "feature", concrete: false, reasons: ["the user asked to specify this feature first (/graphward feature)"] };

@@ -144,6 +144,7 @@ test('/graphward feature forces the spec lane, whatever the wording', () => {
   assert.equal(triageRequest('/graphward:graphward feature: export claims', [], options).lane, 'spec');
   assert.equal(triageRequest('Update the version in package.json to 2.0.0', [], options).lane, 'direct', 'without the command the same request is a plain change');
   assert.equal(triageRequest('/graphward feature', [], options).lane === 'spec', false, 'the bare command with no request is not forced');
+  assert.equal(triageRequest('/graphward audit src/billing', [], options).lane, 'answer', 'an audit changes nothing, so no spec session');
 });
 
 test('a wish or "can you add…" later in a real request reaches the spec lane (jrnl-style wording)', () => {

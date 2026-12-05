@@ -392,6 +392,63 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
   });
 
   registry.register({
+    name: "audit",
+    description: "Find logic, business-logic and security problems in existing code, and keep the answers. scan runs model-free rules (a route without the permission check its siblings make, a lookup without the tenant filter, an event nobody listens for, a constant that drifted from config, unawaited async calls, unescaped HTML, shell injection, hard-coded secrets) and merges them into .graphward/findings/: findings the user already answered for unchanged code are not raised again. Findings with a question need the user's intent before they count as bugs. record adds a finding from your own reading (file:line checked); answer records the user's verdict (checked against what they said); dismiss drops a rule finding with the reason; prove runs a test that must fail while the bug exists (confirmed) and pass after a fix (fixed); list shows the log.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      additionalProperties: false,
+      properties: {
+        root: rootProperty,
+        action: { type: "string", enum: ["scan", "record", "answer", "dismiss", "prove", "list"], description: "scan {area?} · record {finding} · answer {id, verdict, reason?, question?, quote?} · dismiss {id, reason} · prove {id, test, command?} · list {status?}" },
+        area: { type: "string", description: "scan: a folder or file prefix, \"all\", or empty for the files changed on this branch." },
+        id: { type: "string", description: "Finding id, e.g. FND-0003." },
+        verdict: { type: "string", enum: ["bug", "intended", "external", "unsure"], description: "answer: the user's verdict. external = another system relies on it." },
+        reason: { type: "string", description: "answer: the user's reason (why it is intended, which system relies on it). dismiss: what in the code makes it safe." },
+        question: { type: "string", description: "answer: the question as you asked it, if you reworded it." },
+        quote: { type: "string", description: "answer: the user's exact words, when they answered in chat rather than through AskUserQuestion." },
+        test: { type: "string", description: "prove: project-relative test file." },
+        command: { type: "string", description: "prove: command that runs the test (default: node --test <test>)." },
+        status: { type: "string", enum: ["open", "confirmed", "intended", "external", "fixed", "dismissed"] },
+        finding: {
+          type: "object", additionalProperties: false, required: ["category", "severity", "file", "line", "title"],
+          properties: {
+            category: { type: "string", enum: ["logic", "business", "security"] }, severity: { type: "string", enum: ["high", "medium", "low"] },
+            file: { type: "string" }, line: { type: "number" }, symbol: { type: "string" }, title: { type: "string" },
+            detail: { type: "string" }, example: { type: "string", description: "input, actual result, expected result" }, fix: { type: "string" },
+            ask: { type: "string", description: "The intent question, when the behaviour might be on purpose or relied on elsewhere." },
+          },
+        },
+      },
+    },
+    handler: async (args) => {
+      const root = rootOf(args, projectRoot);
+      const audit = await import("../audit/index.js");
+      const need = (key: string) => { const value = args[key]; if (typeof value !== "string" || !value.trim()) throw new Error(`Action "${args.action}" needs ${key}.`); return value; };
+      switch (args.action) {
+        case "scan": {
+          const scan = await audit.scanArea(root, args.area as string | undefined);
+          const brief = (finding: import("../audit/index.js").Finding) => ({ id: finding.id, status: finding.status, severity: finding.severity, category: finding.category, where: `${finding.file}:${finding.line}`, title: finding.title, ...(finding.ask && finding.status === "open" ? { needsIntent: true } : {}), ...(finding.previousAnswer ? { previousAnswer: finding.previousAnswer } : {}) });
+          return {
+            area: scan.area, files: scan.files, ms: scan.ms,
+            findings: scan.active.map(brief), remembered: scan.remembered, reopened: scan.reopened, gone: scan.gone,
+            askNext: scan.toAsk.slice(0, 4),
+            next: scan.toAsk.length
+              ? "Read each finding's code first; dismiss with a reason any that the code shows are safe. Ask the askNext questions in ONE AskUserQuestion call (options as given), then record each choice with answer. Then read the riskiest code in the area for problems rules cannot see (wrong business rules, calculations, missing checks) and record them."
+              : "Read each finding's code; dismiss with a reason any the code shows are safe. Then read the riskiest code in the area for problems rules cannot see and record them.",
+          };
+        }
+        case "record": return audit.recordFinding(root, args.finding as import("../audit/index.js").ModelFinding);
+        case "answer": return audit.answerFinding(root, need("id"), need("verdict") as import("../audit/index.js").Verdict, { reason: args.reason as string | undefined, question: args.question as string | undefined, quote: args.quote as string | undefined });
+        case "dismiss": return audit.dismissFinding(root, need("id"), need("reason"));
+        case "prove": return audit.proveFinding(root, need("id"), need("test"), args.command as string | undefined);
+        case "list": return { findings: await audit.listFindings(root, args.status as import("../audit/index.js").Status | undefined) };
+        default: throw new Error(`Unknown audit action ${String(args.action)}.`);
+      }
+    },
+  });
+
+  registry.register({
     name: "check_aidlc_gate",
     description: "AI-DLC Lifecycle Gate Checker: Programmatically validates whether the repository satisfies objective criteria to exit the current phase (discovery, inception, construction, operations).",
     inputSchema: {

@@ -15,9 +15,9 @@ export { createPromptOverwrite };
 import type { ProviderName } from "../providers/types.js";
 import type { ProviderPolicy } from "../config/index.js";
 
-type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources";
+type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources" | "audit";
 
-const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources"];
+const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources", "audit"];
 
 interface Options {
   command: Command;
@@ -82,6 +82,7 @@ Usage:
   graphward status          Check that GraphWard is healthy and its knowledge is current
   graphward update          Refresh the agent integration and the code graph
   graphward verify          Run the tests affected by your changes (--full for everything)
+  graphward audit [area]    Find logic, business and security problems without a model (CI)
   graphward uninstall       Remove GraphWard from this project
 
 Options:
@@ -409,7 +410,7 @@ function parseArgs(args: string[]): Options {
       providerName = arg;
     } else if (!target) {
       target = arg;
-      if (command === "aidlc" || command === "experiment" || command === "ask" || command === "guard" || command === "impact" || command === "who-calls") {
+      if (command === "aidlc" || command === "experiment" || command === "ask" || command === "guard" || command === "impact" || command === "who-calls" || command === "audit") {
         positionals.push(arg);
       }
     } else {
@@ -418,7 +419,7 @@ function parseArgs(args: string[]): Options {
     }
   }
   // For commands whose positionals are a payload (not a path), the root is cwd.
-  const positionalIsPayload = command === "impact" || command === "who-calls" || command === "preflight" || command === "ask" || command === "guard" || command === "aidlc";
+  const positionalIsPayload = command === "impact" || command === "who-calls" || command === "preflight" || command === "ask" || command === "guard" || command === "aidlc" || command === "audit";
   return {
     command,
     root: path.resolve(positionalIsPayload ? process.cwd() : (target ?? process.cwd())),
@@ -1084,6 +1085,25 @@ export async function main(): Promise<void> {
         output.write("  No dependents found (or no graph — run `map` first).\n");
       }
     }
+    if (readline) readline.close();
+    return;
+  }
+
+  if (options.command === "audit") {
+    // Model-free audit for CI: rules plus the findings log; exits 1 while a high-severity finding is open.
+    const { scanArea } = await import("../audit/index.js");
+    const scan = await scanArea(options.root, options.positionals[0]);
+    const blocking = scan.active.filter(finding => finding.severity === "high" && (finding.status === "open" || finding.status === "confirmed"));
+    if (options.json) {
+      output.write(`${JSON.stringify(scan, null, 2)}\n`);
+    } else {
+      output.write(`GraphWard audit: ${scan.area}, ${scan.files} file(s), ${scan.ms} ms\n`);
+      for (const finding of scan.active) output.write(`  ${finding.id}  ${finding.severity.padEnd(6)} ${finding.status.padEnd(9)} ${finding.file}:${finding.line}  ${finding.title}${finding.ask && finding.status === "open" ? "  [needs your intent]" : ""}\n`);
+      if (scan.remembered.length) output.write(`  ${scan.remembered.length} earlier answer(s) still apply (not raised again).\n`);
+      if (!scan.active.length) output.write("  No findings.\n");
+      output.write(`Findings log: .graphward/findings/README.md\n`);
+    }
+    if (blocking.length) process.exitCode = 1;
     if (readline) readline.close();
     return;
   }
