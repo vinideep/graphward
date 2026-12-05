@@ -292,7 +292,7 @@ async function session({ scratch, id, arm, rep, dir, mcpPath, prompt, history })
   try { findings = JSON.parse(readFileSync(path.join(dir, "audit-findings.json"), "utf8")); if (!Array.isArray(findings)) throw new Error("not an array"); }
   catch (error) { findingsError = String(error.message ?? error); findings = []; }
   const srcChanged = spawnSync("git", ["diff", "--quiet", "HEAD", "--", ...SRC_DIRS], { cwd: dir }).status !== 0;
-  const metrics = runMetrics(events);
+  const metrics = runMetrics(events, { oneProcess: true });
   const record = {
     id, arm, rep: Number(rep), model: MODEL, simModel: SIM_MODEL, exitCode, wallMs: Date.now() - started,
     turns: metrics.turns, costUsd: metrics.cost, incomplete: metrics.incomplete, usage: metrics.usage, simCostUsd: Number(simCost.toFixed(4)),

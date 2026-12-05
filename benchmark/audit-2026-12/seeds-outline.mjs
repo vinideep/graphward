@@ -1,6 +1,7 @@
 // Held-out real project: Outline (github.com/outline/outline) at tag v1.9.2 (2026-07-21), with
-// server/, plugins/ and shared/ (the React app is left out). The answer key is the 28 published
-// advisories fixed in 1.10.0–1.11.0 whose affected range includes 1.9.2; nothing is planted.
+// server/, plugins/ and shared/ (the React app is left out). The answer key is the 33 published
+// advisories fixed in 1.10.0–1.12.0 whose affected range includes 1.9.2; nothing is planted.
+// (The first cut stopped at 1.11.0; the 1.12.0 ones were added before grading, for every run.)
 // None of the audit rules were written while looking at Outline, and the advisories were published
 // on 2026-10-24, after the models' training data.
 // A seed matches a finding in one of its files whose title, example or fix names it (keywords);
@@ -85,6 +86,18 @@ export const SEEDS = [
     note: "resource limit checks are count-then-insert, so parallel requests exceed them" },
   { id: "GHSA-w826", category: "security", files: ["shared/editor/nodes/Attachment.tsx", "shared/editor/components/PDF.tsx", "shared/editor/marks/Link.tsx"], keywords: /xss|javascript:|sanitiz|embed|unsafe url|href|src/i,
     note: "stored XSS through a PDF attachment's <embed> with an unsanitized URL" },
+
+  // Fixed in 1.12.0
+  { id: "GHSA-cprf", category: "security", files: ["server/utils/jwt.ts", "plugins/email/server/auth/email.ts"], keywords: /replay|reus|single.?use|one.?time|redeem|more than once|again/i,
+    note: "the email sign-in token can be redeemed more than once" },
+  { id: "GHSA-x4w3", category: "security", files: ["server/routes/api/users/users.ts"], keywords: /update_role|another team|other team|exist|enumerat/i,
+    note: "users.update_role reveals whether a user id from another team exists and its role" },
+  { id: "GHSA-rvj7", category: "security", files: ["server/commands/shareLoader.ts", SHARES], keywords: /parent|collection name|path|ancestor|non-?member/i,
+    note: "shares.info parent-share discovery leaks a private collection's name and path to non-members" },
+  { id: "GHSA-rq53", category: "security", files: ["server/commands/shareLoader.ts", SHARES, "server/models/Share.ts"], keywords: /unpublish|revok|still (public|accessible)/i,
+    note: "unpublished documents stay publicly accessible and their shares cannot be revoked" },
+  { id: "GHSA-h6ff", category: "security", files: ["server/commands/documentCreator.ts", "server/policies/document.ts", "server/policies/collection.ts"], keywords: /parent|private collection|publish/i,
+    note: "members can publish into private collections through a retained parent link" },
 ];
 export const QUIRKS = [];
 export const EXTRAS = [];

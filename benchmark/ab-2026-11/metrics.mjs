@@ -10,11 +10,13 @@
 
 const USAGE_KEYS = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"];
 
-export function runMetrics(events) {
+export function runMetrics(events, { oneProcess = false } = {}) {
   // Each `claude -p` process (the first prompt, then any --resume follow-ups) starts with init.
   const processes = [];
+  // oneProcess: a single stream-json process, where init repeats on every user turn and
+  // total_cost_usd is cumulative; adding each turn's total would count earlier turns again.
   for (const e of events) {
-    if ((e.type === "system" && e.subtype === "init") || processes.length === 0) processes.push([]);
+    if ((!oneProcess && e.type === "system" && e.subtype === "init") || processes.length === 0) processes.push([]);
     processes.at(-1).push(e);
   }
   const usage = Object.fromEntries(USAGE_KEYS.map((k) => [k, 0]));

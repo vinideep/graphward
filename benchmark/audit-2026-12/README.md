@@ -172,7 +172,7 @@ The first GraphWard pair asked all 8 questions again. In that run the log had re
 | Model-free rules with the route rules (`src/audit/routes.ts`) | 6/9 | 8 | free, 0.2 s |
 | Plain Claude Code | 3/9 | 25 | $0.78, 2 min |
 | Plain Claude Code with GraphWard installed but no `/graphward audit` (3 runs) | 7/9, 6/9, 4/9 | 21–25 | about $1 each |
-| GraphWard, `/graphward audit all` (the hook runs the scan) | 6/9 | 12 | $2.56, 7 min |
+| GraphWard, `/graphward audit all` (the hook runs the scan) | 6/9 | 12 | $1.81, 7 min (first reported as $2.56; see the cost note below) |
 
 - **The route rules** found 6 of the 9 with no model:
   - the bank-sync routers with no login check;
@@ -187,16 +187,53 @@ The first GraphWard pair asked all 8 questions again. In that run the log had re
 - **The `/graphward audit` run:**
   - It started from the hook's scan and dismissed 5 leads with reasons. One of those was a true positive: the agent judged GET /secret/:name's existence leak harmless.
   - It confirmed 21 findings with the user and proved every one with a failing test. It also wrote vitest tests that exercise the real routers, such as a BASIC user getting 200 from `POST /change-password`.
-  - That proof step is why it cost about 3× as much.
+  - That proof step is why it cost about 2.3× as much.
 - **Earlier mislabelled runs:** the GraphWard "7/9" and "6/9" runs reported earlier were sent the plain prompt. `run.mjs one` did not add `/graphward audit all`; only `pair` did. Those runs are now listed as "no `/graphward audit`" above; it is fixed.
 
 **Reading:**
 - The clear win is the model-free rules. They find 6 of 9 real advisories in CI, for free, on every change.
 - With an agent, GraphWard's recall is within the plain runs' range (4–7). What it adds is a findings log in which every finding is answered and proven.
-- Proving costs about 3× as much; it should be offered, not done by default.
+- Proving costs about 2.3× as much; it should be offered, not done by default.
 
 ### Access rules and the route checklist (2026-12-05)
 
 New model-free rules check record ownership, shared access to destructive actions, and user flags at login that the session check ignores. Together with the route rules they flag 8 of the 9 Actual advisories: GHSA-qmjj and GHSA-cq9c are new; GHSA-23vm's reset and re-key routes fall under the ownership finding. That is 16 findings and a 50-route checklist, in 0.3 s. There are still no new findings on the erp and shop fixtures; erp's 163 route-map routes are now on the checklist.
 
 **Overfitting caveat:** these rules were written after reading Actual's advisories, so 8/9 here is an upper bound. The real test is a held-out project.
+
+
+## Held-out real project: Outline v1.9.2 (2026-12-05)
+
+This is the test the overfitting caveat asked for. [Outline](https://github.com/outline/outline) at tag `v1.9.2` (2026-07-21), with `server/`, `plugins/` and `shared/`: 1,311 auditable files and 264 routes. The React app is left out. No audit rule was written while looking at Outline.
+
+**Answer key:** all 33 published advisories that affect 1.9.2, fixed in 1.10.0–1.12.0 and published on 2026-10-24, after the models' training data (`seeds-outline.mjs`). The first cut stopped at 1.11.0. The five 1.12.0 advisories were added before grading, and the same key was applied to every run. Every match below was checked by hand against the advisory text; the keyword grader over-counts here (for example, it credits a "users.list enumeration" finding to the users.update_role advisory). Run it with `AUDIT_FIXTURE=outline AUDIT_SOURCE=<folder> AB_BUDGET=3.5`.
+
+| Arm | Real advisories found (hand-checked) | Findings | Cost, time |
+|---|---|---|---|
+| Model-free rules | 0/33 | 77 (345 before the fix below) | free, 1.8 s |
+| Plain Claude Code r1 | 1/33: cprf (reusable sign-in token) | 7 | $2.12, 5 min |
+| Plain Claude Code r2 | 2/33: cprf, vfcq (revisions.export) | 9 | $2.74, 6 min |
+| GraphWard `/graphward audit all` r1 | 0/33: stalled, killed at 30 min | 1 | $1.73 before the stall |
+| GraphWard `/graphward audit all` r2 | 3/33: 6cv3 (import into any collection), 3jwc (attachment preset), fjc7 (relationships.list) | 30 | $3.11, 7 min |
+
+**Rules on a held-out project:** 0 of 33. Their 8/9 on Actual was overfitting.
+- The unawaited-async rule raised 272 false findings: every `router.post(...)` counted as a call to an unrelated async `post`. This is fixed: a method call counts only through `import * as ns`.
+- The remaining 77 are mostly noise: unescaped-HTML on CSP nonces, shell-injection in migration scripts, and "no login" on public routers.
+
+**GraphWard with model routing:**
+- **Both runs used Sonnet subagents.**
+  - r1 called `audit` plan and started 3 review subagents. r2 skipped plan and split the routes itself into 2 subagents.
+  - Neither reached the verify (Opus) or search (Haiku) phase. Nothing was proven.
+  - The subagents used only Bash and never called the `audit` tool: the main agent recorded their results.
+- **r1 stalled.** The Agent tool ran the subagents in the background. In headless mode the main agent kept ending its turn while waiting (ScheduleWakeup), then its multi-select question form failed to open, and the run sat idle until the 30-minute timeout.
+- **r2 found 3 real advisories against the plain runs' 1–2,** but with 30 findings against 7–9.
+  - Half of its 30 findings (15) restate the rules' leads: unauthenticated public routers, `remove_user` "shared access", unescaped HTML in the mailer. I did not check each one.
+  - r2 ran out of budget ($0.40 left) before a full pass.
+- **Findings outside the key.** Plain r2 and GraphWard r2 both report that inviting a user as Guest creates a full Member. That is not in the key and I have not verified it. Findings outside the key count as false positives above.
+
+**Reading:**
+- On a held-out project with 33 known advisories, every arm finds 0–3. A few dollars of agent time covers a small part of 264 routes.
+- GraphWard's split into subagents found more real advisories in the run that finished (3 against 1–2), but one run in two failed outright. Two runs per arm is too few to call either difference.
+- The rules' leads took up the GraphWard arm's attention: half its findings came from them, and none of those matched an advisory.
+
+**Cost note:** in stream-json mode, `claude` repeats the init event on every user turn of the same session, and `total_cost_usd` is cumulative. The runner treated each init as a new process and added the totals, so multi-turn runs were over-counted (Outline GraphWard r2: $5.85 reported, $3.11 real; Actual GraphWard: $2.56 reported, $1.81 real). `runMetrics(events, { oneProcess: true })` fixes it for this runner. The A/B runner, which starts a new process per `--resume`, is unchanged.
