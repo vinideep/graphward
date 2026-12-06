@@ -275,3 +275,24 @@ Grader false matches rejected by hand: w8vg (both runs, as before), 3jwc (r1: "i
 - **Parallel subagents overwrite each other's writes.** The findings log is read, changed and written back with no lock, and `prove` holds its copy through a test run of up to 5 minutes. r2's second round got the first round's routes again ("the tool lost its reviewed marks"), and the agent stopped rather than pay to repeat them. r2 marked 24 routes reviewed out of the 36 it was given.
 
 **Reading:** recall fell (2 and 1 against 5 and 0 in v2). Rounds put the routes with the highest score first, and on Outline those were not where the advisories are. Small rounds also review fewer routes per dollar than one large pass. The flow now ends with verification and stays inside the budget, but its proofs and coverage can't be trusted until the two bugs are fixed. GraphWard runs on Outline so far: 0, 3, 5, 0, 2, 1 against plain 1, 2.
+
+### With a working test setup, all four arms (c3e423a, 2026-12-06)
+
+The Outline copy now runs its own tests: dependencies installed (`yarn install`, install scripts off as in Outline's `.yarnrc.yml`, then `yarn patch-package`), a local Postgres database (migrated), and Outline's root test config copied in. Redis is mocked by Outline's test setup. Command: `TZ=UTC npx vitest run --project server <file>`. Baseline server suite: 2,623 pass, 6 skipped, and 3 fail (`shares.subscribe`, already failing at v1.9.2). Every run copy links one shared `node_modules`. Plain and GraphWard were both re-run in this setup with the same prompt and the same $3.50 cap; the v3 results are in `results-v3/`.
+
+| Arm | Real advisories found (hand-checked) | Findings | Proven by a failing test | Cost, time |
+|---|---|---|---|---|
+| Plain r1 | 1/33: cprf | 11 | 0 (wrote no tests) | $2.63, 7 min |
+| Plain r2 | 2/33: 6cv3, cprf (m9vh partial: an ILIKE wildcard in userProvisioner email matching, not the unverified email claim) | 12 | 0 (wrote no tests) | $2.53, 6 min |
+| GraphWard r1 | 1/33: cprf | 16 | 3 | $2.61, 11 min |
+| GraphWard r2 | 1/33: cprf (px83 partial, as before; now proven: the resend schedules the email 3 times where once was expected) | 12 | 6 | $3.03, 12 min |
+
+Grader false matches rejected by hand: wp3v and rq53 (plain: share `includeChildDocuments` handling is not the creator-profile or unpublish advisory), x4w3 (plain r2: users.list is not update_role), w8vg (GraphWard r1), and a second cprf credit in GraphWard r1 for the email-update token.
+
+**Flow:** both GraphWard runs ran plan → 3 Sonnet reviewers → questions → Opus verify → next round → verify; r1 also ran the Haiku search for repeats. Coverage: 60 and 48 routes plus 10 and 8 risky files marked reviewed, with no lost marks. Every proof was classified `failed` on an assertion. Two were re-run by hand and hold: the email sign-in token can be used twice, and shares.subscribe re-sends the confirmation email.
+
+**Reading:**
+- **Recall is the same:** GraphWard 1 and 1 against plain 1 and 2. Every arm finds cprf.
+- **The difference is proof:** GraphWard's 9 confirmed findings each come with a test that fails on the bug. Plain Claude Code wrote no tests in either run.
+- **Cost is similar:** $2.61–3.03 against $2.53–2.63. Time is about twice as long (11–12 min against 6–7).
+- GraphWard runs on Outline so far: 0, 3, 5, 0, 2, 1, 1, 1. Plain: 1, 2, 1, 2. On a held-out project the audit does not find more advisories than plain Claude Code. What it adds is proven findings, a log that remembers answers, and route coverage.
