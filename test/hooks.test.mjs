@@ -147,8 +147,12 @@ test("Stop requires a passing record covering the current bytes", async () => {
   await runHook("post-tool-use", root, { session_id: sid, tool_name: "Bash", tool_input: { command: "npm test" } });
   assert.ok((await stop()).stdout, "claiming to have run tests must not satisfy the gate");
 
-  // A repeated stop attempt is not evidence and must remain blocked.
-  assert.ok((await stop({ stop_hook_active: true })).stdout);
+  // A repeated stop on an unchanged state is not evidence: the turn may end, but only with an
+  // explicit "not verified" notice and no record. The next turn's first stop blocks again.
+  const repeated = JSON.parse((await stop({ stop_hook_active: true })).stdout);
+  assert.equal(repeated.decision, undefined);
+  assert.match(repeated.systemMessage, /NOT VERIFIED.*src\/a\.ts/);
+  assert.equal(JSON.parse((await stop()).stdout).decision, "block");
 
   // A real verification run produces a record → allow.
   const { record } = await runVerification(root, { provenance: "human" });

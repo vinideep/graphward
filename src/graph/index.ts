@@ -63,11 +63,32 @@ export type { PartitionLevel, GlobalGraphSlice, PackageGraphSlice, CommunityGrap
 const SOURCE_EXT_RE = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|py|go|rs|rb|java|kt)$/;
 const GRAPH_INPUT_RE = /(?:^|\/)(?:tsconfig(?:\.[^/]+)?\.json|package\.json|requirements\.txt|pyproject\.toml|go\.mod|Cargo\.toml|\.gitignore|\.gwignore|\.eiignore)$/;
 
+/** Bump when extraction changes edges for files whose bytes did not change. 2: Python project imports resolve to files. */
+export const GRAPH_BUILDER = 2;
+
+/** True for a graph whose Python edges predate project-import resolution: extending it would keep the gaps. */
+export function graphNeedsRebuild(graph: { builder?: number; nodes: Array<{ path?: string }> }): boolean {
+  return (graph.builder ?? 1) < GRAPH_BUILDER && graph.nodes.some(node => node.path?.endsWith(".py"));
+}
+
+/**
+ * Whether an incremental update of `files` must rebuild the native graph in full anyway: a graph
+ * input changed, an unresolved import may now resolve (no diagnostic ownership index), or the
+ * graph predates the current builder.
+ */
+function incrementalNeedsFullBuild(existing: DependencyGraph | null | undefined, files: string[]): boolean {
+  return files.some(file => GRAPH_INPUT_RE.test(file)) || !!existing?.unknowns.some(item => item.startsWith("unresolved import")) || !!(existing && graphNeedsRebuild(existing));
+}
+
 export interface BuildGraphOptions {
   update?: boolean;
   files?: string[];
   write?: boolean;
   providerEvidence?: boolean;
+  /** Workspace hash the caller already computed for this exact tree (skips a second full walk). */
+  workspaceHash?: string;
+  /** Per-file digests behind `workspaceHash` (recorded beside graphs built outside git). */
+  workspaceFiles?: Record<string, string>;
 }
 
 export interface BuildGraphResult {
@@ -85,17 +106,61 @@ function gitHead(root: string): string | undefined {
 }
 
 export async function graphWorkspaceHash(root: string): Promise<string> {
+  return (await graphWorkspaceState(root)).hash;
+}
+
+/** The workspace hash plus the per-file digests it was computed from. */
+export async function graphWorkspaceState(root: string): Promise<{ hash: string; files: Record<string, string> }> {
   const policy = await ProjectFilePolicy.load(root);
   const files = await collectProjectFiles(policy, { accept: (rel) => SOURCE_EXT_RE.test(rel) || GRAPH_INPUT_RE.test(rel) });
   files.sort((a, b) => a.localeCompare(b));
   const hash = createHash("sha256");
   hash.update(policy.generationKey()).update("\0");
+  // Per-file digests from the stat-validated cache: a freshness check no longer reads every file.
+  const { FileHashCache } = await import("../providers/file-hash-cache.js");
+  const cache = await FileHashCache.load(root);
+  const digests: Record<string, string> = {};
   for (const file of files) {
     const relative = path.relative(root, file).replace(/\\/g, "/");
+    const hashed = await cache.hash(file, relative);
+    const digest = hashed && !("skipped" in hashed) ? hashed.hash : "unreadable";
+    digests[relative] = digest;
     hash.update(relative).update("\0");
-    hash.update(await readFile(file)).update("\0");
+    hash.update(digest).update("\0");
   }
-  return hash.digest("hex");
+  await cache.save();
+  return { hash: hash.digest("hex"), files: digests };
+}
+
+/**
+ * Per-file digests recorded with a graph built outside git. Git answers "what changed since the
+ * graph" everywhere else; without it (an umbrella folder of several repositories) every change
+ * used to force a full rebuild. The sidecar lets freshness diff file digests instead.
+ */
+const SOURCE_HASHES = path.join(".graphward", "graph", "source-hashes.json");
+
+async function writeSourceHashes(root: string, workspaceHash: string, files: Record<string, string>): Promise<void> {
+  try {
+    const { writeProtectedFile } = await import("../manifest/lock.js");
+    await writeProtectedFile(root, path.join(root, SOURCE_HASHES), `${JSON.stringify({ schemaVersion: 1, workspaceHash, files })}\n`);
+  } catch { /* an optimisation only: freshness falls back to a full rebuild */ }
+}
+
+async function readSourceHashes(root: string, workspaceHash: string | undefined): Promise<Record<string, string> | undefined> {
+  try {
+    const parsed = JSON.parse(await readFile(path.join(root, SOURCE_HASHES), "utf8")) as { schemaVersion?: number; workspaceHash?: string; files?: Record<string, string> };
+    // Only digests recorded for exactly the graph on disk are a valid baseline.
+    if (parsed.schemaVersion === 1 && parsed.files && workspaceHash && parsed.workspaceHash === workspaceHash) return parsed.files;
+  } catch { /* none recorded */ }
+  return undefined;
+}
+
+/** Files whose digest differs between two recordings (added, edited or deleted). */
+function changedDigests(before: Record<string, string>, after: Record<string, string>): string[] {
+  const changed = new Set<string>();
+  for (const [file, digest] of Object.entries(after)) if (before[file] !== digest) changed.add(file);
+  for (const file of Object.keys(before)) if (!(file in after)) changed.add(file);
+  return [...changed].sort();
 }
 
 export async function buildGraph(root: string, options: BuildGraphOptions = {}): Promise<BuildGraphResult> {
@@ -111,7 +176,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
     // A newly supplied target can resolve an unchanged importer's diagnostic.
     // Without a complete diagnostic ownership index, rebuild this native slice
     // rather than carrying forward unresolved-import claims indefinitely.
-    if (options.files.some(file => GRAPH_INPUT_RE.test(file)) || existing?.unknowns.some(item => item.startsWith("unresolved import"))) {
+    if (incrementalNeedsFullBuild(existing, options.files)) {
       result = await buildDependencyGraph(root);
     } else {
     result = await buildDependencyGraph(root, { files: options.files, baseGraph: existing ?? undefined });
@@ -126,10 +191,19 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
     result = await buildDependencyGraph(root);
   }
 
+  result.graph.builder = GRAPH_BUILDER;
   // Stamp the graph with the current commit for freshness checks.
   const head = gitHead(root);
   if (head) result.graph.commit = head;
-  result.graph.workspaceHash = await graphWorkspaceHash(root);
+  let workspaceFiles = options.workspaceFiles;
+  if (options.workspaceHash && !workspaceFiles) {
+    result.graph.workspaceHash = options.workspaceHash;
+  } else {
+    const state = workspaceFiles && options.workspaceHash ? { hash: options.workspaceHash, files: workspaceFiles } : await graphWorkspaceState(root);
+    result.graph.workspaceHash = state.hash;
+    workspaceFiles = state.files;
+  }
+  if (!head && workspaceFiles && options.write !== false) await writeSourceHashes(root, result.graph.workspaceHash, workspaceFiles);
 
   // GraphWard remains canonical. Fresh Graphify output can corroborate or enrich the
   // native graph, while stale/out-of-scope provider evidence is rejected.
@@ -156,10 +230,11 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
       }, null, 2)}\n`);
     }
     await writeProtectedFile(root, graphPath, `${JSON.stringify(result.graph, null, 2)}\n`);
-    // Regenerate the orientation brief so it never drifts from the graph.
+    // Regenerate the orientation brief so it never drifts from the graph. It gets the graph in
+    // memory; re-reading and parsing the file cost ~0.3 s at 20k modules.
     try {
       const { generateBrief } = await import("../brief/index.js");
-      await generateBrief(root);
+      await generateBrief(root, result.graph);
     } catch {
       // Brief is best-effort; never fail a graph build over it.
     }
@@ -182,7 +257,11 @@ export { loadExistingGraph } from "./builders/dependency.js";
 
 export interface FreshnessResult {
   refreshed: boolean;
+  /** How the refresh was done, when one happened. */
+  mode?: "incremental" | "full";
   staleWarning?: string;
+  /** A full rebuild was needed but skipped because the caller passed `deferFull`. */
+  deferredFull?: boolean;
 }
 
 function graphFilePath(root: string): string {
@@ -216,15 +295,30 @@ function changedSinceStamp(root: string, stampCommit: string | undefined): strin
 // Ensure the on-disk graph reflects the current working tree. Best-effort: any
 // failure degrades to the existing (possibly stale) graph with a warning rather
 // than blocking the query.
-export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
+export async function ensureFreshGraph(root: string, options: { deferFull?: boolean } = {}): Promise<FreshnessResult> {
+  // A full rebuild parses every source file (~30 s of CPU on a mid-size TypeScript repo), which a
+  // tool hook's time limit cannot absorb. deferFull keeps the current graph and leaves the
+  // rebuild to the caller (a background job); incremental refreshes still run.
+  const DEFERRED: FreshnessResult = { refreshed: false, deferredFull: true };
   const existing = await loadExistingGraph(graphFilePath(root));
   if (!existing) {
     // No graph yet — build one from scratch.
+    if (options.deferFull) return DEFERRED;
     try {
       await buildGraph(root, { write: true });
-      return { refreshed: true };
+      return { refreshed: true, mode: "full" };
     } catch (e) {
       return { refreshed: false, staleWarning: `could not build graph: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+
+  if (graphNeedsRebuild(existing)) {
+    if (options.deferFull) return DEFERRED;
+    try {
+      await buildGraph(root, { write: true });
+      return { refreshed: true, mode: "full" };
+    } catch (e) {
+      return { refreshed: false, staleWarning: `graph predates Python import resolution and could not be rebuilt: ${e instanceof Error ? e.message : String(e)}` };
     }
   }
 
@@ -232,23 +326,38 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
   // prevents the same uncommitted files from forcing an incremental rebuild on
   // every query, while still detecting byte changes and new/deleted files.
   let workspaceHashChanged = false;
+  let currentHash: string | undefined;
+  let currentFiles: Record<string, string> | undefined;
   if (existing.workspaceHash) {
     try {
-      if (existing.workspaceHash === await graphWorkspaceHash(root)) return { refreshed: false };
+      const state = await graphWorkspaceState(root);
+      currentHash = state.hash;
+      currentFiles = state.files;
+      if (existing.workspaceHash === currentHash) return { refreshed: false };
       workspaceHashChanged = true;
     } catch {
       // Fall through to the Git-based compatibility path.
     }
   }
 
-  const changed = changedSinceStamp(root, existing.commit);
+  let changed = changedSinceStamp(root, existing.commit);
+  if (changed === null && !existing.commit && workspaceHashChanged && currentFiles) {
+    // Outside git: diff the digests recorded with the graph. A graph input (manifest, tsconfig,
+    // ignore file) changes resolution everywhere, so it still rebuilds fully below.
+    const recorded = await readSourceHashes(root, existing.workspaceHash);
+    if (recorded) {
+      const diff = changedDigests(recorded, currentFiles);
+      if (!diff.some((file) => GRAPH_INPUT_RE.test(file))) changed = diff.filter((file) => SOURCE_EXT_RE.test(file));
+    }
+  }
   if (changed === null) {
     // Git couldn't answer (unknown commit / not a repo). If there was a stamp,
     // history may have diverged — rebuild fully; otherwise leave as-is.
     if (existing.commit || workspaceHashChanged) {
+      if (options.deferFull) return DEFERRED;
       try {
         await buildGraph(root, { write: true });
-        return { refreshed: true };
+        return { refreshed: true, mode: "full" };
       } catch {
         return { refreshed: false, staleWarning: "graph may be stale; full rebuild failed" };
       }
@@ -257,9 +366,10 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
   }
   if (changed.length === 0) {
     if (workspaceHashChanged) {
+      if (options.deferFull) return DEFERRED;
       try {
         await buildGraph(root, { write: true });
-        return { refreshed: true };
+        return { refreshed: true, mode: "full" };
       } catch (e) {
         return { refreshed: false, staleWarning: `workspace changed but full rebuild failed: ${e instanceof Error ? e.message : String(e)}` };
       }
@@ -268,12 +378,16 @@ export async function ensureFreshGraph(root: string): Promise<FreshnessResult> {
   }
 
   try {
-    if (changed.length <= 200 && !workspaceHashChanged) {
-      await buildGraph(root, { update: true, files: changed, write: true });
-    } else {
-      await buildGraph(root, { write: true });
+    // A changed workspace hash is why we are here, so it must not force a full rebuild: before this,
+    // every post-edit freshness check rebuilt the whole graph (7 s at 5k files, 23 s at 20k).
+    if (changed.length <= 200) {
+      if (options.deferFull && incrementalNeedsFullBuild(existing, changed)) return DEFERRED;
+      const built = await buildGraph(root, { update: true, files: changed, write: true, workspaceHash: currentHash, workspaceFiles: currentFiles });
+      return { refreshed: true, mode: built.wasIncremental ? "incremental" : "full" };
     }
-    return { refreshed: true };
+    if (options.deferFull) return DEFERRED;
+    await buildGraph(root, { write: true });
+    return { refreshed: true, mode: "full" };
   } catch (e) {
     return { refreshed: false, staleWarning: `incremental refresh failed: ${e instanceof Error ? e.message : String(e)}` };
   }

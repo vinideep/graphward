@@ -1,6 +1,6 @@
 {
   "name": "graphward",
-  "version": "1.3.4",
+  "version": "1.5.0",
   "description": "Graph-backed codebase intelligence for AI coding editors. Real dependency graphs, MCP server, and installable skills/agents/workflows across 10 AI IDEs.",
   "type": "module",
   "homepage": "https://github.com/vinideep/graphward#readme",
@@ -42,6 +42,7 @@
     "benchmark:gate4": "npm run build && node --experimental-strip-types benchmarks/phase4-simulation-accuracy.ts",
     "benchmark:gate5": "npm run build && node --experimental-strip-types benchmarks/phase5-scalability.ts",
     "benchmark:gate6": "npm run build && node --experimental-strip-types benchmarks/eval-runner.ts",
+    "benchmark:scale": "npm run build && node benchmark/scale/run.mjs",
     "benchmark:all": "npm run benchmark:gate1 && npm run benchmark:gate2 && npm run benchmark:gate3 && npm run benchmark:gate4 && npm run benchmark:gate5 && npm run benchmark:gate6",
     "prepack": "npm run build",
     "bench": "npm run build && node bench/replay.mjs . --commits 30",

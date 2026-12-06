@@ -107,3 +107,29 @@ export function runMulti(worker: MultiWorker) {
   assert.equal(calls[0].calleeName, "worker.process");
   assert.equal(calls[1].calleeName, "worker.process");
 });
+
+test("typescript-compiler: JS files a tsconfig without allowJs cannot load do not rebuild the program per file", async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const root = await mkdtemp(path.join(tmpdir(), "ts-unloadable-"));
+  try {
+    await writeFile(path.join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true }, exclude: ["migrations"] }));
+    await mkdir(path.join(root, "src")); await mkdir(path.join(root, "migrations"));
+    await writeFile(path.join(root, "src", "a.ts"), "export const a = (n: number) => n + 1;\n");
+    const migrations = [];
+    for (let i = 0; i < 5; i++) {
+      const file = path.join(root, "migrations", `m${i}.js`);
+      await writeFile(file, `module.exports = { up() { return ${i}; } };\n`);
+      migrations.push(file);
+    }
+    const resolver = new TypeScriptCompilerResolver(root);
+    assert.ok(await resolver.initialize());
+    resolver.prime([path.join(root, "src", "a.ts"), ...migrations]);
+    const primed = resolver.getProgram();
+    for (const file of migrations) {
+      const analysis = await resolver.analyzeFile(file);
+      assert.equal(analysis.filePath, path.relative(root, file));
+      assert.equal(resolver.getProgram([file]), primed, `${path.basename(file)} must not rebuild the program`);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

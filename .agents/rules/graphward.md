@@ -132,3 +132,8 @@ Use these as the canonical project-intelligence paths — never invent alternati
 - Map every acceptance criterion to automated test, manual verification, or open item before Definition of Done can pass.
 - Run type safety, API compatibility, and database migration safety gates when applicable.
 - Medium-and-above risk changes require rollback instructions and operations readiness.
+
+
+## Verification (Antigravity)
+
+Under `hooks.stopVerify: "auto"` (the default for new installs) GraphWard's Stop hook runs the tests affected by your change when you finish. Do not run the test suite, `npm test` or `gw verify` yourself, and never poll a background test run: just finish, and fix any failure the Stop hook reports. Run a single focused test file only when you need it to debug a failure.

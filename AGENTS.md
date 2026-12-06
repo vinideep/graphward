@@ -25,10 +25,10 @@ These run deterministically. Use them instead of inferring the answer from sourc
 - `validate_change` — run impact, safety gates, claims, knowledge, and citation validation
 - `sync_engineering_knowledge` — refresh affected graph, provider indexes, claims, and knowledge health after edits
 - `provider_status` — report pinned provider health, versions, fallbacks, and remediation
-- `simulate_change_intent` — simulate pre-edit change intent blast radius, routes, and tests
-- `evaluate_counterfactual` — evaluate tentative patch overlay branch and detect introduced dependency cycles
-- `assess_risk` — compute multi-dimensional risk profile and tiered verification plan
-- `slice_graph` — hierarchically slice monorepo graph at global, package, community, or task level
+- `find_symbol` — locate where a symbol is defined
+- `who_calls` — list the callers of a symbol
+
+Advanced tools (simulation, risk, graph slicing, experiments, handoffs, learned patterns) are hidden from the tool list to save tokens but still answer when called; set `"mcp": { "tools": "all" }` in `.graphward/gw.config.json` to list them.
 
 CLI equivalents: `'/Users/vinithr/.nvm/versions/node/v22.16.0/bin/node' '/Users/vinithr/personal/AI/engineering-intelligence-OS/dist/cli/index.js' map|gate <name>|verify|freshness|context|claims verify|git-analysis .`. `gate` and `verify` exit non-zero on failure, so they work in CI too.
 <!-- graphward:end -->

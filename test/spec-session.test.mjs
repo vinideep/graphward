@@ -1,0 +1,218 @@
+/**
+ * Grounded question sessions: facts come from the code and are never asked, decisions are asked in
+ * rounds of up to four with the recommendation first, and a session confirms only at full coverage.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { startSession, addQuestions, resolveFromRepo, recordAnswers, skip, nextStep, confirmSession, loadSession, CATEGORIES } from '../dist/spec/session.js';
+import { createConsolidatedRegistry } from '../dist/mcp/consolidated.js';
+
+async function project(t) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-spec-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, 'lib'), { recursive: true });
+  await writeFile(path.join(root, 'lib/upload-security.ts'), 'export const MAX_UPLOADS_PER_HOUR = 5;\nexport const MAX_UPLOADS_PER_DAY = 20;\n');
+  return root;
+}
+const decision = (category, question, options, extra = {}) => ({ category, kind: 'decision', question, options, recommended: 0, ...extra });
+
+test('facts are resolved from the code with checked evidence and never asked', async t => {
+  const root = await project(t);
+  const { slug } = await startSession(root, 'Add a CSV export endpoint for quote requests');
+  await addQuestions(root, slug, [
+    { id: 'limit-today', category: 'failure', kind: 'fact', question: 'What rate limit do uploads use today?' },
+    decision('interfaces', 'Should the export be public?', ['Signed-in users only', 'Public']),
+  ]);
+  let step = nextStep(await loadSession(root, slug));
+  assert.deepEqual(step.factsToResolve.map(fact => fact.id), ['limit-today']);
+  assert.equal(step.ask.length, 0, 'decisions wait until the open facts are answered from the code');
+  assert.match(step.instruction, /Never ask the user a fact/);
+
+  await assert.rejects(resolveFromRepo(root, slug, 'limit-today', '5 per hour', []), /needs at least one evidence file/);
+  await assert.rejects(resolveFromRepo(root, slug, 'limit-today', '5 per hour', [{ path: 'lib/missing.ts' }]), /not found/);
+  await assert.rejects(resolveFromRepo(root, slug, 'limit-today', '5 per hour', [{ path: 'lib/upload-security.ts', line: 99 }]), /outside/);
+  await assert.rejects(resolveFromRepo(root, slug, 'limit-today', '5 per hour', [{ path: '../etc/passwd' }]), /project-relative/);
+  await resolveFromRepo(root, slug, 'limit-today', '5 per hour, 20 per day', [{ path: 'lib/upload-security.ts', line: 1 }]);
+  step = nextStep(await loadSession(root, slug));
+  assert.equal(step.factsToResolve.length, 0);
+  assert.equal(step.ask.length, 1);
+});
+
+test('rounds hold at most four settled-prerequisite decisions, recommendation first', async t => {
+  const root = await project(t);
+  const { slug } = await startSession(root, 'Add team billing');
+  await addQuestions(root, slug, [
+    decision('scope', 'Which plans get team billing?', ['All paid plans', 'Enterprise only']),
+    decision('actors', 'Who may change the billing owner?', ['Owners only', 'Owners and admins'], { recommended: 1, why: 'Admins already manage seats.' }),
+    decision('data', 'Keep invoices per team or per user?', ['Per team', 'Per user']),
+    decision('interfaces', 'Expose billing in the public API?', ['No, internal only', 'Yes, versioned']),
+    decision('failure', 'What happens when a card fails?', ['Grace period of 7 days', 'Suspend immediately']),
+    decision('done', 'Proration on plan change?', ['Prorate daily', 'Next cycle'], { id: 'proration', dependsOn: ['q1'] }),
+  ]);
+  const step = nextStep(await loadSession(root, slug));
+  assert.equal(step.ask.length, 4, 'four per round: the AskUserQuestion limit');
+  assert.ok(!step.ask.some(question => question.id === 'proration'), 'waits for its prerequisite');
+  const actors = step.ask.find(question => /billing owner/.test(question.question));
+  assert.equal(actors.options[0].label, 'Owners and admins (Recommended)', 'the recommended option comes first');
+  assert.match(actors.question, /Admins already manage seats/);
+  assert.ok(step.ask.every(question => question.header.length <= 12 && question.options.length >= 2 && question.options.length <= 4));
+  assert.equal(step.blocked, 2);
+});
+
+test('a session confirms only at full coverage; skipping needs a reason; decisions.md is written', async t => {
+  const root = await project(t);
+  const { slug } = await startSession(root, 'Rename the export command');
+  await addQuestions(root, slug, [decision('scope', 'Keep the old name as an alias?', ['Yes, for one release', 'No'])]);
+  await assert.rejects(confirmSession(root, slug), /Not ready to confirm/);
+  await recordAnswers(root, slug, [{ id: 'q1', answer: 'Yes, for one release' }]);
+  await assert.rejects(skip(root, slug, { category: 'data' }, 'not-applicable', ''), /needs a reason/);
+  let step = nextStep(await loadSession(root, slug));
+  assert.ok(step.coverage.uncovered.includes('data') && !step.readyToConfirm);
+  assert.match(step.instruction, /Coverage is incomplete/);
+  for (const category of Object.keys(CATEGORIES).filter(id => id !== 'scope')) await skip(root, slug, { category }, 'not-applicable', 'a rename has no such concern');
+  step = nextStep(await loadSession(root, slug));
+  assert.equal(step.readyToConfirm, true);
+  assert.match(step.summary, /Keep the old name as an alias\? → Yes, for one release \[you, unverified\]/, 'no hook log here, so the answer is marked unverified');
+  const confirmed = await confirmSession(root, slug);
+  assert.ok(confirmed.confirmedAt);
+  await assert.rejects(addQuestions(root, slug, [decision('scope', 'Another?', ['A', 'B'])]), /confirmed/);
+  const markdown = await readFile(path.join(root, 'docs/specs', slug, 'decisions.md'), 'utf8');
+  assert.match(markdown, /Status: confirmed/);
+  assert.match(markdown, /\| Scope and non-goals \| Keep the old name as an alias\? \| Yes, for one release \| user \|/);
+});
+
+test('bad input is rejected: options, unknown prerequisites, cycles and categories', async t => {
+  const root = await project(t);
+  const { slug } = await startSession(root, 'Add audit logging');
+  await assert.rejects(addQuestions(root, slug, [decision('scope', 'One option only?', ['A'])]), /2–4 options/);
+  await assert.rejects(addQuestions(root, slug, [decision('nonsense', 'Q?', ['A', 'B'])]), /Unknown category/);
+  await assert.rejects(addQuestions(root, slug, [decision('scope', 'Q?', ['A', 'B'], { dependsOn: ['nope'] })]), /unknown question/);
+  await assert.rejects(addQuestions(root, slug, [decision('scope', 'X?', ['A', 'B'], { id: 'x', dependsOn: ['y'] }), decision('scope', 'Y?', ['A', 'B'], { id: 'y', dependsOn: ['x'] })]), /cycle/);
+});
+
+test('the spec_session MCP tool runs a session end to end and attaches code evidence to decisions', async t => {
+  const root = await project(t);
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' } }));
+  const registry = await createConsolidatedRegistry(root);
+  const call = args => registry.execute('spec_session', { root, ...args });
+  const started = await call({ action: 'start', request: 'Add an upload limit for quote attachments' });
+  assert.ok(started.categories && started.slug);
+  const added = await call({ action: 'add', slug: started.slug, questions: [decision('failure', 'Reuse the upload limits per hour and per day?', ['Yes, same limits', 'Stricter limits'])] });
+  assert.equal(added.ask.length, 1);
+  assert.match(added.ask[0].question, /Found: lib\/upload-security\.ts:\d/, 'the question cites what the code does today');
+  const answered = await call({ action: 'answer', slug: started.slug, answers: [{ id: 'q1', answer: 'Yes, same limits' }] });
+  assert.equal(answered.round, 1);
+  assert.equal(answered.path, `docs/specs/${started.slug}/decisions.md`);
+  await assert.rejects(call({ action: 'next' }), /needs the session slug/);
+});
+
+test('answers must come from the user: AskUserQuestion responses or quoted messages, never the agent', async t => {
+  const root = await project(t);
+  const { recordAskResponse, recordUserPrompt } = await import('../dist/spec/answers.js');
+  await recordUserPrompt(root, 's', 'Add a CSV export endpoint for quote requests'); // the log exists from the first prompt
+  const { slug } = await startSession(root, 'Add a CSV export endpoint for quote requests');
+  await addQuestions(root, slug, [decision('actors', 'Who may download the export?', ['Admins only', 'Any signed-in user'])]);
+  const asked = nextStep(await loadSession(root, slug)).ask[0];
+  // The agent picks the recommendation itself: rejected.
+  await assert.rejects(recordAnswers(root, slug, [{ id: asked.id, answer: 'Admins only' }]), /No answer from the user found/);
+  // The user picks an option through AskUserQuestion; the hook records it.
+  await recordAskResponse(root, 's', [asked], { answers: { [asked.question]: 'Any signed-in user' } });
+  let session = await recordAnswers(root, slug, [{ id: asked.id, answer: 'Admins only' }]);
+  let node = session.nodes.find(item => item.id === asked.id);
+  assert.equal(node.answer, 'Any signed-in user', "the user's pick wins over what the agent wrote");
+  assert.equal(node.verified, true);
+  // A plain-text answer is accepted only with a quote that appears in one of the user's messages.
+  await addQuestions(root, slug, [decision('data', 'Which columns go in the CSV?', ['All fields', 'A fixed subset'])]);
+  const columns = (await loadSession(root, slug)).nodes.at(-1).id;
+  await assert.rejects(recordAnswers(root, slug, [{ id: columns, answer: 'All fields', quote: 'all fields please' }]), /No answer from the user/);
+  await recordUserPrompt(root, 's', 'For the columns: all fields please, in table order.');
+  session = await recordAnswers(root, slug, [{ id: columns, answer: 'All fields, in table order', quote: 'all fields please' }]);
+  node = session.nodes.find(item => item.id === columns);
+  assert.equal(node.userSaid, 'all fields please');
+  // The final yes must also be the user's.
+  await skip(root, slug, { categories: Object.keys(CATEGORIES).filter(c => !['actors', 'data'].includes(c)) }, 'not-applicable', 'small export');
+  assert.equal(nextStep(await loadSession(root, slug)).readyToConfirm, true);
+  await assert.rejects(confirmSession(root, slug), /has not approved the summary/);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await recordUserPrompt(root, 's', 'Yes, looks right.');
+  assert.ok((await confirmSession(root, slug)).confirmedAt);
+});
+
+test('without a recorded log (a host without these hooks) answers are kept but marked unverified', async t => {
+  const root = await project(t);
+  const { slug } = await startSession(root, 'Add a CSV export endpoint');
+  await addQuestions(root, slug, [decision('actors', 'Who may download it?', ['Admins', 'Anyone'])]);
+  const session = await recordAnswers(root, slug, [{ id: 'q1', answer: 'Admins' }]);
+  assert.equal(session.nodes[0].verified, false);
+  assert.match((await import('../dist/spec/session.js')).summarize(session), /unverified/);
+});
+
+test('hooks record the user words and remind the first edit once when the questions were skipped', async t => {
+  const root = await project(t);
+  const { runHook } = await import('../dist/hooks/index.js');
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, 'src/claims.ts'), 'export const claims = [];\n');
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptTriage: 'auto', promptContext: 'off', taskGate: 'off' } }));
+  const prompt = await runHook('user-prompt-submit', root, { session_id: 's9', prompt: 'Add a `gw claims remove` command so I can delete claims I added by mistake.', cwd: root }, 'claude-code');
+  assert.match(JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext, /do not edit files yet/);
+  const { readUserWords } = await import('../dist/spec/answers.js');
+  assert.equal((await readUserWords(root)).at(-1).kind, 'prompt');
+  await runHook('post-tool-use', root, { session_id: 's9', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Remove by id?', options: [{ label: 'Yes' }] }] }, tool_response: { answers: { 'Remove by id?': 'Yes' } } }, 'claude-code');
+  assert.deepEqual((await readUserWords(root)).at(-1), { ...(await readUserWords(root)).at(-1), kind: 'ask', question: 'Remove by id?', answer: 'Yes' });
+  const edit = () => runHook('pre-tool-use', root, { session_id: 's9', tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/claims.ts') } }, 'claude-code');
+  const first = await edit();
+  assert.match(first.stdout, /no spec_session has been started/);
+  assert.doesNotMatch((await edit()).stdout ?? '', /no spec_session/, 'only once');
+  // Editing through the shell (a python heredoc) gets the same reminder.
+  await runHook('user-prompt-submit', root, { session_id: 's10', prompt: 'Add a `gw claims remove` command so I can delete claims I added by mistake.', cwd: root }, 'claude-code');
+  const shell = await runHook('pre-tool-use', root, { session_id: 's10', tool_name: 'Bash', tool_input: { command: "python3 - <<'EOF'\np='src/claims.ts'\ns=open(p).read()\nopen(p,'w').write(s + '//')\nEOF" }, cwd: root }, 'claude-code');
+  assert.match(shell.stdout, /no spec_session has been started/);
+});
+
+test('asking without a spec session is sent back once, and the spec note carries the contract questions', async t => {
+  const root = await project(t);
+  const { runHook } = await import('../dist/hooks/index.js');
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, 'src/claims.ts'), 'export const claims = [];\n');
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptTriage: 'auto', promptContext: 'off', taskGate: 'off' } }));
+  const prompt = await runHook('user-prompt-submit', root, { session_id: 'a1', prompt: 'Add a way to fix a typo in a claim I already added.', cwd: root }, 'claude-code');
+  const note = JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext;
+  assert.match(note, /do not edit files yet/);
+  assert.match(note, /What exactly does it print on success/);
+  assert.match(note, /What happens on bad input/);
+  // No live GraphWard MCP server with spec_session (a host still on an older server): asking goes through.
+  assert.match(note, /no spec_session tool/);
+  await runHook('user-prompt-submit', root, { session_id: 'a4', prompt: 'Add a way to archive a claim.', cwd: root }, 'claude-code');
+  assert.doesNotMatch((await runHook('pre-tool-use', root, { session_id: 'a4', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Soft archive?', options: [{ label: 'Yes' }, { label: 'No' }] }] } }, 'claude-code')).stdout ?? '', /deny/);
+  const { recordServerPresence } = await import('../dist/mcp/presence.js');
+  await recordServerPresence(root, 'test');
+  const ask = () => runHook('pre-tool-use', root, { session_id: 'a1', tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Edit by id?', options: [{ label: 'Yes, by id (Recommended)', description: 'Like the remove command' }, { label: 'No' }] }] } }, 'claude-code');
+  const first = JSON.parse((await ask()).stdout).hookSpecificOutput;
+  assert.equal(first.permissionDecision, 'deny');
+  // The hook starts the session itself: the agent's question plus the contract ones, as one round.
+  assert.match(first.permissionDecisionReason, /started spec session "([^"]+)"/);
+  // The agent's labels and descriptions arrive as given; its "(Recommended)" stays on its option.
+  assert.match(first.permissionDecisionReason, /Edit by id\? Options: Yes, by id \(Recommended\) \(Like the remove command\) \| No/);
+  assert.match(first.permissionDecisionReason, /What exactly does it print on success/);
+  const slug = first.permissionDecisionReason.match(/started spec session "([^"]+)"/)[1];
+  const session = await loadSession(root, slug);
+  assert.equal(session.request, 'Add a way to fix a typo in a claim I already added.');
+  assert.ok(session.nodes.length >= 3);
+  assert.doesNotMatch((await ask()).stdout ?? '', /spec_session/, 'only once');
+  // A session now exists, so the first-edit reminder stays quiet.
+  const edit = await runHook('pre-tool-use', root, { session_id: 'a1', tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/claims.ts') } }, 'claude-code');
+  assert.doesNotMatch(edit.stdout ?? '', /no spec_session has been started/);
+  // With a session started after the prompt, asking goes straight through.
+  await runHook('user-prompt-submit', root, { session_id: 'a2', prompt: 'Add a way to rename the author of a claim.', cwd: root }, 'claude-code');
+  await startSession(root, 'Add a way to rename the author of a claim.');
+  assert.doesNotMatch((await runHook('pre-tool-use', root, { session_id: 'a2', tool_name: 'AskUserQuestion', tool_input: { questions: [] } }, 'claude-code')).stdout ?? '', /deny/);
+  // A request outside the spec lane is never sent back.
+  await runHook('user-prompt-submit', root, { session_id: 'a3', prompt: 'Fix the typo in src/claims.ts', cwd: root }, 'claude-code');
+  assert.doesNotMatch((await runHook('pre-tool-use', root, { session_id: 'a3', tool_name: 'AskUserQuestion', tool_input: { questions: [] } }, 'claude-code')).stdout ?? '', /deny/);
+});

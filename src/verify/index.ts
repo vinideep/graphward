@@ -25,6 +25,9 @@ import path from "node:path";
 import { runProcess } from "../process/index.js";
 import { parseGitStatusPaths } from "./git-paths.js";
 import { resolveRuntimeInvocation } from "../runtime/invocation.js";
+import { narrowableCommand, scriptTemplate, type NarrowableCommand } from "./test-commands.js";
+import { clearProgress, markRunning, passedChecks, savePassedCheck } from "./progress.js";
+export { runningVerification } from "./progress.js";
 
 export const RECEIPT_SCHEMA_VERSION = 3;
 const MISSING_FILE_HASH = "missing";
@@ -32,6 +35,8 @@ const RECEIPT_DIR = ".graphward/.verify";
 const RECORD_FILE = "verification-records.json";
 const LEGACY_RECEIPT_FILE = "receipts.json";
 const MAX_RECEIPTS = 20;
+/** Set for check commands: the project whose verification they are part of. */
+export const VERIFYING_ENV = "GRAPHWARD_VERIFYING";
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
 export interface CommandRun {
@@ -44,6 +49,8 @@ export interface CommandRun {
   error?: string;
   executable?: string;
   args?: string[];
+  /** Set when this pass was reused from an interrupted run on identical bytes, configuration and runtime. */
+  passedAt?: string;
 }
 
 export interface VerificationRecord {
@@ -73,9 +80,20 @@ export interface VerificationRecord {
   runtimeGeneration?: string;
   requiredCommands?: string[];
   requiredChecksSatisfied?: boolean;
-  executionSpecification?: { plannedCommands: string[]; timeoutMs: number; mode: "baseline" | "impact"; selectedArgs?: string[] };
+  executionSpecification?: { plannedCommands: string[]; timeoutMs: number; mode: "baseline" | "impact"; selectedArgs?: string[]; affectedTests?: string[]; affectedDepth?: number };
+  /** Present when an affected-scope selection replaced the full test command. */
+  affectedSelection?: { tests: string[]; perFile: Record<string, string[]>; maxDepth: number; testCommand: string; excluded?: string[];
+    /** Required test command -> the narrowed command that stood in for it, or null when it has no affected test. */
+    replacements?: Record<string, string | null>;
+    /** Outside Git: the passing record this change was measured against, so the chain covers every file. */
+    baseline?: string };
   executionSpecificationHash?: string;
+  /** "background": the wider affected run the Stop hook started after the direct tests passed. */
+  origin?: "background";
 }
+
+/** Set on the detached `gw verify` the Stop hook starts for the wider affected tests. */
+export const VERIFY_ORIGIN_ENV = "GRAPHWARD_VERIFY_ORIGIN";
 
 /** @deprecated Use VerificationRecord instead */
 export type Receipt = VerificationRecord;
@@ -86,8 +104,26 @@ export interface VerifyOptions {
   timeoutMs?: number;
   mode?: "baseline" | "impact";
   impactOnly?: boolean;
+  /**
+   * hooks.verifyScope = "affected": replace the project test command with only the graph-selected
+   * tests when the selection provably covers every changed source file; otherwise run the full
+   * baseline. Unlike explicit `mode: "impact"`, an incomplete selection never fails or skips.
+   */
+  affected?: boolean;
+  /** With `affected`: refuse (throw) instead of falling back to the full baseline. Used inside hooks. */
+  affectedOnly?: boolean;
   changedFiles?: string[];
   provenance?: 'human' | 'agent' | 'unknown';
+  /** Total time for all commands together; `timeoutMs` still bounds each one. */
+  budgetMs?: number;
+  /** Reuse checks an interrupted run already passed on identical inputs (default true). */
+  resume?: boolean;
+  /** Stops the running check and its child processes. */
+  signal?: AbortSignal;
+  onProgress?: (message: string) => void;
+  /** With `affected`: import depth for test selection (default hooks.affectedTestDepth, else 2). */
+  affectedDepth?: number;
+  origin?: "background";
 }
 
 // ---------------------------------------------------------------------------
@@ -168,6 +204,24 @@ export async function detectCheckCommands(root: string): Promise<string[]> {
     try { await readFile(path.join(root, marker), "utf8"); return [cmd]; } catch { /* next */ }
   }
   return [];
+}
+
+/**
+ * A `{files}` command template that runs only the given test files, from configuration
+ * (`hooks.affectedTestCommand`) or a recognised single-runner `test` script. Undefined means
+ * affected-scope verification is unavailable and the full baseline runs.
+ */
+export async function affectedTestCommand(root: string): Promise<string | undefined> {
+  try {
+    const { loadGwConfig } = await import("../config/index.js");
+    const configured = (await loadGwConfig(root)).hooks?.affectedTestCommand;
+    if (typeof configured === "string" && configured.includes("{files}")) return configured;
+  } catch { /* fall through to detection */ }
+  try {
+    const script = (JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as { scripts?: Record<string, string> }).scripts?.test ?? "";
+    return scriptTemplate(script);
+  } catch { /* not a node project */ }
+  return undefined;
 }
 
 /** Includes every auto-detection input and configured checks, even when commands were explicit. */
@@ -310,7 +364,7 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
 // Running verification
 // ---------------------------------------------------------------------------
 
-async function runOne(root: string, command: string, timeoutMs: number, args?: string[]): Promise<CommandRun> {
+async function runOne(root: string, command: string, timeoutMs: number, args?: string[], signal?: AbortSignal): Promise<CommandRun> {
   const started = Date.now();
   // Verification commands are explicitly configured project commands. Invoke
   // the platform shell as an argument-array process so all subprocesses still
@@ -319,7 +373,11 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
     ? { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", command], windowsVerbatimArguments: true }
     : { command: "/bin/sh", args: ["-c", command] };
   const request = args ? { command: process.execPath, args } : shell;
-  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024 });
+  // A verification launched from inside a Node test process inherits NODE_TEST_CONTEXT, and a
+  // nested `node --test` then skips every file and exits 0: a "pass" that ran nothing.
+  const { NODE_TEST_CONTEXT: _nestedTestContext, ...env } = process.env;
+  // A check that itself verifies this project must not wait for the run it belongs to.
+  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env: { ...env, [VERIFYING_ENV]: await realpath(root) }, signal });
   return {
     command,
     exitCode: result.exitCode,
@@ -328,8 +386,31 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
     executable: result.command,
     args: result.args,
     durationMs: Date.now() - started,
-    outputTail: `${result.stdout}${result.stderr}`.slice(-800) || undefined,
+    outputTail: outputTail(`${result.stdout}${result.stderr}`, result.exitCode),
   };
+}
+
+/**
+ * The end of a command's output, followed by the names of any failing tests. Reports show only
+ * the last lines, and for a long run that is the summary ("# fail 1"), not which test failed, so a
+ * flaky failure could not be identified afterwards.
+ */
+export function outputTail(output: string, exitCode: number): string | undefined {
+  const tail = output.slice(-800);
+  if (exitCode === 0) return tail || undefined;
+  const lines = output.split("\n");
+  const failing: string[] = [];
+  for (let index = 0; index < lines.length && failing.length < 5; index += 1) {
+    const line = lines[index];
+    // node --test (TAP), vitest/jest, pytest.
+    const name = /^\s*not ok \d+ - (.+)$/.exec(line)?.[1] ?? /^\s*(?:FAIL|✕|×)\s+(.+)$/.exec(line)?.[1] ?? /^FAILED\s+(.+)$/.exec(line)?.[1];
+    if (!name || /^test\/.*\.test\.\w+$/.test(name.trim()) && failing.length) continue;
+    const error = lines.slice(index + 1, index + 12).find(item => /^\s*(?:error|Error|AssertionError|expected|Expected)\b/.test(item.trim()));
+    failing.push(`- ${name.trim().slice(0, 160)}${error ? `\n    ${error.trim().slice(0, 200)}` : ""}`);
+  }
+  if (!failing.length) return tail || undefined;
+  const summary = `Failing tests:\n${[...new Set(failing)].join("\n")}`;
+  return `${tail.trimEnd()}\n${summary}`;
 }
 
 export interface VerifyResult {
@@ -408,6 +489,144 @@ export async function withinNonGitScope(root: string, files: string[]): Promise<
   return files.filter((file) => universe.has(file));
 }
 
+export type AffectedRunPlan =
+  | { ok: true; commands: string[]; selection: NonNullable<VerificationRecord["affectedSelection"]>; reason: string }
+  | { ok: false; reason: string };
+
+/**
+ * The narrowed command for each required test command. Every selected test must belong to one of
+ * them; a test command none of the selected tests belongs to maps to null (nothing to run).
+ */
+/** A leading build step in an affected-test template (`npm run build && node --test {files}`). */
+const LEADING_BUILD = /^\s*(?:npm run build|pnpm(?: run)? build|yarn(?: run)? build|npx tsc|tsc)(?:\s+[^&|;]*)?\s*&&\s*/;
+/** Files a TypeScript build compiles; tests in .mjs/.js/.py read the existing output. */
+const COMPILED_SOURCE = /\.(?:ts|tsx|mts|cts)$/;
+/**
+ * Drops a template's leading build step when no changed file is compiled source: rebuilding for a
+ * test-only or docs-only change cost minutes per Stop. Assumes the build output matches HEAD's
+ * sources, as it does after any earlier build in the same checkout.
+ */
+export function skipBuildWhenUnneeded(template: string, changed: string[] | undefined): string {
+  if (!changed?.length || changed.some(file => COMPILED_SOURCE.test(file) && !file.endsWith(".d.ts"))) return template;
+  return template.replace(LEADING_BUILD, "");
+}
+
+async function narrowCommands(root: string, commands: string[], tests: string[], changed?: string[]): Promise<Record<string, string | null>> {
+  const found = await affectedTestCommand(root);
+  const configured = found === undefined ? undefined : skipBuildWhenUnneeded(found, changed);
+  const rootTest = commands.find(command => /^(?:npm test|npm run test|pnpm test|pnpm run test|yarn test|yarn run test)$/.test(command));
+  if (configured && rootTest) return { [rootTest]: configured.replace("{files}", () => tests.map(file => `'${file}'`).join(" ")) };
+  const narrowable: Array<{ command: string; runner: NarrowableCommand }> = [];
+  for (const command of commands) { const runner = await narrowableCommand(root, command); if (runner) narrowable.push({ command, runner }); }
+  if (!narrowable.length) throw new Error(configured ? `required checks have no test command to narrow (${commands.join(", ") || "none"})` : "no affected-test command; set hooks.affectedTestCommand, e.g. \"npm run build && node --test {files}\"");
+  const assigned = new Map(narrowable.map(item => [item.command, [] as string[]]));
+  for (const test of tests) {
+    const accepting = narrowable.filter(item => item.runner.accepts(test));
+    if (!accepting.length) throw new Error(`no required test command can run ${test} on its own`);
+    // The most specific folder owns the test; two runners of one folder both get it.
+    const depth = Math.max(...accepting.map(item => item.runner.dir.length));
+    for (const item of accepting) if (item.runner.dir.length === depth) assigned.get(item.command)!.push(test);
+  }
+  return Object.fromEntries(narrowable.map(({ command, runner }) => [command, assigned.get(command)!.length ? runner.narrow(assigned.get(command)!) : null]));
+}
+
+/**
+ * Outside Git (an umbrella folder of repositories) there is no HEAD to diff against, so the change
+ * set is every file that differs from the latest passing run of the same required checks. An
+ * affected-scope pass counts only when it was itself measured against such a run.
+ */
+export async function changedSinceBaseline(root: string): Promise<{ files: string[]; baseline: string } | undefined> {
+  const required = JSON.stringify(await requiredCheckCommands(root));
+  const canonicalRoot = await realpath(root);
+  const base = (await readRecords(root)).find(record => record.verdict === "pass" && record.requiredChecksSatisfied === true && !record.gitAvailable && record.projectRoot === canonicalRoot
+    && JSON.stringify(record.requiredCommands) === required && (record.mode === "baseline" || !!record.affectedSelection?.baseline));
+  if (!base) return undefined;
+  const files = new Set<string>();
+  for (const file of new Set([...Object.keys(base.files), ...await nonGitProjectFiles(root)])) {
+    const value = base.files[file];
+    if ((typeof value === "string" ? value : value?.hash) !== ((await hashFile(root, file)) ?? MISSING_FILE_HASH)) files.add(file);
+  }
+  return { files: [...files].sort(), baseline: base.createdAt };
+}
+
+/** How long the required checks took the last time they all ran, in ms. */
+export async function expectedDurationMs(root: string): Promise<number | undefined> {
+  const required = await requiredCheckCommands(root);
+  const key = JSON.stringify(required);
+  const record = (await readRecords(root)).find(item => item.mode === "baseline" && JSON.stringify(item.requiredCommands) === key && item.commands.length === required.length);
+  return record?.commands.reduce((total, run) => total + run.durationMs, 0);
+}
+
+/** Current content hash of each file ("missing" when deleted). */
+export async function hashFiles(root: string, files: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const file of [...files].sort()) out[file] = (await hashFile(root, file)) ?? MISSING_FILE_HASH;
+  return out;
+}
+
+/** Files among `files` whose current bytes differ from `hashes`. */
+export async function differingFiles(root: string, files: string[], hashes: Record<string, string>): Promise<string[]> {
+  const out: string[] = [];
+  for (const file of files) if (hashes[file] !== ((await hashFile(root, file)) ?? MISSING_FILE_HASH)) out.push(file);
+  return out;
+}
+
+/**
+ * Whether `changed` can be verified by graph-selected tests alone, and the commands that would
+ * do it. Never runs anything: the Stop hook uses this to decide whether it may verify in-hook.
+ */
+/** Style/lint checks: whole-project, produce no build output, and often fail on pre-existing code. */
+export function isLintCommand(command: string): boolean {
+  return /(?:^|[\s:/])(?:lint|eslint|prettier|stylelint|biome|format(?::check)?)(?:$|[\s:])/.test(command);
+}
+
+export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number): Promise<AffectedRunPlan> {
+  try {
+    const { loadGwConfig } = await import("../config/index.js");
+    const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
+    const graphPath = path.join(root, ".graphward/graph/dependency-graph.json");
+    let graph = JSON.parse(await readFile(graphPath, "utf8"));
+    const { selectAffectedTests } = await import("./impact.js");
+    // Files the project's own policy (.gwignore, generated paths) keeps out of GraphWard are
+    // never graph-mapped; they are reported instead of forcing the whole suite.
+    const { ProjectFilePolicy } = await import("../project-files/index.js");
+    const policy = await ProjectFilePolicy.load(root);
+    const excludedByPolicy = new Set<string>();
+    for (const file of changed) { try { const decision = await policy.explainExisting(file); if (decision && !decision.included) excludedByPolicy.add(file); } catch { /* deleted or unreadable: stays mappable */ } }
+    const select = () => selectAffectedTests(changed, graph, { maxDepth: depth ?? (typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2), isExcluded: file => excludedByPolicy.has(file) });
+    let selection = select();
+    // A graph written by another GraphWard build (an older runtime, or a project's own tests
+    // regenerating it) can lack test->source edges. Rebuild once with this runtime before
+    // concluding a change is unmapped and paying for the full suite. A graph that predates Python
+    // import resolution would silently select too few tests, so it is never used as it is.
+    const { buildGraph, graphNeedsRebuild } = await import("../graph/index.js");
+    if (selection.unmapped.length || graphNeedsRebuild(graph)) {
+      await buildGraph(root, { write: true });
+      graph = JSON.parse(await readFile(graphPath, "utf8"));
+      selection = select();
+    }
+    if (selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
+    if (selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
+    if (!selection.tests.length) throw new Error("no changed source file needs tests");
+    for (const file of selection.tests) {
+      if (!/^[A-Za-z0-9_.@+/-]+$/.test(file) || file.startsWith("-") || file.split("/").includes("..") || !(await hashFile(root, file))) throw new Error(`unsafe or missing selected test path: ${file}`);
+    }
+    const replacements = await narrowCommands(root, commands, selection.tests, changed);
+    const narrowed = Object.entries(replacements);
+    const planned = commands.flatMap(command => command in replacements ? replacements[command] ?? [] : [command]);
+    return {
+      ok: true,
+      // Whole-project lint runs after the affected tests: it produces nothing the tests need, and
+      // running it first meant one pre-existing lint error hid every test result.
+      commands: [...planned.filter(command => !isLintCommand(command)), ...planned.filter(isLintCommand)],
+      selection: { tests: selection.tests, perFile: selection.perFile, maxDepth: selection.maxDepth, testCommand: narrowed[0][0], replacements, ...(selection.excluded.length ? { excluded: selection.excluded } : {}) },
+      reason: `Affected scope: ${selection.tests.length} test file(s) selected through runtime imports (depth ${selection.maxDepth}) for ${Object.keys(selection.perFile).length} changed source file(s)${selection.excluded.length ? `; ${selection.excluded.length} changed file(s) outside GraphWard's project policy are not test-mapped (${selection.excluded.slice(0, 3).join(", ")}${selection.excluded.length > 3 ? ", …" : ""})` : ""}; full suite left to \`gw verify --full\`/CI`,
+    };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /**
  * Execute the project's checks and write a receipt binding the outcome to the
  * exact bytes verified. Hashes are captured AFTER the commands run, so a receipt
@@ -446,6 +665,16 @@ export async function runVerification(root: string, options: VerifyOptions = {})
     }
   }
   const inGitRepo = (await git(root, ["rev-parse", "--is-inside-work-tree"]))?.trim() === "true";
+  let affectedSelection: VerificationRecord["affectedSelection"];
+  if (options.affected && mode === "baseline" && (!options.commands || JSON.stringify(options.commands) === JSON.stringify(requiredCommands))) {
+    const sinceBaseline = inGitRepo ? undefined : await changedSinceBaseline(root);
+    const changed = new Set([...(options.changedFiles ?? (inGitRepo ? await changedFiles(root) : [])), ...(sinceBaseline?.files ?? [])]);
+    const plan = await planAffectedRun(root, commands, [...changed], options.affectedDepth);
+    if (plan.ok) {
+      commands = plan.commands; affectedSelection = { ...plan.selection, ...(sinceBaseline ? { baseline: sinceBaseline.baseline } : {}) }; mode = "impact"; selectionReason = plan.reason;
+    } else if (options.affectedOnly) throw new Error(`Affected-test selection unavailable: ${plan.reason}`);
+    else selectionReason = `Affected-test selection unavailable, so the full baseline ran: ${plan.reason}`;
+  }
   const scope = new Set([...(options.changedFiles ?? []), ...(inGitRepo ? await changedFiles(root) : await nonGitProjectFiles(root))]);
   const snapshot = async (files: Iterable<string>) => {
     const hashes: Record<string, string> = {};
@@ -460,12 +689,36 @@ export async function runVerification(root: string, options: VerifyOptions = {})
   const before = await snapshot(scope);
   const head = (await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null;
   const runs: CommandRun[] = [];
-  for (const command of commands) {
-    const args = command === "npm test" ? selectedArgs : undefined;
-    const actualCommand = args ? `${process.execPath} ${args.map((arg) => JSON.stringify(arg)).join(" ")}` : command;
-    const run = await runOne(root, actualCommand, timeoutMs, args);
-    runs.push(run);
-    if (run.exitCode !== 0 || run.timedOut || run.error) break;
+  const resumable = options.resume !== false && !selectedArgs;
+  const progressKey = hashContent(JSON.stringify({ root: await realpath(root), head, specificationBefore, runtimeGeneration, requiredCommands, before }));
+  const passed = resumable ? await passedChecks(root, progressKey) : {};
+  const deadline = options.budgetMs ? Date.now() + options.budgetMs : undefined;
+  await ensureGitignored(root).catch(() => {});
+  const nested = process.env[VERIFYING_ENV] === await realpath(root);
+  const marker = nested ? { update: async () => {}, clear: async () => {} } : await markRunning(root, plannedCommands, before);
+  try {
+    for (const command of commands) {
+      const args = command === "npm test" ? selectedArgs : undefined;
+      const actualCommand = args ? `${process.execPath} ${args.map((arg) => JSON.stringify(arg)).join(" ")}` : command;
+      const earlier = passed[actualCommand];
+      if (earlier) {
+        options.onProgress?.(`REUSED  ${actualCommand}  (passed ${earlier.passedAt} on the same content)`);
+        runs.push(earlier);
+        continue;
+      }
+      await marker.update(actualCommand);
+      options.onProgress?.(`RUNNING  ${actualCommand}`);
+      const limit = deadline ? Math.max(1_000, Math.min(timeoutMs, deadline - Date.now())) : timeoutMs;
+      const run = await runOne(root, actualCommand, limit, args, options.signal);
+      if (options.signal?.aborted) throw new Error("Verification was interrupted.");
+      runs.push(run);
+      options.onProgress?.(`${run.exitCode === 0 ? "PASS" : "FAIL"}  ${actualCommand}  (${run.durationMs}ms)`);
+      if (run.exitCode !== 0 || run.timedOut || run.error) break;
+      // A pass may only be resumed for the bytes it ran on, so anything edited meanwhile discards it.
+      if (resumable && !(await differingFiles(root, Object.keys(before), before)).length) await savePassedCheck(root, progressKey, run);
+    }
+  } finally {
+    await marker.clear();
   }
   const afterScope = inGitRepo ? await changedFiles(root) : await nonGitProjectFiles(root);
   const files = await snapshot(new Set([...scope, ...afterScope]));
@@ -474,18 +727,35 @@ export async function runVerification(root: string, options: VerifyOptions = {})
   let runtimeAfter: string | undefined;
   try { runtimeAfter = resolveRuntimeInvocation().generation; } catch { /* Invalid or replaced runtime cannot validate this execution. */ }
   const verdict = runs.length > 0 && runs.length === commands.length && runs.every((run) => run.exitCode === 0 && !run.timedOut && !run.error) && changedDuringChecks.length === 0 && headAfter === head && runtimeAfter === runtimeGeneration && specificationBefore === await checkSpecificationHash(root) ? "pass" : "fail";
-  const executionSpecification = {plannedCommands,timeoutMs,mode,...(selectedArgs ? {selectedArgs} : {})};
-  const requiredChecksSatisfied = verdict === "pass" && mode === "baseline" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && requiredCommands.every(command => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error));
+  const executionSpecification = {plannedCommands,timeoutMs,mode,...(selectedArgs ? {selectedArgs} : {}),...(affectedSelection ? {affectedTests:affectedSelection.tests,affectedDepth:affectedSelection.maxDepth} : {})};
+  const ranAndPassed = (command: string) => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error);
+  // An affected-scope run satisfies the requirement only through a complete selection: every
+  // non-test required command still ran, and the narrowed test command stands in for the suite.
+  const requiredChecksSatisfied = verdict === "pass" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
+    mode === "baseline" ? requiredCommands.every(ranAndPassed)
+    : !!affectedSelection && Object.values(affectedSelection.replacements ?? {}).some(Boolean) && requiredCommands.every(command => {
+      const replacements = affectedSelection!.replacements ?? {};
+      if (!(command in replacements)) return ranAndPassed(command);
+      const narrowed = replacements[command];
+      return narrowed === null || ranAndPassed(narrowed);
+    }));
+  // Outside Git an affected run with no baseline to measure against tested only the files it was
+  // told about, so it must not vouch for the rest of the folder.
+  const boundFiles = affectedSelection && !inGitRepo && !affectedSelection.baseline
+    ? Object.fromEntries(Object.entries(files).filter(([file]) => options.changedFiles?.includes(file))) : files;
   const record: VerificationRecord = {
     schemaVersion: RECEIPT_SCHEMA_VERSION, createdAt: new Date().toISOString(), head, projectRoot: await realpath(root),
-    commands: runs, plannedCommands, skippedCommands, files, gitAvailable: inGitRepo, verdict,
+    commands: runs, plannedCommands, skippedCommands, files: boundFiles, gitAvailable: inGitRepo, verdict,
     mode, selectionReason, changedDuringChecks,
     provenance: options.provenance ?? "unknown", provenanceAssurance: "declared",
     checkSpecificationHash: specificationBefore, runtimeGeneration,
     requiredCommands, requiredChecksSatisfied, executionSpecification, executionSpecificationHash:hashContent(JSON.stringify(executionSpecification)),
+    ...(affectedSelection ? { affectedSelection } : {}),
+    ...(options.origin ? { origin: options.origin } : {}),
   };
   record.verificationHash = hashContent(JSON.stringify(record));
   await writeRecord(root, record);
+  if (verdict === "pass") await clearProgress(root);
   return { record, receipt: record, noCommands: runs.length === 0 };
 }
 

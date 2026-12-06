@@ -1,21 +1,21 @@
 # AI-DLC State
-<!-- freshness: last_checked=2026-10-27 -->
+<!-- freshness: last_checked=2026-11-24 -->
 
 ## Current Position
 
 | Field | Value |
 |---|---|
 | Phase | construction |
-| Stage | Local audit repairs verified and synchronized |
+| Stage | Lean MCP profile, faster search and background setup indexing verified |
 | Active workflow | `graphward` |
 | Active hat | graphward |
-| Active unit | AUDIT-REPAIR-20261026 |
-| Completion status | complete |
+| Active unit | IMP-ab-2026-11-walk |
+| Completion status | in-progress |
 
 ## Progress Breadcrumb
 
 ```
-AI-DLC: Construction -> Local audit repairs verified and synchronized -> Complete locally
+AI-DLC: construction -> lean-defaults -> verified
 ```
 
 ## Active Delivery

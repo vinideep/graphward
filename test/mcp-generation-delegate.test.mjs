@@ -31,6 +31,8 @@ async function isolatedInstall(t) {
   await cp(path.join(checkout, 'package.json'), path.join(pkg, 'package.json'));
   await symlink(path.join(checkout, 'node_modules'), path.join(pkg, 'node_modules'), 'dir');
   await mkdir(path.join(project, '.graphward', 'knowledge-base'), { recursive: true });
+  // The task-gate tools are listed under the core profile (the default lean profile hides them).
+  await writeFile(path.join(project, '.graphward', 'gw.config.json'), JSON.stringify({ mcp: { tools: 'core' } }));
   return { pkg, project };
 }
 
@@ -78,7 +80,7 @@ test('a stale server delegates to the current verified build instead of refusing
 
   const proposed = await client.callTool({ name: 'propose_task_contract', arguments: { root: project, host: 'claude-code', sessionId: 'generation-test', contract: { kind: 'fix', request: 'Delegated proposal', intendedUsers: ['agents'], behavior: ['b'], nonGoals: ['n'], acceptanceCriteria: ['a'], scope: ['src/'], constraints: [], questions: [] } } });
   assert.ok(!proposed.isError, JSON.stringify(proposed.content));
-  assert.match(proposed.content[0].text, /confirmation-required/);
+  assert.match(proposed.content[0].text, /"status":"confirmed"/, "with no task gate the delegated proposal confirms itself");
 });
 
 test('a stale server still refuses when the build on disk is not a valid generation', { timeout: 60000 }, async t => {

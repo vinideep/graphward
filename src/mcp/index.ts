@@ -15,6 +15,7 @@ import { packageVersion } from "../version.js";
 import { resolveRuntimeInvocation, runtimeIdentityStatus } from "../runtime/invocation.js";
 import { MCP_API_VERSION } from "../graph/schema.js";
 import { createConsolidatedRegistry } from "./consolidated.js";
+import { advertisedTools, mcpToolProfile } from "./tool-profile.js";
 import type { ApiSnapshotExchange } from "../gates/api-snapshot.js";
 
 // Resolve the token budget for a tool call. Precedence:
@@ -324,10 +325,8 @@ export const MCP_TOOL_SUMMARY: ReadonlyArray<readonly [string, string]> = [
   ["validate_change", "run impact, safety gates, claims, knowledge, and citation validation"],
   ["sync_engineering_knowledge", "refresh affected graph, provider indexes, claims, and knowledge health after edits"],
   ["provider_status", "report pinned provider health, versions, fallbacks, and remediation"],
-  ["simulate_change_intent", "simulate pre-edit change intent blast radius, routes, and tests"],
-  ["evaluate_counterfactual", "evaluate tentative patch overlay branch and detect introduced dependency cycles"],
-  ["assess_risk", "compute multi-dimensional risk profile and tiered verification plan"],
-  ["slice_graph", "hierarchically slice monorepo graph at global, package, community, or task level"],
+  ["find_symbol", "locate where a symbol is defined"],
+  ["who_calls", "list the callers of a symbol"],
 ];
 
 /**
@@ -410,7 +409,10 @@ export async function startMcpServer(projectRoot: string): Promise<void> {
     if (!runtimeIdentityStatus().current) {
       try { return await (await delegate()).listTools(); } catch { /* invalid build: calls will report it */ }
     }
-    return { tools: consolidated.list() };
+    // The core profile keeps schema tokens low for hosts that load every tool; all stay callable.
+    let config: Record<string, unknown> | undefined;
+    try { config = await loadGwConfig(projectRoot); } catch { config = undefined; }
+    return { tools: advertisedTools(consolidated.list(), mcpToolProfile(config)) };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
@@ -666,5 +668,7 @@ export async function startMcpServer(projectRoot: string): Promise<void> {
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  const { recordServerPresence } = await import("./presence.js");
+  await recordServerPresence(projectRoot, await packageVersion()).catch(() => undefined);
 }
 import { toCanonicalPath } from "../providers/workspace.js";

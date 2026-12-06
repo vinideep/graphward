@@ -7,7 +7,8 @@ import { checkEvidenceHashes, recordEvidenceHashes } from "../evidence/index.js"
 import { buildGraph, loadExistingGraph } from "../graph/index.js";
 import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.js";
 import { prepareProviders } from "../providers/manager.js";
-import { runCceIndex } from "../providers/cce.js";
+import { runCceIndex, startBackgroundCceIndex } from "../providers/cce.js";
+import { resolveRuntimeInvocation } from "../runtime/invocation.js";
 import { runGraphifyExtraction } from "../providers/graphify.js";
 import type { PrepareProvidersResult } from "../providers/types.js";
 import type { ProcessRunner } from "../process/index.js";
@@ -29,6 +30,11 @@ export interface InitializeOptions {
   runner?: ProcessRunner;
   promptOverwrite?: (filePath: string) => Promise<boolean>;
   onProgress?: (message: string) => void;
+  /**
+   * Build the CCE index in a detached process when the project has more source files than this,
+   * so setup finishes in seconds; native search serves queries until the index is ready.
+   */
+  backgroundIndexAboveFiles?: number;
 }
 
 export interface InitializationEvidence {
@@ -50,7 +56,7 @@ export interface InitializeResult {
   setup: SetupResult;
   providers: PrepareProvidersResult;
   graphify: Awaited<ReturnType<typeof runGraphifyExtraction>> | { ok: false; degraded: boolean; message: string };
-  cce: Awaited<ReturnType<typeof runCceIndex>> | { ok: false; degraded: boolean; message: string };
+  cce: Awaited<ReturnType<typeof runCceIndex>> | { ok: false; degraded: boolean; message: string; background?: boolean };
   evidencePath?: string;
   generationBriefPath?: string;
   evidence?: InitializationEvidence;
@@ -228,9 +234,22 @@ export async function runInitialization(root: string, options: InitializeOptions
   log(`Canonical GraphWard graph built: ${graph.nodeCount} nodes, ${graph.edgeCount} edges (${graph.fileCount} files).`);
 
   const cceStatus = providers.statuses.find((status) => status.name === "cce");
-  const cce = cceStatus?.health === "healthy"
-    ? await runCceIndex(root, { runner: options.runner, providerHome: options.providerHome, onProgress: options.onProgress })
-    : { ok: false as const, degraded: providers.policy !== "native", message: "CCE unavailable or disabled; native GraphWard scoped retrieval used." };
+  const backgroundIndex = cceStatus?.health === "healthy" && !options.runner && !options.providerHome
+    && options.backgroundIndexAboveFiles !== undefined && graph.fileCount > options.backgroundIndexAboveFiles
+    && process.env.GRAPHWARD_NO_BACKGROUND_INDEX !== "1";
+  let cce: InitializeResult["cce"];
+  if (backgroundIndex) {
+    try {
+      const job = await startBackgroundCceIndex(root, resolveRuntimeInvocation());
+      cce = job.started || job.job ? { ok: false, degraded: false, background: true, message: job.message } : await runCceIndex(root, { onProgress: options.onProgress });
+    } catch {
+      cce = await runCceIndex(root, { onProgress: options.onProgress });
+    }
+  } else {
+    cce = cceStatus?.health === "healthy"
+      ? await runCceIndex(root, { runner: options.runner, providerHome: options.providerHome, onProgress: options.onProgress })
+      : { ok: false as const, degraded: providers.policy !== "native", message: "CCE unavailable or disabled; native GraphWard scoped retrieval used." };
+  }
   log(cce.message);
   const derived = await deriveClaims(root);
   log(`Derived claim baseline: ${derived.total} claim(s), ${derived.added} added, ${derived.removed} removed.`);
@@ -252,6 +271,6 @@ export async function runInitialization(root: string, options: InitializeOptions
   const requiredProviderRunFailed = providers.policy !== "native"
     && providers.ok
     && config.providers.requireProviders === true
-    && (!graphify.ok || !cce.ok);
+    && (!graphify.ok || (!cce.ok && !("background" in cce && cce.background)));
   return { ok: providers.ok && setup.installOp.conflicts === 0 && !requiredProviderRunFailed, degraded, setup, providers, graphify, cce, evidencePath, generationBriefPath, evidence, logs };
 }

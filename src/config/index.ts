@@ -138,6 +138,10 @@ export async function migrateGwConfig(root: string): Promise<{ changed: boolean;
   const configPath = path.join(root, GW_CONFIG_PATH);
   const [raw, legacy] = await Promise.all([readJson(configPath), readJson(path.join(root, LEGACY_CONFIG_PATH))]);
   const config = normalizeConfig(raw ?? DEFAULT_CONFIG, legacy);
+  // Nothing to migrate: leave the file to the installer, which seeds the recommended defaults
+  // (lean instructions, no task gate, Stop-run affected tests). Writing the bare default here ran
+  // before the installer, so its seed saw an existing file and every new install came up strict.
+  if (!raw && !legacy) return { changed: false, path: GW_CONFIG_PATH, config };
   const current = raw ? `${JSON.stringify(raw, null, 2)}\n` : undefined;
   const desired = `${JSON.stringify(config, null, 2)}\n`;
   if (current === desired) return { changed: false, path: GW_CONFIG_PATH, config };
@@ -148,6 +152,35 @@ export async function migrateGwConfig(root: string): Promise<{ changed: boolean;
   return { changed: true, path: GW_CONFIG_PATH, config };
 }
 export const migrateEiConfig = migrateGwConfig;
+
+/**
+ * Hook settings new installs get that an older project may never have chosen. `off` spells out
+ * the behaviour an unset key already has, so declining is remembered without changing anything.
+ */
+export const RECOMMENDED_HOOK_SETTINGS: ReadonlyArray<{ key: string; on: string; off: string; summary: string }> = [
+  { key: "verifyScope", on: "affected", off: "full", summary: "verify only the tests your change affects (CI or --full runs everything)" },
+  { key: "stopVerify", on: "auto", off: "instruct", summary: "GraphWard runs those tests itself when the agent finishes (Claude Code, Antigravity)" },
+  { key: "promptContext", on: "auto", off: "off", summary: "point the agent at the relevant code for each request" },
+  { key: "promptTriage", on: "auto", off: "off", summary: "ask, act or confirm depending on how clear the request is" },
+];
+
+/** Recommended hook settings this project has never set either way. */
+export async function unsetRecommendedHookSettings(root: string): Promise<typeof RECOMMENDED_HOOK_SETTINGS[number][]> {
+  const hooks = (await loadGwConfig(root)).hooks ?? {};
+  return RECOMMENDED_HOOK_SETTINGS.filter(setting => hooks[setting.key] === undefined);
+}
+
+/** Records the user's answer for settings that are still unset; never changes one already chosen. */
+export async function chooseRecommendedHookSettings(root: string, accept: boolean): Promise<void> {
+  const configPath = path.join(root, GW_CONFIG_PATH);
+  const config = await loadGwConfig(root);
+  const hooks: Record<string, unknown> = { ...(config.hooks ?? {}) };
+  for (const setting of RECOMMENDED_HOOK_SETTINGS) if (hooks[setting.key] === undefined) hooks[setting.key] = accept ? setting.on : setting.off;
+  const temporary = `${configPath}.tmp-${process.pid}`;
+  await mkdir(path.dirname(configPath), { recursive: true });
+  await writeFile(temporary, `${JSON.stringify({ ...config, hooks }, null, 2)}\n`, "utf8");
+  await rename(temporary, configPath);
+}
 
 export async function setProviderExpertMode(root: string, enabled: boolean): Promise<GwConfig> {
   return updateProviderConfig(root, { exposeRawMcp: enabled });

@@ -73,3 +73,30 @@ export function compactReport<T extends Record<string, any>>(report: T): T {
     ...("evidence" in report ? { evidence: compactEvidence(report.evidence) } : {}),
   };
 }
+
+const UNKNOWN_LIST_LIMIT = 12;
+/**
+ * Context unknowns repeat per occurrence: one real preparation listed 230+
+ * "Import target excluded by project policy at <file>:<line>" notes (about 6K tokens) that
+ * pushed the few decision-relevant gaps out of view. Collapse location-specific repeats into
+ * one counted line, list notes that mention the task's scope first, and cap the list.
+ */
+export function compactUnknowns(unknowns: unknown, scope: string[] = []): unknown {
+  if (!Array.isArray(unknowns) || unknowns.length <= 3) return unknowns;
+  const groups = new Map<string, { count: number; example: string }>();
+  for (const raw of unknowns) {
+    const message = String(raw);
+    const located = /^(.{8,120}?) at \S+:\d+\b/.exec(message);
+    const key = located ? located[1] : message;
+    const group = groups.get(key);
+    if (group) group.count++; else groups.set(key, { count: 1, example: message });
+  }
+  const prefixes = scope.map(entry => entry.replace(/\*.*$/, "").replace(/\/+$/, "")).filter(Boolean);
+  const relevant = (text: string) => prefixes.some(prefix => text.includes(prefix));
+  const lines = [...groups.entries()]
+    .map(([key, { count, example }]) => ({ text: count > 1 ? `${key} ×${count} (e.g. ${example})` : example, relevant: relevant(example), count }))
+    .sort((a, b) => Number(b.relevant) - Number(a.relevant) || a.count - b.count);
+  const listed = lines.slice(0, UNKNOWN_LIST_LIMIT).map(line => line.text);
+  const omitted = lines.length - listed.length;
+  return omitted > 0 ? [...listed, `…${omitted} more distinct unknown(s) omitted; total ${unknowns.length}.`] : listed;
+}

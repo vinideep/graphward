@@ -5,6 +5,8 @@ description: Prompts structured MCQ clarification questions interactively in the
 
 # Question File Engine
 
+> **Ask through `spec_session`.** Run every clarification round through the `spec_session` MCP tool (start → add → resolve/answer/skip → next → confirm). It answers facts from the code with checked `file:line` evidence instead of asking, asks decisions in rounds of up to four with a recommended answer first, and stops only when every area is settled. Decisions are saved in `docs/specs/<slug>/decisions.md`. The guidance below covers *what* to ask; the tool decides *when* and *how*.
+
 Prompt structured clarification questions interactively in the IDE chat using the `ask_question` tool. This pattern lets users answer immediately with selectable options in the IDE, eliminates the need to open separate files, and still produces durable decision artifacts for AI-DLC state.
 
 ## When to Use

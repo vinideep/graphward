@@ -98,6 +98,20 @@ export const WORKFLOW_NAMES = [
   "design-an-interface",
 ] as const;
 
+/**
+ * Entry workflows installed by default. The AI-DLC workflows (scoping, backlog, TDD, handoff, ...)
+ * and the specialist agents are installed only with `"aidlc": "on"` in gw.config.json, because every
+ * installed command, skill and agent is listed to the model on each request.
+ */
+export const CORE_WORKFLOW_NAMES = [
+  "initialize-graphward",
+  "graphward",
+  "map-architecture",
+  "analyze-impact",
+  "sync-graphward",
+  "review-engineering-change",
+] as const satisfies readonly (typeof WORKFLOW_NAMES)[number][];
+
 function templateRoot(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
   return path.resolve(here, "../templates/canonical");

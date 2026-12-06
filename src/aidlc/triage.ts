@@ -1,0 +1,269 @@
+import { requestIntent } from "../routing/catalog.js";
+import { classifyRequest } from "../context/orchestrator.js";
+
+/**
+ * Per-request triage (hooks.promptTriage = "auto"). Six benchmark rounds showed one fixed workflow
+ * is wrong for every request: a plain agent already handles concrete fixes well (GraphWard must stay
+ * out of the way), "where is X" questions gain from retrieval, features need the user's approval,
+ * and a vague change request should be clarified before anyone edits. Triage picks the lane from
+ * the user's own words, deterministically, so the agent gets one short instruction instead of the
+ * whole workflow.
+ *
+ *  answer  - a question or investigation: retrieval pack only.
+ *  direct  - a concrete bug fix or chore: just make it; scope and verification are automatic.
+ *  clarify - a change request without a concrete target or outcome: ask before editing.
+ *  confirm - a concrete feature/refactor: propose the scope and get it approved in the same turn.
+ *  plan    - planning/design: no gate instructions.
+ *  spec    - a new feature the prompt does not fully specify: run a grounded question session
+ *            (spec_session) before editing. Fully specified features stay direct.
+ */
+export type TriageLane = "answer" | "direct" | "clarify" | "confirm" | "plan" | "spec";
+export interface TriageQuestion { question: string; options: string[] }
+export interface TriagePointer { path: string; line: number; signature: string }
+export interface Triage {
+  lane: TriageLane;
+  kind?: "fix" | "chore" | "feature" | "refactor";
+  anchors: string[];
+  vague: string[];
+  reasons: string[];
+  questions: TriageQuestion[];
+  /** A small, fully specified chore that names its file: retrieval adds nothing. */
+  trivial: boolean;
+  /**
+   * A feature/refactor the user's prompt specifies completely (a concrete target, stated behaviour
+   * or a rename's identifiers, no vague goal, no security/database/API/architecture domain). Under
+   * hooks.taskGate = "auto-low-risk" its prompt approves a narrow, non-sensitive scope.
+   */
+  concrete?: boolean;
+  /** hooks.taskGate = "auto": the prompt approves a scope of any size (sensitive files excepted). */
+  approvesAnyScope?: boolean;
+  /** hooks.taskGate = "off": no gate exists. */
+  ungated?: boolean;
+}
+
+const ANCHORS: Array<[RegExp, string]> = [
+  [/(?:^|[\s`'"(])(?:\.{0,2}\/)?[\w.-]+\/[\w./-]+\.\w{1,5}\b|\b[\w-]+\.(?:tsx?|jsx?|mjs|cjs|py|go|rs|java|rb|json|ya?ml|md|toml|sql|css|html|sh)\b/, "file path"],
+  [/`[^`]{2,}`/, "code span"],
+  [/["“'][^"”']{3,}["”']/, "quoted text"],
+  [/(?:^|\s)--[a-z][\w-]{2,}/, "CLI flag"],
+  [/\b[a-z]+[A-Z][A-Za-z0-9]+\b|\b[a-z]+_[a-z0-9_]+\b|\b[A-Z][a-z]+[A-Z][A-Za-z]+\b/, "identifier"],
+  [/\b(?:error|exception|traceback|crash(?:es|ed)?|exit(?:s|ed)? with|status code|reports?|throws?|returns? (?:the |a |an )?\w+)\b/i, "observed behaviour"],
+  [/\b(?:should|must|instead of|expected|so that|exit with|exits with)\b/i, "expected behaviour"],
+];
+const TARGET_ANCHORS = new Set(["file path", "code span", "quoted text", "CLI flag", "identifier"]);
+const VAGUE_TERMS = /\b(?:improve|improvements?|better|enhance|optimi[sz]e|clean(?:\s|-)?up|tidy(?: up)?|polish|modernize|nicer|cleaner|faster|slicker|rework|revamp|overhaul|sort out|fix (?:the |all |some )?(?:issues|problems|bugs|stuff|things)|make (?:it|this|things) work|do something|refactor (?:the )?(?:code|codebase|project|module|everything))\b/gi;
+/** The grounded question loop, shared by the spec and clarify lanes. */
+/** The request adds a new command, endpoint, page or similar surface, which carries many decisions of its own. */
+const NEW_SURFACE = /\b(?:add|create|build|implement|introduce|ship)\s+(?:(?:a|an|the|new|some)\s+)*(?:`[^`]+`\s+|[\w.-]+\s+){0,3}?(?:command|subcommand|endpoint|route|page|screen|view|api|tool|integration|report|dashboard|export|import|workflow|service|feature)s?\b/i;
+/** A request for a new capability: "add a way to…", "let me filter…", "make it possible to…", "…so I can…". */
+const CAPABILITY = /\b(?:add|build|create|introduce|provide|give me)\s+(?:a\s+|an\s+|some\s+)?(?:new\s+)?(?:way|option|ability|means|mode|support)\b|\bmake it possible\b|^(?:let|allow) (?:me|us|users?|people)\b(?! know\b)|\bso (?:that )?(?:i|we|users?) can\b|\b(?:be able to|the ability to)\s+(?:specify|set|choose|configure|pick|turn|switch|see|get)\b/i;
+const WISH_FOR_SURFACE = /(?:^|[.!?;:]\s+|,\s+(?:but|so|and)\s+)(?:(?:so|and|but|also),?\s+)?(?:i'?d like|i would like|i'?d love|i want|we want|we'?d like|it would (?:also |really )?be (?:nice|great|good|useful|helpful))\b/i;
+
+/**
+ * How much observable behaviour the request pins down: numbers, quoted values, conditions and
+ * obligations. A new surface named with no such detail ("add a `gw config check` command that
+ * tells me what's wrong") leaves its real decisions (inputs, output, errors, limits) to a guess.
+ */
+function behaviourDetail(text: string): number {
+  // A quoted bare identifier ("hooks", "displayFormat") names something; it does not state output.
+  const quoted = (text.match(/"[^"]{1,80}"|“[^”]{1,80}”/g) ?? []).filter(quote => !/^["“][A-Za-z_][\w.-]*["”]$/.test(quote)).length;
+  const numbers = (text.replace(/`[^`]*`/g, " ").match(/\b\d+(?:\.\d+)?\b/g) ?? []).length;
+  const conditions = (text.match(/\b(?:when|whenever|if|unless|otherwise|instead of|only)\b/gi) ?? []).length;
+  const obligations = (text.match(/\b(?:must|shall|should|never|always)\b/gi) ?? []).length;
+  return quoted + numbers + conditions + obligations;
+}
+
+const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
+
+/** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
+const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
+const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i;
+
+export interface TriageOptions {
+  /** hooks.taskGate = "auto-low-risk": concrete features/refactors are approved by the prompt. */
+  autoApproveConcrete?: boolean;
+  /** hooks.taskGate = "auto": every concrete change request is approved by the prompt (no "confirm" lane). */
+  autoApproveAll?: boolean;
+  /** hooks.taskGate = "off": there is no gate, so instructions mention no scope or approval at all. */
+  gateOff?: boolean;
+}
+
+/**
+ * Whether the user's own words specify a feature or refactor completely enough that the prompt
+ * itself approves a narrow scope. Shared by triage (which lane) and the task gate (whether a
+ * prompt-derived confirmation is valid), so the two can never disagree.
+ */
+export function concreteChangeKind(prompt: string): "feature" | "refactor" | undefined {
+  const text = prompt.trim();
+  if (requestIntent(text) !== "mutate") return undefined;
+  if ((text.match(VAGUE_TERMS) ?? []).length) return undefined;
+  const anchors = ANCHORS.filter(([pattern]) => pattern.test(text)).map(([, label]) => label);
+  const targets = anchors.filter(anchor => TARGET_ANCHORS.has(anchor));
+  if (!targets.length) return undefined;
+  const classification = classifyRequest(text);
+  // Security, database, API and architecture changes always get an explicit approval.
+  if (classification.kind !== "feature" && classification.kind !== "bug") return undefined;
+  const refactor = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug";
+  if (refactor) {
+    // A rename/move names what it changes: two identifiers/paths or a target plus its destination.
+    const named = (text.match(/`[^`]{2,}`|\b[a-z]+[A-Z][A-Za-z0-9]+\b|\b[a-z]+_[a-z0-9_]+\b|\b[A-Z][a-z]+[A-Z][A-Za-z]+\b|[\w.-]+\/[\w./-]+\.\w{1,5}\b/g) ?? []).length;
+    return named >= 2 || /\b(?:to|into)\b/i.test(text) ? "refactor" : undefined;
+  }
+  if (classification.kind === "bug") return undefined; // a fix, handled by the fix path
+  const statesOutput = /\b(?:prints?|shows?|outputs?|writes?|logs?|lists?|accepts?|displays?|emits?|adds?|skips?|ignores?|fails?|defaults? to)\b/i.test(text.replace(/^\s*add\b/i, "").replace(/`[^`]*`|["“'][^"”']*["”']|(?:^|\s)--[\w-]+|[\w.-]+\/[\w./-]+/g, " "));
+  return anchors.some(anchor => !TARGET_ANCHORS.has(anchor)) || statesOutput || targets.length >= 2 ? "feature" : undefined;
+}
+
+/**
+ * `/graphward feature <request>`: the user says outright that this is a new feature to specify
+ * before building, so triage does not have to guess from the wording. Returns the request without
+ * the command, or undefined when the prompt is not that command.
+ */
+/** `/graphward audit [area]`: the area ("" for changed files, "all", or a path prefix), else undefined. */
+export function explicitAudit(prompt: string): string | undefined {
+  const match = /^\s*\/(?:graphward:)?graphward\s+audit\b[ \t]*([^\s]*)/i.exec(prompt);
+  return match ? match[1] ?? "" : undefined;
+}
+
+export function explicitFeature(prompt: string): string | undefined {
+  const match = /^\s*\/(?:graphward:)?graphward\s+feature\b[\s:,-]*/i.exec(prompt);
+  const request = match ? prompt.slice(match[0].length).trim() : "";
+  return request || undefined;
+}
+
+export function triageRequest(prompt: string, pointers: TriagePointer[] = [], options: TriageOptions = {}): Triage {
+  // `/graphward audit …` reads and reports; its own intent questions go through the audit tool.
+  if (explicitAudit(prompt) !== undefined) return { anchors: [], vague: [], questions: [], trivial: false, lane: "answer", reasons: ["audit request (/graphward audit): no change is asked for"] };
+  const explicit = explicitFeature(prompt);
+  if (explicit !== undefined && options.gateOff) {
+    return { anchors: [], vague: [], questions: [], trivial: false, lane: "spec", kind: "feature", concrete: false, reasons: ["the user asked to specify this feature first (/graphward feature)"] };
+  }
+  const text = (explicit ?? prompt).trim();
+  const intent = requestIntent(text);
+  const anchors = ANCHORS.filter(([pattern]) => pattern.test(text)).map(([, label]) => label);
+  const vague = [...new Set((text.match(VAGUE_TERMS) ?? []).map(term => term.toLowerCase()))];
+  const reasons: string[] = [];
+  const base = { anchors, vague, questions: [] as TriageQuestion[], trivial: false };
+
+  if (intent === "plan") return { ...base, lane: "plan", reasons: ["planning or design request"] };
+  if (intent === "read" || intent === "discuss") return { ...base, lane: "answer", reasons: [`${intent} request: no change is asked for`] };
+
+  const targets = anchors.filter(anchor => TARGET_ANCHORS.has(anchor));
+  const behaviour = anchors.filter(anchor => !TARGET_ANCHORS.has(anchor));
+  // Underspecified: no concrete target and either a vague goal or no stated behaviour at all.
+  // Without a task gate the bar is higher: a described change ("fix the bug where X repeats") is
+  // enough for the agent to find the code itself, and every clarify round costs the user a turn.
+  // Only a vague goal or a bare few-word request with no target is worth asking about.
+  const underspecified = options.gateOff
+    ? !targets.length && (vague.length > 0 || (!behaviour.length && text.split(/\s+/).length < 5))
+    : !targets.length && (vague.length > 0 || !behaviour.length);
+  // "Yes, go ahead and clean it up the way you suggested": the earlier turns define "it", so asking
+  // again would only cost the user a round trip. Triage sees one prompt, not the conversation.
+  if (underspecified && FOLLOW_UP.test(text)) return { ...base, lane: "answer", reasons: ["follow-up that refers to the earlier conversation"] };
+  if (underspecified) {
+    reasons.push(vague.length ? `vague goal (${vague.join(", ")}) with no concrete target` : "no concrete target or expected behaviour");
+    return { ...base, lane: "clarify", reasons, questions: clarifyingQuestions(text, vague, pointers) };
+  }
+  if (intent === "ambiguous" && !behaviour.length) return { ...base, lane: "answer", reasons: ["no change is clearly requested"] };
+
+  const classification = classifyRequest(text);
+  const kind: Triage["kind"] = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug" ? "refactor"
+    : classification.kind === "bug" ? "fix"
+    : classification.kind === "simple" && !CAPABILITY.test(text) ? "chore"
+    : "feature";
+  const ungated = options.gateOff ? { ungated: true } : {};
+  if (kind === "fix" || kind === "chore") {
+    reasons.push(`concrete ${kind}: ${[...targets, ...behaviour].join(", ")}`);
+    return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path"), ...ungated };
+  }
+  const concrete = concreteChangeKind(text) !== undefined;
+  // A new feature with no concrete target or stated behaviour leaves its real decisions open
+  // (who, limits, failure handling, compatibility). Without a task gate nothing else asks them.
+  // A bare "I want…" counts only when it names a command or flag ("I'd like `gw verify --history`…");
+  // "I want to bump the version in package.json to 2.0.0" is a chore.
+  const namesSurface = /`[^`]+`|(?:^|\s)--[a-z][\w-]*/i.test(text);
+  const settledValue = targets.length > 0 && /\b(?:to|=)\s*(?:`[^`]+`|"[^"]+"|'[^']+'|v?\d[\w.-]*)/i.test(text);
+  // A wish names a surface only with a command or flag, or when it leaves the value open:
+  // "I want to bump the version in package.json to 2.0.0" settles it and is a plain change.
+  const wishSurface = WISH_FOR_SURFACE.test(text) && (namesSurface || !settledValue);
+  const openSurface = (NEW_SURFACE.test(text) || CAPABILITY.test(text) || wishSurface) && behaviourDetail(text) < 3;
+  // Only without a gate: under hooks.taskGate = "auto" the user chose "my request approves it".
+  // "Update the version in package.json to 2.0.0": a named file and the value it should end up with (settledValue).
+  // A wish ("it would be good to warn me when…") says what the user wants, not how it behaves; the
+  // file it names is where the change goes. Only a settled value makes it a plain change.
+  if (kind === "feature" && (((!concrete || wishSurface) && !settledValue) || openSurface) && options.gateOff) {
+    reasons.push(openSurface && concrete ? "new command or surface whose behaviour the request does not describe" : "new feature that the request does not fully specify");
+    return { ...base, lane: "spec", kind, reasons, concrete };
+  }
+  if (options.autoApproveAll) {
+    reasons.push(options.gateOff ? `concrete ${kind}` : `concrete ${kind}: the request approves it (hooks.taskGate=auto); only sensitive files still ask`);
+    return { ...base, lane: "direct", kind, reasons, concrete, approvesAnyScope: true, ...ungated };
+  }
+  if (concrete && options.autoApproveConcrete) {
+    reasons.push(`fully specified ${kind}: the prompt approves a narrow, non-sensitive scope`);
+    return { ...base, lane: "direct", kind, reasons, concrete };
+  }
+  reasons.push(`concrete ${kind} (${classification.kind}, risk ${classification.risk}): scope needs the user's approval`);
+  return { ...base, lane: "confirm", kind, reasons, concrete };
+}
+
+/** Questions specific to the request and grounded in the code retrieval found; never a generic "confirm scope". */
+function clarifyingQuestions(text: string, vague: string[], pointers: TriagePointer[]): TriageQuestion[] {
+  const questions: TriageQuestion[] = [];
+  const files = [...new Map(pointers.map(pointer => [pointer.path, pointer])).values()].slice(0, 3);
+  if (files.length) {
+    questions.push({
+      question: "Which part should change?",
+      options: [...files.map(pointer => `${pointer.path} (${pointer.signature.replace(/\s*[{(].*$/, "").slice(0, 60)})`), "Something else (describe it)"],
+    });
+  } else {
+    questions.push({ question: "Which file, command or component should change?", options: ["Name the file or command", "Describe the user-visible behaviour instead"] });
+  }
+  const speed = vague.some(term => /faster|optimi/.test(term));
+  questions.push({
+    question: "What outcome counts as done?",
+    options: speed
+      ? ["A measurable speed-up (give the target and how to measure it)", "Less resource use (memory, tokens, I/O)", "Something else"]
+      : ["Fix a specific incorrect behaviour (describe what happens and what should)", "Change or add user-visible behaviour (describe it)", "Restructure the code without changing behaviour", "Something else"],
+  });
+  if (!/\b(?:test|tests|breaking|compatib|api)\b/i.test(text)) {
+    questions.push({ question: "May existing behaviour or output change for users?", options: ["Yes, if the result is clearly better", "No, keep it backward compatible"] });
+  }
+  return questions.slice(0, 3);
+}
+
+/** The instruction the prompt hook adds for a lane, or undefined when the lane needs none. */
+export function triageInstruction(triage: Triage, session: { host: string; sessionId: string }): string | undefined {
+  switch (triage.lane) {
+    case "direct":
+      if (triage.ungated) {
+        return `GraphWard triage: concrete ${triage.kind}${triage.anchors.length ? ` (${triage.anchors.slice(0, 3).join(", ")})` : ""}. Make the change directly. Run only the specific tests you need (not the whole suite).`;
+      }
+      if ((triage.kind === "feature" || triage.kind === "refactor") && triage.approvesAnyScope) {
+        return `GraphWard triage: concrete ${triage.kind}${triage.anchors.length ? ` (${triage.anchors.slice(0, 3).join(", ")})` : ""}. Your request approves it: make the change directly, no proposal or approval question needed. GraphWard records the scope from the files you edit; only sensitive files (.claude, .github, auth, secrets, migrations, gw.config, lockfiles) stop for approval. Run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
+      }
+      if (triage.kind === "feature" || triage.kind === "refactor") {
+        return `GraphWard triage: fully specified ${triage.kind} (${triage.anchors.slice(0, 3).join(", ")}). Your request approves it: make the change directly, no proposal or approval question needed. GraphWard records the scope from the files you edit while it stays within 6 non-sensitive files (a wider or sensitive change stops for approval). Run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
+      }
+      return `GraphWard triage: concrete ${triage.kind}${triage.anchors.length ? ` (${triage.anchors.slice(0, 3).join(", ")})` : ""}. Make the change directly; GraphWard scopes it from this request and verifies the affected tests when you finish. No proposal or verification command is needed: run only the specific tests you need (not the whole suite); Stop runs the affected tests.`;
+    case "spec":
+      return [
+        `GraphWard triage: do not edit files yet. This is a new feature the request does not fully specify (${triage.reasons.join("; ")}). The user has not said how it should behave (inputs, output, errors, limits, edge cases); guessing those is how a feature gets built twice. Settle them with the user through the spec_session tool:`,
+        SPEC_SESSION_STEPS,
+        "Only after the user's final yes, build it from the confirmed decisions in this same turn. Skip the questions only if the user said not to ask.",
+      ].join("\n");
+    case "clarify":
+      return [
+        `GraphWard triage: this change request is underspecified (${triage.reasons.join("; ")}). Before editing, settle it with the spec_session tool, starting from these decisions (adjust the options to what you find; drop any the repository answers):`,
+        ...triage.questions.map((question, index) => `${index + 1}. ${question.question} Options: ${question.options.join(" | ")}`),
+        `Loop: ${SPEC_SESSION_STEPS}`,
+        triage.ungated
+          ? "Then proceed with the confirmed decisions in this same turn."
+          : "Then proceed with the confirmed decisions in this same turn: they settle the scope, so no separate approval question is needed unless GraphWard blocks a sensitive file.",
+      ].join("\n");
+    case "confirm":
+      return `GraphWard triage: concrete ${triage.kind}; its scope needs the user's approval. Inspect only what you need to define the scope, call propose_task_contract (host ${session.host}, sessionId ${session.sessionId}), then in this same turn call AskUserQuestion with the returned challenge in the question text and an "Approve scope" option, and continue implementing once approved. Do not end your turn to ask for approval. Include every file the change needs (GraphWard suggests missing ones); directly linked files can be added later automatically. Run only the specific tests you need; Stop runs the affected tests.`;
+    default:
+      return undefined;
+  }
+}

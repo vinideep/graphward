@@ -167,9 +167,10 @@ test("CLI installs routing directives into CLAUDE.md", async () => {
   assert.equal(result.status, 0, `CLI exited ${result.status}:\n${result.stderr}`);
 
   const claudeMd = await read(root, "CLAUDE.md");
-  assert.match(claudeMd, /WORKFLOW-ROUTING\.md/, "CLAUDE.md should reference WORKFLOW-ROUTING.md");
-  assert.match(claudeMd, /SKILLS-INDEX\.md/, "CLAUDE.md should reference SKILLS-INDEX.md");
-  assert.match(claudeMd, /Three-tier loading/, "CLAUDE.md should contain the three-tier loading protocol");
+  // New installs get the lean block: what changes behaviour, not the full process rules.
+  assert.match(claudeMd, /find_symbol/, "CLAUDE.md should point at the graph tools");
+  assert.doesNotMatch(claudeMd, /Three-tier loading/, "the full protocol is opt-in (instructions: full)");
+  assert.ok(claudeMd.length < 2000, `lean CLAUDE.md block should stay small, got ${claudeMd.length} chars`);
 });
 
 test("CLI installs enforcement hooks (settings.json + gw.config.json)", async () => {

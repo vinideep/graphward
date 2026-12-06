@@ -18,6 +18,8 @@ import { evaluateEvidencePolicy, type EvidencePolicyDecision } from "./evidence-
 import { readRuntimeObservations } from "../storage/sqlite-store.js";
 import { loadGwConfig } from "../config/index.js";
 import { computeProviderSourceSnapshot, toCanonicalPath } from "../providers/workspace.js";
+
+const isTestFile = (file: string) => /(?:^|\/)(?:test|tests|__tests__|spec|e2e)\//.test(file) || /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)test_[^/]+\.py$|_test\.(?:py|go)$/.test(file);
 import { requestIntent, type RequestIntent } from "../routing/catalog.js";
 import { factualEdge, nodeSourcePath } from "../graph/trust.js";
 
@@ -34,6 +36,8 @@ export interface NegativeConstraint {
 export type TaskKind = "simple" | "bug" | "feature" | "api-change" | "database-change" | "architecture-change" | "security-change";
 export type RiskLevel = "low" | "medium" | "high" | "critical";
 export type KnowledgeTrust = "healthy" | "degraded" | "unverifiable" | "empty";
+
+export const CLAIMS_SKIPPED_NOTE = "claims: not verified for this pack; call get_engineering_context to check them.";
 
 export interface ContextPackV2Request {
   task: string;
@@ -131,6 +135,9 @@ export interface ContextPackV2 {
 function words(value: string): string[] {
   return [...new Set(value.toLowerCase().match(/[a-z0-9_]+/g) ?? [])].filter((word) => word.length > 2);
 }
+
+/** The deterministic request classification used for routing, exposed for gate decisions. */
+export function classifyRequest(task: string, files: string[] = []): TaskClassification { return classify(task, files); }
 
 function classify(task: string, files: string[]): TaskClassification {
   const text = `${task} ${files.join(" ")}`.toLowerCase();
@@ -505,7 +512,12 @@ function budgetCompletePack(base: Omit<ContextPackV2, "markdown">): ContextPackV
 export async function getEngineeringContext(
   root: string,
   request: ContextPackV2Request,
-  options: { runner?: ProcessRunner; providerHome?: string } = {},
+  /**
+   * `skipClaims` leaves claim verification out. It re-derives every fact from source, which
+   * rebuilds the whole dependency graph in memory (about 5 s of CPU on this repository); callers
+   * that do not show the pack, such as the PreToolUse hook binding an auto-scoped task, skip it.
+   */
+  options: { runner?: ProcessRunner; providerHome?: string; skipClaims?: boolean } = {},
 ): Promise<ContextPackV2> {
   if (!request.task.trim()) throw new Error("task is required");
   root = toCanonicalPath(root);
@@ -520,7 +532,7 @@ export async function getEngineeringContext(
     loadKnowledge(root, request.task, requestedFiles),
     architectureNeighborhood(root, request.task, requestedFiles, config.providers.policy === "native"),
     loadClaims(root),
-    verifyClaims(root),
+    options.skipClaims ? Promise.resolve({ results: [] as Awaited<ReturnType<typeof verifyClaims>>["results"] }) : verifyClaims(root),
     readProviderManifest(root),
     inspectProjectProviderRuns(root, { disabled: config.providers.policy === "native" }),
   ]);
@@ -615,8 +627,17 @@ export async function getEngineeringContext(
     if (!claim || !claim.evidence.some((item) => relevantPaths.has(item.path))) return [];
     return [{ id: result.id, statement: result.statement, evidence: claim.evidence.map((item) => item.lines ? `${item.path}:${item.lines[0]}-${item.lines[1]}` : item.path) }];
   });
+  // Only conflicts about the files this request is about, refuted first, capped: listing every
+  // stale claim in the project buried the pack (one pack carried 18 such lines, all noise).
+  const conflictRank: Record<string, number> = { refuted: 0, missing: 1, stale: 2 };
+  const relevantConflicts = claimReport.results
+    .filter((result) => ["refuted", "stale", "missing"].includes(result.status))
+    .filter((result) => { const claim = claimStore.claims.find((candidate) => candidate.id === result.id); return !claim || claim.evidence.some((item) => relevantPaths.has(item.path)); })
+    .sort((a, b) => (conflictRank[a.status] ?? 9) - (conflictRank[b.status] ?? 9));
+  const MAX_CLAIM_CONFLICTS = 6;
   const conflicts = [
-    ...claimReport.results.filter((result) => ["refuted", "stale", "missing"].includes(result.status)).map((result) => `${result.id} is ${result.status}: ${result.statement}`),
+    ...relevantConflicts.slice(0, MAX_CLAIM_CONFLICTS).map((result) => `${result.id} is ${result.status}: ${result.statement}`),
+    ...(relevantConflicts.length > MAX_CLAIM_CONFLICTS ? [`…${relevantConflicts.length - MAX_CLAIM_CONFLICTS} more stale/refuted claim(s) about these files omitted.`] : []),
     ...architecture.edges.filter((edge) => edge.trustState === "contested").map((edge) => `Contested ${edge.relation}: ${edge.from} -> ${edge.to}`),
   ];
   const graphUnknowns = architecture.graph?.unknowns ?? [];
@@ -624,6 +645,7 @@ export async function getEngineeringContext(
     ...(knowledge.trust === "degraded" ? [`GraphWard knowledge has ${knowledge.citationDrift} missing reference(s), ${knowledge.staleEvidence} stale citation(s) and ${knowledge.documentDrift ?? 0} document(s) whose cited source changed; affected prose was not loaded. Re-verify and run \`gw evidence-record .\`.`] : []),
     ...(knowledge.trust === "unverifiable" ? ["GraphWard knowledge has no recorded citation snapshot; prose was not promoted as verified context."] : []),
     ...[...graphUnknowns].sort((a, b) => Number(approvedScope.some(file => b.includes(file))) - Number(approvedScope.some(file => a.includes(file))) || relevance(b, words(request.task)) - relevance(a, words(request.task))),
+    ...(options.skipClaims ? [CLAIMS_SKIPPED_NOTE] : []),
     ...(!graphCurrent ? ["Canonical graph freshness is unverified or stale; call prepare_task_context before implementation."] : []),
     ...(retrieval.fallbackUsed ? [retrieval.message] : []),
     ...providerRuns.filter(run => run.fallback).map(run => `${run.name}: ${run.message}`),
@@ -638,7 +660,8 @@ export async function getEngineeringContext(
     ["mutate", "ambiguous"].includes(classification.intent) && "type-check",
     ["mutate", "ambiguous"].includes(classification.intent) && "targeted tests",
   ].filter((value): value is string => Boolean(value));
-  const testsToRun = [...new Set([...(impact?.testsToRun ?? []), ...tests.map((chunk) => chunk.path)])];
+  // Only real test files: a source file here sends the agent to "run" a module that is not a test.
+  const testsToRun = [...new Set([...(impact?.testsToRun ?? []), ...tests.map((chunk) => chunk.path)])].filter(isTestFile);
   const confidence = Math.min(graphCurrent && !retrieval.fallbackUsed ? 0.9 : 0.65,
     (architecture.nodes.length > 0 ? 0.25 : 0) +
     (trimmed.length > 0 ? 0.30 : 0) +
@@ -902,7 +925,11 @@ export async function getEngineeringContext(
     projectRoot: root,
     sourceGeneration: snapshot.workspaceHash,
     retrievalScope: approvedScope,
-    requiresDecision: retrieval.fallbackUsed || providerRuns.some(run => run.fallback) || !graphCurrent,
+    // Provider fallback is disclosed in unknowns and providerContribution. When providers are
+    // required it already failed above; under policy "auto" native retrieval is the designed
+    // fallback and asking the user to accept it cost an extra prompt per task. A stale graph
+    // still needs a decision because impact analysis would describe old code.
+    requiresDecision: !graphCurrent,
     providerContribution: {
       cceAccepted: trimmed.filter(chunk => chunk.provider === "cce").length,
       graphifyNodes: architecture.nodes.filter(node => { const metadata = architecture.graph?.nodes.find(item => item.id === node.id)?.metadata; return metadata?.provider === "graphify" || Array.isArray(metadata?.providers) && metadata.providers.includes("graphify"); }).length,

@@ -17,7 +17,7 @@ async function fixture(t, mode = "concise") {
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, ".graphward"));
   await mkdir(path.join(root, "src"));
-  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ workflow: { mode }, providers: { policy: "native" } }));
+  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ workflow: { mode }, providers: { policy: "native" }, hooks: { taskGate: "confirm" } }));
   await writeFile(path.join(root, "src/index.ts"), "export const value = 1;\n");
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
   git("init"); git("config", "user.email", "t@t.co"); git("config", "user.name", "t"); git("add", "."); git("commit", "-m", "base");

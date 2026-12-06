@@ -102,19 +102,52 @@ export type RequestIntent = "read" | "discuss" | "plan" | "mutate" | "ambiguous"
 
 /** Advisory routing only. Tool effects and native task authorization remain authoritative. */
 export function requestIntent(prompt: string): RequestIntent {
+  const raw = prompt.trim();
+  // A wish is read before the prefixes below are stripped: "I want to export my claims" would
+  // otherwise become "export my claims", which no change verb matches.
+  if (WISH.test(raw) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(raw)) return asksForPlan(raw) ? "plan" : "mutate";
+  // Real requests often open with context and put the ask later: "Rather than asking users for
+  // their versions… it would be nice to have a diagnostic dump. Can you create a diagnostic
+  // argument?" (jrnl#727). A wish or a "can you add…" sentence anywhere counts.
+  if ((LATER_WISH.test(raw) || ASKS_TO_MAKE.test(raw)) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(raw)) return asksForPlan(raw) ? "plan" : "mutate";
   const text = prompt.trim().replace(/^(?:please\s+|(?:can|could|would) you\s+|help me\s+|i (?:want|need) (?:you )?to\s+|we need to\s+|let'?s\s+)+/i, "");
   const mutation = /^(?:implement|fix|add|build|create|change|modify|edit|update|upgrade|refactor|remove|delete|rename|rotate|migrate|patch|replace|deploy|deliver|scaffold)\b/i;
   const coordinatedMutation = /(?:\band\b|\bthen\b|\balso\b|[;.!?])\s*(?:please\s+)?(?:implement|fix|add|build|create|change|modify|edit|update|refactor|remove|delete|rotate|migrate|patch|deploy)\b/i.test(text);
   const forbidsEdits = /\b(do not (?:edit|modify|change) (?:anything|any files|files)|no changes(?!\s+(?:to|outside|in|within|beyond)\b)|analysis only|review only)\b/i.test(text);
+  // A request for a plan anywhere in the prompt ("…so first build a proper plan and let me know
+  // how…"), unless the same prompt also asks for the change itself. Checked before the leading
+  // verb, which made "Build a plan for X" a code change.
+  if (asksForPlan(text) && !coordinatedMutation) return "plan";
+  // "I'd like `gw verify --history` to show me past runs": a wish for new behaviour is a change
+  // request, even though "show me" alone would read as a question. "I'd like to know…" is not.
+  if (WISH.test(text) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(text)) return "mutate";
   // In an explicit implementation request, "read-only" can describe the product
   // (a read-only API/connection). A separate no-edit instruction is a conflict.
   if (mutation.test(text)) return forbidsEdits ? "ambiguous" : "mutate";
   if (forbidsEdits || /\bread[- ]only\b/i.test(text)) return coordinatedMutation ? "ambiguous" : "read";
   if (coordinatedMutation) return "mutate";
   if (/^(?:plan|design|propose|scope|clarify|compare|grill|stress[- ]test|give (?:me )?(?:a |the )?plan)\b/i.test(text)) return "plan";
-  if (/^(?:explain|discuss|describe|what|why|how|is|are|does|do we|tell me)\b/i.test(text)) return "discuss";
-  if (/^(?:review|audit|inspect|read|locate|find|search|show|list|analy[sz]e|assess|discover|understand|explore|map)\b/i.test(text)) return "read";
+  if (/^(?:explain|discuss|describe|what|why|how|where|which|who|when|is|are|does|do we|tell me)\b/i.test(text)) return "discuss";
+  if (/^(?:review|audit|inspect|read|locate|find|search|show|list|analy[sz]e|assess|discover|understand|explore|map|check|investigate|research|look (?:into|at)|evaluate)\b/i.test(text)) return "read";
+  // "…and let me know what you find", "recommend an approach": an answer is the deliverable.
+  if (/\b(?:let me know|get back to me|report back)\b[^.?!]*\b(?:how|what|which|whether|if|why)\b|\brecommend(?:ation)?s?\b[^.?!]*\b(?:approach|option|way|tool|design)s?\b/i.test(text)) return "read";
   return "ambiguous";
+}
+
+/** "I'd like…", "I want…", "it would be nice if…": the user describes something they want to exist. */
+const WISH = /^(?:i'?d like|i would like|i'?d love|i want|i need|we want|we'?d like|it would be (?:nice|great|good|useful|helpful)|(?:let|allow) (?:me|us|users?|people)\b(?! know\b)(?: to)? \w+|make it possible)\b/i;
+
+/** A wish that starts a later sentence ("…. So it would be nice to be able to…"). */
+const LATER_WISH = /(?:^|[.!?;:]\s+|,\s+(?:but|so|and)\s+)(?:(?:so|and|but|also),?\s+)?(?:i'?d (?:like|love)|i would like|we'?d like|it would (?:also |really )?be (?:nice|great|good|useful|helpful)(?: to| if)|(?:it'?s|it is) (?:a )?(?:missing|needed))\b/i;
+/** "Can you create a diagnostic argument?", "Could you please add…" anywhere in the prompt. */
+const ASKS_TO_MAKE = /(?:^|[.!?;:]\s+)(?:so,?\s+)?(?:can|could|would|will) you\s+(?:please\s+)?(?:add|create|build|implement|make|write|introduce|support|provide)\b/i;
+
+/** The deliverable is a plan or proposal rather than a change to the code. */
+function asksForPlan(text: string): boolean {
+  // "write a plan", "first build a proper plan", "give me a roadmap": a plan noun as the object of
+  // a making verb. A plan that is part of the product ("a plan entity", "pricing plans") is not.
+  const makePlan = /\b(?:build|make|write|create|prepare|draft|put together|come up with|give me|draw up|outline)\s+(?:me\s+|us\s+)?(?:a|an|the|our)?\s*(?:proper|detailed|full|clear|concrete|rough|step[- ]by[- ]step|high[- ]level|solid|good)?\s*(?:plan|proposal|roadmap|strategy|design doc(?:ument)?)\b(?!\s*(?:entity|model|table|type|field|column|page|component|endpoint|tier|object|class|schema|id|price|limit)s?\b)/i;
+  return makePlan.test(text);
 }
 
 export function routeRequest(prompt: string): WorkflowName {

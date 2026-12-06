@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { packageVersion } from "../dist/version.js";
+import { ensureFreshGraph } from "../dist/graph/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(__dirname, "../dist/cli/index.js");
@@ -24,7 +25,11 @@ function sendRequest(proc, request) {
   proc.stdin.write(line);
 }
 
-async function readResponse(proc, requestId, timeoutMs = 10_000) {
+// Tool calls refresh the repository graph first. That was assumed to be warm ("built by
+// graph.test.mjs"); after a graph-input change a full rebuild here takes ~12 s, past the old 10 s
+// limit, which made this test fail only in long combined runs. The graph is now refreshed before
+// the server starts, and a call gets a limit that a cold rebuild under load fits in.
+async function readResponse(proc, requestId, timeoutMs = 60_000) {
   return new Promise((resolve, reject) => {
     let buffer = "";
     const timer = setTimeout(() => {
@@ -54,9 +59,12 @@ async function readResponse(proc, requestId, timeoutMs = 10_000) {
   });
 }
 
-test("MCP server: initialize, list tools, call get_graph and analyze_impact", async () => {
+test("MCP server: initialize, list tools, call get_graph and analyze_impact", { timeout: 300_000 }, async () => {
+  await ensureFreshGraph(REPO_ROOT);
+  // The full surface; the default core listing is covered in lean-defaults.test.mjs.
   const proc = spawn(process.execPath, [CLI, "mcp", REPO_ROOT], {
     stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, GRAPHWARD_MCP_TOOLS: "all" },
   });
 
   const errors = [];
@@ -91,6 +99,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
       "analyze_change_impact",
       "assess_prompt_clarity",
       "assess_risk",
+      "audit",
       "check_aidlc_gate",
       "create_session_handoff",
       "evaluate_counterfactual",
@@ -115,6 +124,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
       "record_learned_pattern",
       "simulate_change_intent",
       "slice_graph",
+      "spec_session",
       "sync_engineering_knowledge",
       "update_aidlc_state",
       "validate_change",
@@ -189,7 +199,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
       method: "tools/call",
       params: { name: "find_symbol", arguments: { root: REPO_ROOT, name: "buildGraph" } },
     });
-    const findResponse = await readResponse(proc, 6, 30_000);
+    const findResponse = await readResponse(proc, 6);
     assert.ok(!findResponse.error, `find_symbol call failed: ${JSON.stringify(findResponse.error)}`);
     const findData = JSON.parse(findResponse.result?.content?.[0]?.text ?? "{}");
     assert.ok(Array.isArray(findData.matches), "matches should be an array");
@@ -202,7 +212,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
       method: "tools/call",
       params: { name: "who_calls", arguments: { root: REPO_ROOT, name: "buildGraph" } },
     });
-    const whoResponse = await readResponse(proc, 7, 30_000);
+    const whoResponse = await readResponse(proc, 7);
     assert.ok(!whoResponse.error, `who_calls call failed: ${JSON.stringify(whoResponse.error)}`);
     const whoData = JSON.parse(whoResponse.result?.content?.[0]?.text ?? "{}");
     // v2.4.1: callers packed losslessly as {cols, rows}; never truncated (mustKeep).
@@ -223,7 +233,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
         },
       },
     });
-    const simResponse = await readResponse(proc, 8, 30_000);
+    const simResponse = await readResponse(proc, 8);
     assert.ok(!simResponse.error, `simulate_change_intent call failed: ${JSON.stringify(simResponse.error)}`);
     const simData = JSON.parse(simResponse.result?.content?.[0]?.text ?? "{}");
     assert.ok(Array.isArray(simData.affectedFiles), "affectedFiles should be an array");
@@ -244,7 +254,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
         },
       },
     });
-    const cfResponse = await readResponse(proc, 9, 30_000);
+    const cfResponse = await readResponse(proc, 9);
     assert.ok(!cfResponse.error, `evaluate_counterfactual call failed: ${JSON.stringify(cfResponse.error)}`);
     const cfData = JSON.parse(cfResponse.result?.content?.[0]?.text ?? "{}");
     assert.equal(cfData.isCycleFree, false, "Introduced cycle between nodeA and nodeB must be flagged");
@@ -271,7 +281,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
         },
       },
     });
-    const riskResponse = await readResponse(proc, 10, 30_000);
+    const riskResponse = await readResponse(proc, 10);
     assert.ok(!riskResponse.error, `assess_risk call failed: ${JSON.stringify(riskResponse.error)}`);
     const riskData = JSON.parse(riskResponse.result?.content?.[0]?.text ?? "{}");
     assert.equal(riskData.tier, "CRITICAL");
@@ -294,7 +304,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
         },
       },
     });
-    const sliceResponse = await readResponse(proc, 11, 30_000);
+    const sliceResponse = await readResponse(proc, 11);
     assert.ok(!sliceResponse.error, `slice_graph call failed: ${JSON.stringify(sliceResponse.error)}`);
     const sliceData = JSON.parse(sliceResponse.result?.content?.[0]?.text ?? "{}");
     assert.equal(sliceData.level, "TASK");

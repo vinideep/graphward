@@ -1,9 +1,16 @@
 {
+  "instructions": "lean",
   "hooks": {
     "freshnessThreshold": 60,
     "blockStaleEdits": false,
     "requireValidationOnStop": true,
-    "unavailableValidationPolicy": "block"
+    "unavailableValidationPolicy": "block",
+    "verifyScope": "affected",
+    "affectedTestCommand": "npm run build && node --test --test-concurrency=1 {files}",
+    "stopVerify": "auto",
+    "taskGate": "off",
+    "promptContext": "auto",
+    "promptTriage": "auto"
   },
   "schemaVersion": 2,
   "tokenBudgets": {},

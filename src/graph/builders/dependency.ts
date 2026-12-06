@@ -111,6 +111,11 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
       }))).filter((file): file is string => typeof file === "string")
     : await collectProjectFiles(policy, { accept: (rel) => SOURCE_EXTS.has(path.extname(rel).toLowerCase()) });
 
+  // tsconfig discovery walks the tree for include globs: once per build, not once per file.
+  const { loadTypeScriptCompiler, discoverTsConfigs } = await import("../parsers/typescript-compiler.js");
+  const tsModule = await loadTypeScriptCompiler(root);
+  const tsConfigs = tsModule ? [...discoverTsConfigs(root, tsModule).values()] : undefined;
+
   // Extract imports from all source files in parallel (batched to avoid fd limit)
   const BATCH = 50;
   const allNodes: GraphNode[] = [...manifestNodes];
@@ -122,7 +127,7 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
   for (let i = 0; i < sourceFiles.length; i += BATCH) {
     const batch = sourceFiles.slice(i, i + BATCH);
     const [importResults, symbolResults] = await Promise.all([
-      Promise.all(batch.map((f) => extractImports(f, root, policy))),
+      Promise.all(batch.map((f) => extractImports(f, root, policy, tsConfigs))),
       Promise.all(batch.map((f) => extractSymbols(f, root, policy))),
     ]);
     for (const { nodes, edges, unknowns } of importResults) {
@@ -192,35 +197,64 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
     return !changedModuleIds.has(moduleId);
   });
   const globalSymbols = buildGlobalSymbolTable([...unchangedSymbols.filter(node => node.metadata.extraction !== "typescript-compiler"), ...symbolNodes]);
-  const callEdges = resolvePendingCalls(allPendingCalls, globalSymbols, importsByModule);
-  allEdges.push(...callEdges);
+  const symbolSources = new Map<string, string>();
+  for (const node of [...unchangedSymbols, ...symbolNodes]) {
+    const source = typeof node.metadata.sourcePath === "string" ? node.metadata.sourcePath : node.path;
+    if (source) symbolSources.set(node.id, source);
+  }
+  const callEdges = resolvePendingCalls(allPendingCalls, globalSymbols, importsByModule, symbolSources);
+  for (const edge of callEdges) allEdges.push(edge); // no spread: repository-wide, can exceed the stack
 
   // Compiler semantics augment the ordinary build when repository configuration
   // is available. Lexical extraction remains explicitly labelled fallback.
   const { TypeScriptCompilerResolver } = await import("../parsers/typescript-compiler.js");
-  const compiler = new TypeScriptCompilerResolver(root);
+  // An incremental build analyses a few files: root the program at them, not the whole project.
+  const compiler = new TypeScriptCompilerResolver(root, { targetsOnly: !!options.files });
   if (await compiler.initialize() && compiler.getDiscoveredConfigs().length) {
-    for (const file of sourceFiles.filter(file => /\.(?:[cm]?ts|tsx|js|jsx)$/.test(file))) {
+    const compiled = sourceFiles.filter(file => /\.(?:[cm]?ts|tsx|js|jsx)$/.test(file));
+    compiler.prime(compiled);
+    // Index lookups: these ran as linear scans per call, quadratic over a repository's calls.
+    const builtIds = new Set(allNodes.map(node => node.id));
+    const nodeIds = new Set([...builtIds, ...unchangedSymbols.map(node => node.id)]);
+    const lexicalCallsAt = new Map<string, GraphEdge[]>();
+    for (const edge of allEdges) {
+      if (edge.relation !== "calls" || edge.metadata.compilerResolved) continue;
+      for (const site of edge.evidence) {
+        const list = lexicalCallsAt.get(site);
+        if (list) list.push(edge); else lexicalCallsAt.set(site, [edge]);
+      }
+    }
+    const superseded = new Set<GraphEdge>();
+    const included = new Map<string, boolean>();
+    for (const file of compiled) {
       const analysis = await compiler.analyzeFile(file);
       const relative = path.relative(root, file).replace(/\\/g, "/");
       for (const call of analysis.calls) {
         const target = call.resolvedTarget;
-        if (target) {
-          // A compiler-resolved external/builtin call must not retain a lexical
-          // guess to an unrelated same-named project method.
-          for (let index = allEdges.length - 1; index >= 0; index--) {
-            const edge = allEdges[index];
-            if (edge.relation === "calls" && !edge.metadata.compilerResolved && edge.evidence.includes(`${relative}:${call.line}`)) allEdges.splice(index, 1);
-          }
-        }
-        if (!target || target.isExternal || !target.declarationFile || !(await policy.explainExisting(target.declarationFile)).included) continue;
+        // A compiler-resolved external/builtin call must not retain a lexical
+        // guess to an unrelated same-named project method.
+        if (target) for (const edge of lexicalCallsAt.get(`${relative}:${call.line}`) ?? []) superseded.add(edge);
+        if (!target || target.isExternal || !target.declarationFile) continue;
+        let declared = included.get(target.declarationFile);
+        if (declared === undefined) included.set(target.declarationFile, declared = (await policy.explainExisting(target.declarationFile)).included);
+        if (!declared) continue;
         const from = `symbol:${sourceKey(relative)}#${call.callerSymbol}`;
         const to = `symbol:${sourceKey(target.declarationFile)}#${target.qualifiedName}`;
-        if (!allNodes.some(node => node.id === from)) continue;
-        if (!allNodes.some(node => node.id === to) && !unchangedSymbols.some(node => node.id === to)) allNodes.push({ id: to, kind: "symbol", label: target.qualifiedName, path: sourceKey(target.declarationFile), confidence: "verified", metadata: { extraction: "typescript-compiler" }, evidence: [`${target.declarationFile}:${target.declarationLine ?? 1}`] });
+        if (!builtIds.has(from)) continue;
+        if (!nodeIds.has(to)) {
+          nodeIds.add(to);
+          builtIds.add(to);
+          allNodes.push({ id: to, kind: "symbol", label: target.qualifiedName, path: sourceKey(target.declarationFile), confidence: "verified", metadata: { extraction: "typescript-compiler" }, evidence: [`${target.declarationFile}:${target.declarationLine ?? 1}`] });
+        }
         allEdges.push({ from, to, relation: "calls", confidence: "verified", metadata: { resolution: "typescript-compiler", compilerResolved: true, empiricalCalibration: "unmeasured" }, evidence: [`${relative}:${call.line}`] });
       }
       for (const call of analysis.dynamicCalls) parserUnknowns.push(`Dynamic call unresolved by compiler at ${relative}:${call.line}: ${call.reason}`);
+    }
+    if (superseded.size) {
+      // In place, without spreading: a spread of 100k+ edges overflows the call stack.
+      let write = 0;
+      for (const edge of allEdges) if (!superseded.has(edge)) allEdges[write++] = edge;
+      allEdges.length = write;
     }
   } else parserUnknowns.push("Compiler semantic call analysis unavailable or repository compiler configuration missing; lexical call resolution is not compiler proof.");
   for (const file of sourceFiles.filter(file => !/\.(?:[cm]?ts|tsx|js|jsx|mjs|cjs|py)$/.test(file))) parserUnknowns.push(`Symbol/call coverage unavailable for ${path.relative(root, file)}; import extraction only.`);
@@ -238,7 +272,9 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
 
   for (const node of allNodes) {
     const relPath = node.path ? node.path.replace(/\\/g, "/") : node.id.replace(/^module:/, "");
-    const isTest = TEST_PATTERN.test(relPath) || TEST_PATTERN.test(node.evidence[0] ?? "");
+    // A node's own path decides. Its first evidence entry is often an importer's location, so a
+    // source module imported by a test was tagged as a test and listed in testsToRun.
+    const isTest = TEST_PATTERN.test(relPath) || (!node.path && TEST_PATTERN.test(node.evidence[0] ?? ""));
     if (isTest) {
       node.metadata = { ...node.metadata, isTest: true };
     }
@@ -349,5 +385,10 @@ export async function mergeIncrementalUpdate(existing: DependencyGraph, updated:
   merged.edges = deduplicateEdges(merged.edges);
   const nodeIds = new Set(merged.nodes.map((node) => node.id));
   merged.edges = merged.edges.filter((edge) => nodeIds.has(edge.from) && nodeIds.has(edge.to));
+  // A package/external node exists only because something referenced it. When the last referrer
+  // was a changed (e.g. deleted) source, drop it as a full rebuild would never create it.
+  const referencedBefore = new Set(existing.edges.flatMap((edge) => [edge.from, edge.to]));
+  const referencedNow = new Set(merged.edges.flatMap((edge) => [edge.from, edge.to]));
+  merged.nodes = merged.nodes.filter((node) => node.path || !referencedBefore.has(node.id) || referencedNow.has(node.id));
   return merged;
 }

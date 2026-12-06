@@ -215,6 +215,15 @@ export async function hashSourceFile(root: string, file: string): Promise<string
   return sourceAccess(root).hash(file);
 }
 
+/**
+ * A hasher sharing one loaded file policy for a whole pass. `hashSourceFile` loads the policy
+ * (which walks the tree for nested ignore files) on every call; freshness calls it once per cited
+ * file, which cost ~7 s per SessionStart on a 17k-file workspace with ~50 documents.
+ */
+export function sourceHasher(root: string): (file: string) => Promise<string | undefined> {
+  return sourceAccess(root).hash;
+}
+
 async function recordAnnotationHashes(root: string, onlyDocuments?: string[], access = sourceAccess(root)): Promise<Record<string, Record<string, string>>> {
   const result: Record<string, Record<string, string>> = {};
   for (const dir of ANNOTATED_DOC_DIRS) {

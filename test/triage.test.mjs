@@ -1,0 +1,160 @@
+/**
+ * Per-request triage. One fixed workflow is wrong for every request: concrete fixes need GraphWard
+ * out of the way, questions gain from retrieval, features need approval, and vague change requests
+ * should be clarified before anyone edits.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { triageRequest, triageInstruction } from '../dist/aidlc/triage.js';
+import { runHook, defaultConfigFile } from '../dist/hooks/index.js';
+
+const lane = prompt => triageRequest(prompt).lane;
+
+test('questions and investigations are answered with context only', () => {
+  assert.equal(lane('How does the Stop hook decide to block a session?'), 'answer');
+  assert.equal(lane('Where does this repository decide that a shell command is read-only?'), 'answer');
+  assert.equal(lane('Plan the migration of storage to SQLite'), 'plan');
+});
+
+test('a request for a plan, research or a recommendation is never routed to "make the change"', () => {
+  // Real prompts from a 2026-12 session: the first was triaged "concrete feature, make the change
+  // directly" because "build" appeared in "first build a proper plan".
+  const planning = [
+    'Can you check the latest skills and agents used for the spec generation and ticket generation like mat pocock grill me kind if things we can use to ask lot of questions to the user so that we can avoid grey area and make things very accurate using thus graphward, so first build a proper plan and let me know how we can make this product accurate and very powerfull',
+    'Build a plan for moving the verification records to SQLite',
+    'Before you start, write a detailed plan for the cache rewrite',
+    'Investigate why the Stop hook is slow and let me know what you find',
+    'Research how other tools generate tickets from a spec and recommend an approach',
+  ];
+  for (const prompt of planning) assert.ok(['plan', 'answer'].includes(lane(prompt)), `${lane(prompt)}: ${prompt}`);
+  for (const prompt of planning) assert.ok(['plan', 'answer'].includes(triageRequest(prompt, [], { autoApproveAll: true, gateOff: true }).lane), prompt);
+  // A plan-shaped noun inside a real change request is still a change.
+  assert.notEqual(lane('Create a plan entity with a monthly price in src/billing/plans.ts'), 'plan');
+  assert.notEqual(lane('Investigate the flaky stop-loop test and fix it'), 'plan');
+});
+
+test('a follow-up that points back at the conversation is not sent to the clarify lane', () => {
+  // The earlier turns settle what "it" and "that" mean; asking again costs the user a round trip.
+  for (const prompt of ['Yes, go ahead and clean it up the way you suggested', 'Okay go ahead and do those things now please', 'Sounds good, improve that part as discussed above']) {
+    assert.notEqual(lane(prompt), 'clarify', prompt);
+  }
+  assert.equal(lane('Clean up the hooks code'), 'clarify', 'a fresh vague request is still clarified');
+});
+
+test('without a gate, a new command whose behaviour is not described gets a spec session', () => {
+  // Spec benchmark prompts (2026-12): naming the command and a file is not describing behaviour.
+  const ungated = prompt => triageRequest(prompt, [], { gateOff: true, autoApproveAll: true }).lane;
+  for (const prompt of ['Add a `gw claims remove` command so I can delete claims I added by mistake.', "I'd like `gw verify --history` to show me past verification runs.", "Add a `gw config check` command that tells me what's wrong with my gw.config.json."]) assert.equal(ungated(prompt), 'spec', prompt);
+  // A described flag or a detailed request still goes straight to work; a wish to know is a question.
+  assert.equal(ungated('Add a --fail-on-stale flag to the freshness command so it exits with status 2'), 'direct');
+  assert.equal(ungated('Add a --verbose flag to gw map that prints the node count'), 'direct');
+  assert.equal(ungated('Add a `gw prune --dry-run` command that lists the records it would delete, exits 0 when nothing would be deleted, and never deletes anything'), 'direct');
+  assert.equal(ungated("I'd like to know how the Stop hook decides to block"), 'answer');
+});
+
+test('without a gate, a capability asked for in other words also gets a spec session', () => {
+  // Held-out spec benchmark prompts (s4–s6): no "command" noun, or a wish that names no command.
+  const ungated = prompt => triageRequest(prompt, [], { gateOff: true, autoApproveAll: true }).lane;
+  for (const prompt of ['Let me filter `gw claims list` so I only see the claims I care about.', 'I want to export my claims as Markdown so I can paste them into a PR description.', 'Add a way to fix a typo in a claim without deleting and re-adding it.', 'Make it possible to pause the sync job']) assert.equal(ungated(prompt), 'spec', prompt);
+  // A named file and the value it should end up with is a chore, however it is phrased.
+  for (const prompt of ['Update the version in package.json to 2.0.0', 'I want to bump the version in package.json to 2.0.0']) assert.notEqual(ungated(prompt), 'spec', prompt);
+  assert.equal(ungated('Let me know what you find in src/a.ts'), 'answer');
+  assert.equal(ungated('I want to understand how the cache works'), 'answer');
+});
+
+test('concrete fixes and chores go direct; a chore naming its file is trivial', () => {
+  const bug = triageRequest('Bug report: running `gw freshness` on a project whose only problem is an uncited document reports "Block implementation". Please find the cause and fix it.');
+  assert.equal(bug.lane, 'direct');
+  assert.equal(bug.kind, 'fix');
+  const typo = triageRequest('Fix the typo "retreival" in the comment at the top of src/freshness/index.ts');
+  assert.equal(typo.lane, 'direct');
+  assert.equal(typo.trivial, true);
+});
+
+test('vague change requests are clarified first, with questions grounded in retrieved code', () => {
+  const pointers = [{ path: 'src/freshness/index.ts', line: 226, signature: 'function computeDriftDecision(' }, { path: 'src/cli/index.ts', line: 737, signature: 'if (options.command === "freshness") {' }];
+  const triage = triageRequest('Make the freshness command better', pointers);
+  assert.equal(triage.lane, 'clarify');
+  assert.ok(triage.questions.length >= 2 && triage.questions.length <= 3);
+  assert.ok(triage.questions[0].options.some(option => option.startsWith('src/freshness/index.ts')), JSON.stringify(triage.questions[0]));
+  assert.ok(!triage.questions.some(question => /confirm the (?:proposed|intended) scope/i.test(question.question)), 'never a generic confirm-scope question');
+  for (const prompt of ['Clean up the hooks code', 'Optimize the graph build', 'Improve things']) assert.equal(lane(prompt), 'clarify', prompt);
+  assert.match(triageRequest('Optimize the graph build').questions[1].options[0], /measurable speed-up/);
+});
+
+test('concrete features, refactors and security changes are confirmed in the same turn', () => {
+  for (const prompt of ['Add a --fail-on-stale flag to the `gw freshness` command that exits with status 2', 'Rename readRecords to readVerificationRecords in src/verify/index.ts', 'Fix JWT expiration in src/auth.ts']) assert.equal(lane(prompt), 'confirm', prompt);
+  const instruction = triageInstruction(triageRequest('Rename readRecords to readVerificationRecords in src/verify/index.ts'), { host: 'claude-code', sessionId: 'abc' });
+  assert.match(instruction, /propose_task_contract \(host claude-code, sessionId abc\)/);
+  assert.match(instruction, /in this same turn call AskUserQuestion/);
+  assert.match(instruction, /Do not end your turn/);
+});
+
+test('the prompt hook adds the lane instruction; triage off adds none', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-triage-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, 'src/freshness.ts'), 'export function computeDriftDecision() { return "Proceed"; }\n');
+  const context = async (hooks, prompt) => {
+    await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks }));
+    const out = (await runHook('user-prompt-submit', root, { session_id: 's1', prompt, cwd: root }, 'claude-code')).stdout;
+    return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
+  };
+  const grounded = await context({ promptTriage: 'auto', promptContext: 'auto' }, 'Make the freshness drift decision better');
+  assert.match(grounded, /underspecified[\s\S]*spec_session[\s\S]*1\. Which part should change\? Options: src\/freshness\.ts[\s\S]*ONE AskUserQuestion call/);
+  // A new feature the prompt does not specify gets a full question session; a fully specified one stays direct.
+  assert.match(await context({ promptTriage: 'auto' }, 'Add a CSV export for quote requests'), /new feature that the request does not fully specify[\s\S]*spec_session[\s\S]*never ask it/);
+  assert.match(await context({ promptTriage: 'auto' }, 'Make the freshness drift decision better'), /1\. Which file, command or component should change\?/, 'without retrieval the question stays open-ended');
+  assert.match(await context({ promptTriage: 'auto' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /Make the change directly. Run only/, 'no task gate by default: no proposal or approval');
+  assert.match(await context({ promptTriage: 'auto', taskGate: 'confirm' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /sessionId s1/);
+  assert.match(await context({ promptTriage: 'auto' }, 'Bug report: computeDriftDecision returns "Block implementation" for uncited docs; it should return "Proceed". Fix it.'), /Make the change directly/);
+  assert.equal(await context({ promptTriage: 'off' }, 'Make the freshness drift decision better'), '');
+  // `/graphward feature`: the spec note even for a settled change; the command is not part of the request.
+  assert.match(await context({ promptTriage: 'auto' }, '/graphward feature Update the version in package.json to 2.0.0'), /asked to specify this feature first[\s\S]*spec_session/);
+});
+
+test('new installs seed promptTriage = auto', () => {
+  assert.equal(JSON.parse(defaultConfigFile()).hooks.promptTriage, 'auto');
+});
+
+test('under auto-low-risk, fully specified features and renames go straight to the direct lane', () => {
+  const auto = prompt => triageRequest(prompt, [], { autoApproveConcrete: true });
+  for (const prompt of ['Add a --fail-on-stale flag to the `gw freshness` command that exits with status 2', 'Rename readRecords to readVerificationRecords in src/verify/index.ts', 'Add a --verbose flag to gw map that prints the node count']) {
+    const triage = auto(prompt);
+    assert.equal(triage.lane, 'direct', prompt);
+    assert.equal(triage.concrete, true);
+    assert.match(triageInstruction(triage, { host: 'claude-code', sessionId: 's' }), /Your request approves it/);
+  }
+  // Security changes, vague goals and targetless requests keep their approval/clarify lanes.
+  assert.equal(auto('Fix JWT expiration in src/auth.ts').lane, 'confirm');
+  assert.equal(auto('Make the freshness command better.').lane, 'clarify');
+  assert.equal(auto('Add a --fail-on-stale flag to the CLI').lane, 'confirm');
+  assert.equal(auto('Add an endpoint `/v1/report` that returns the report').lane, 'confirm');
+});
+
+test('/graphward feature forces the spec lane, whatever the wording', () => {
+  const options = { autoApproveConcrete: true, autoApproveAll: true, gateOff: true };
+  const triage = triageRequest('/graphward feature Update the version in package.json to 2.0.0', [], options);
+  assert.equal(triage.lane, 'spec');
+  assert.match(triageInstruction(triage, { host: 'claude-code', sessionId: 's' }), /spec_session/);
+  assert.equal(triageRequest('/graphward:graphward feature: export claims', [], options).lane, 'spec');
+  assert.equal(triageRequest('Update the version in package.json to 2.0.0', [], options).lane, 'direct', 'without the command the same request is a plain change');
+  assert.equal(triageRequest('/graphward feature', [], options).lane === 'spec', false, 'the bare command with no request is not forced');
+  assert.equal(triageRequest('/graphward audit src/billing', [], options).lane, 'answer', 'an audit changes nothing, so no spec session');
+});
+
+test('a wish or "can you add…" later in a real request reaches the spec lane (jrnl-style wording)', () => {
+  const lane = prompt => triageRequest(prompt, [], { autoApproveConcrete: true, autoApproveAll: true, gateOff: true }).lane;
+  assert.equal(lane('Rather than asking users to check their Node version, GraphWard version, operating system, etc., it would be nice to have a general diagnostic dump that outputs all these values. Can you create a diagnostic command line argument?'), 'spec');
+  assert.equal(lane('Some users always want output in a specific format. They can add --json to each command, but this is tedious. So it would be nice to be able to specify a default format in the config file.'), 'spec');
+  assert.equal(lane('If there are duplicate keys on the same level of gw.config.json (e.g. "hooks" shows up twice), GraphWard just picks one. That is fine, but it would also be good to give some feedback. Warn me when there are duplicate keys in the config file.'), 'spec');
+  // Still not features: a question, a follow-up naming its file, a settled value.
+  assert.equal(lane('It would be nice to know why the build is slow'), 'answer');
+  assert.equal(lane('Rather than grep, can you explain how who-calls works?'), 'answer');
+  assert.equal(lane('Thanks, that works. Could you add the same check to src/b.ts?'), 'direct');
+  assert.equal(lane('I want to bump the version in package.json to 2.0.0'), 'direct');
+});

@@ -50,7 +50,18 @@ function escapeRegex(value: string): string {
   return value.replace(/[.+^${}()|[\]\\]/g, "\\$&");
 }
 
+// explain() matches every entry against ~25 safety patterns plus configured globs. Compiling each
+// pattern per call cost hundreds of thousands of RegExp compilations per walk on a large repository.
+// Patterns are pure strings, so a memoized compilation is exactly equivalent.
+const GLOB_CACHE = new Map<string, RegExp>();
 function globRegex(rawPattern: string): RegExp {
+  const cached = GLOB_CACHE.get(rawPattern);
+  if (cached) return cached;
+  const compiled = compileGlob(rawPattern);
+  if (GLOB_CACHE.size < 10_000) GLOB_CACHE.set(rawPattern, compiled);
+  return compiled;
+}
+function compileGlob(rawPattern: string): RegExp {
   let pattern = slash(rawPattern.trim());
   const directory = pattern.endsWith("/");
   if (directory) pattern = pattern.slice(0, -1);
@@ -271,8 +282,11 @@ export async function collectProjectFiles(
     try { entries = await readdir(directory, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       const absolute = path.join(directory, entry.name);
+      // Only a symlink can resolve somewhere else; any other entry's real path is its resolved
+      // directory plus its name, so realpath() (one syscall per file) is needed for links only.
       let real: string;
-      try { real = await realpath(absolute); } catch { continue; }
+      if (entry.isSymbolicLink()) { try { real = await realpath(absolute); } catch { continue; } }
+      else real = path.join(realDirectory, entry.name);
       const decision = policy.explain(absolute, { directory: entry.isDirectory(), realPath: real });
       if (!decision.included) continue;
       if (entry.isDirectory()) await walk(absolute);

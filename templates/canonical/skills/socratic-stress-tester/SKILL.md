@@ -5,6 +5,8 @@ description: Interactively interrogates architectural proposals, PRDs, trade-off
 
 # Socratic Stress Tester
 
+> **Ask through `spec_session`.** Run every clarification round through the `spec_session` MCP tool (start → add → resolve/answer/skip → next → confirm). It answers facts from the code with checked `file:line` evidence instead of asking, asks decisions in rounds of up to four with a recommended answer first, and stops only when every area is settled. Decisions are saved in `docs/specs/<slug>/decisions.md`. The guidance below covers *what* to ask; the tool decides *when* and *how*.
+
 Interactively stress-test technical proposals, PRDs, or architecture plans using Socratic interrogation to uncover hidden assumptions, failure modes, and edge cases before implementation begins.
 
 ## Inputs

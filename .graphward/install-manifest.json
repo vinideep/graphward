@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "packageVersion": "1.3.4",
+  "packageVersion": "1.4.3",
   "templateVersion": "5.0.0",
   "adapters": [
     "antigravity",
@@ -198,7 +198,7 @@
     {
       "path": ".agents/hooks.json",
       "kind": "json-merge",
-      "hash": "e89a715d6912d90ae40cb959eb9bcd9ad8270f7b82d37e49507070ad9ece9a36",
+      "hash": "1d2282cc632b4644c3acd5d58e53cd1abde256772cc068415ce858df8396b9b2",
       "owners": [
         "antigravity",
         "antigravity-cli"
@@ -216,9 +216,10 @@
     {
       "path": ".agents/rules/graphward.md",
       "kind": "file",
-      "hash": "e914a0fe2f2a3860e88ccfa65446a0e7538289c88bfaf5992728143b661dfe4d",
+      "hash": "36e248bf624d3818e252a7acfc7b9d57adda279d0830e674c7cab13a158c66e5",
       "owners": [
-        "antigravity"
+        "antigravity",
+        "antigravity-cli"
       ]
     },
     {
@@ -340,7 +341,7 @@
     {
       "path": ".agents/skills/graphward/SKILL.md",
       "kind": "file",
-      "hash": "4243598725c5978ec23869bc56cad916916899c0ee3ba0262ae8d03a936f0a04",
+      "hash": "66c1121e2dcecdc2e8a3989a704cc2df5b84b793b7c7c3d9797cf8501da9dc0a",
       "owners": [
         "antigravity",
         "antigravity-cli",
@@ -554,7 +555,7 @@
     {
       "path": ".agents/workflows/graphward.md",
       "kind": "file",
-      "hash": "1dd78b517666c9611774e1bad731ed5855b5a86889dc8ed263934909e0989206",
+      "hash": "e937cf725c05e894bc523f4828f127ee64525acccc09a7980deed5b057d51d7e",
       "owners": [
         "antigravity",
         "antigravity-cli",
@@ -812,7 +813,7 @@
     {
       "path": ".claude/commands/graphward.md",
       "kind": "file",
-      "hash": "4e5efa8eb7c64a77a138379211cfcf3e7a882414757ed55decf9aedb3c163d6a",
+      "hash": "f25f2c3f3f7f85dcb7958c6eb8ceb62ac4195b71426ace31995f487016baae77",
       "owners": [
         "claude-code"
       ]
@@ -884,7 +885,7 @@
     {
       "path": ".claude/settings.json",
       "kind": "json-merge",
-      "hash": "45b391fb09722de108cf79dc2b0d70fcfe2f3fc6618b18294bc42c3e4c7a26f5",
+      "hash": "1299098a60d20a1db7da48aecad67be91e49574169662141a78fc85cd3766f19",
       "owners": [
         "claude-code"
       ]
@@ -1220,7 +1221,7 @@
     {
       "path": ".claude/skills/environmental-backpressure-engine/SKILL.md",
       "kind": "file",
-      "hash": "d84698cf0222a3367d01a4c8e85cb06a54340fc0dfc5748cef29ef472e3a4af4",
+      "hash": "4ec390cbbba8e6120fd46cc0763767a979d691509c4ab516dc91083bbead7883",
       "owners": [
         "claude-code"
       ]
@@ -1284,7 +1285,7 @@
     {
       "path": ".claude/skills/graphward-skill/SKILL.md",
       "kind": "file",
-      "hash": "3718dbf2d046fb7da4972161fc9171bcd3d561bcee66b769ac552afd00e5ee21",
+      "hash": "5b2517a97f7de6e4147fcc00ceab0cd0370a21258c61a162edae5f256f30e485",
       "owners": [
         "claude-code"
       ]
@@ -1292,7 +1293,7 @@
     {
       "path": ".claude/skills/graphward/SKILL.md",
       "kind": "file",
-      "hash": "479de91f4641c2aa281958ec578ed3f8beea05a0a06e098830374a12220023d7",
+      "hash": "f5abc4ec102f1e4aa2bbadf508db7fdf311a952405b66405a51acbfed431c7f6",
       "owners": [
         "claude-code"
       ]
@@ -1828,7 +1829,7 @@
     {
       "path": ".codex/agents/graphward.toml",
       "kind": "file",
-      "hash": "2861831d2f1c662119f7251cca138a33a87a8a5ec70afe8472e2bde1f325e40b",
+      "hash": "fd5dc9dba9a4d4cd69da7a688ff390b3b6c9bc0276b23a2863fecb7e65a05ab6",
       "owners": [
         "codex"
       ]
@@ -2095,7 +2096,7 @@
     {
       "path": ".graphward/engines/environmental-backpressure-engine/SKILL.md",
       "kind": "file",
-      "hash": "6791e5df827c24dd27e3c8dc7ab0258bf560cd78836e3f62ce68e33994e0c716",
+      "hash": "58a857aa36828dd11e559a813e257d6f73aea0f219c8c61a5b39ca4687ed5d65",
       "owners": [
         "antigravity",
         "antigravity-cli",
@@ -2135,7 +2136,7 @@
     {
       "path": ".graphward/engines/graphward-skill/SKILL.md",
       "kind": "file",
-      "hash": "f2a8b9f41fdb4499b509f375a102d3e88f84c635e14a8ecf18ac7ce094845f11",
+      "hash": "48ece3ed3fe682bc17b54f37fbf04d30f1439b19106962232060d5dd4737ca46",
       "owners": [
         "antigravity",
         "antigravity-cli",
@@ -2405,7 +2406,7 @@
     {
       "path": ".graphward/gw.config.json",
       "kind": "seed",
-      "hash": "ae777f65fb00b93af8417f9069a12a4a2476faccef4ab3f4c9e3888ef429e249",
+      "hash": "ef28c1d303630b271f0c37fcb09ca635f3c94b28ac0dedb759a7db6f58518941",
       "owners": [
         "antigravity",
         "antigravity-cli",
@@ -2416,7 +2417,7 @@
     {
       "path": ".graphward/providers/hosts/antigravity-cli.json",
       "kind": "file",
-      "hash": "05a0c3c958d50ad780284f36875fcdb4dc25f14306930043067b9050b4814d98",
+      "hash": "9b97f60a94c331aa1bff7950df1d40d4e4762f7ac9e2ca9c9eec8e476269601b",
       "owners": [
         "antigravity-cli"
       ]
@@ -2424,7 +2425,7 @@
     {
       "path": ".graphward/providers/hosts/antigravity.json",
       "kind": "file",
-      "hash": "df63287e8b52c70a57cfc12087abc68f102048ab37115310e98f3646dbc6372c",
+      "hash": "7408853611e348e37b3965f2b6e9e132b948c454bdbbb1d4dbda9dd8be192844",
       "owners": [
         "antigravity"
       ]
@@ -2467,7 +2468,7 @@
     {
       "path": "AGENTS.md",
       "kind": "block",
-      "hash": "ec827f0ba8ad6648cc6c9c1a3ce8d968c71d5e290b8c9717b68980cb860e9e23",
+      "hash": "b5871516598809b58381f9dac99b804cebe39cd911c68ca9c0e1834d34c95965",
       "blockId": "graphward",
       "owners": [
         "antigravity-cli",
@@ -2477,7 +2478,7 @@
     {
       "path": "CLAUDE.md",
       "kind": "block",
-      "hash": "8c8e7a3d2c8ff98f68918c35367fcb2046853ffa946c0244294d33796a332f2a",
+      "hash": "ecbf1e3474a1948466de727a27fdbfbe7424d4019d4eb8cd634066c1e3d88a8d",
       "blockId": "graphward",
       "owners": [
         "claude-code"
@@ -2485,5 +2486,5 @@
     }
   ],
   "installedAt": "2026-07-13T08:35:35.436Z",
-  "updatedAt": "2026-11-03T03:11:18.889Z"
+  "updatedAt": "2026-12-02T15:05:45.986Z"
 }

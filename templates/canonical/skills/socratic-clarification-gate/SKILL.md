@@ -5,6 +5,8 @@ description: Discover repository facts, resolve material requirement decisions, 
 
 # Socratic Clarification Gate
 
+> **Ask through `spec_session`.** Run every clarification round through the `spec_session` MCP tool (start → add → resolve/answer/skip → next → confirm). It answers facts from the code with checked `file:line` evidence instead of asking, asks decisions in rounds of up to four with a recommended answer first, and stops only when every area is settled. Decisions are saved in `docs/specs/<slug>/decisions.md`. The guidance below covers *what* to ask; the tool decides *when* and *how*.
+
 Use Discover → clarify → confirm scope → prepare implementation context → implement → validate.
 
 1. Read relevant persisted intelligence and call `get_engineering_context`. Retrieval is read-only. If stale, explicitly call `prepare_task_context`; it performs one bounded local refresh without installing dependencies. A required-provider failure blocks implementation. Disclose reduced coverage and obtain a task-scoped decision before relying on fallback.

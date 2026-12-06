@@ -78,7 +78,12 @@ export class McpToolRegistry {
   async execute(name: string, input: unknown, context?: { signal?: AbortSignal }): Promise<unknown> {
     const tool = this.tools.get(name);
     if (!tool) throw new Error(`Unknown tool: ${name}`);
-    const args = validateArguments(tool.inputSchema, input);
+    let args: Record<string, unknown>;
+    try { args = validateArguments(tool.inputSchema, input); }
+    catch (error) {
+      // Hosts that wrap MCP calls (Antigravity's call_mcp_tool) may never show the agent this schema.
+      throw new Error(`${error instanceof Error ? error.message : String(error)} Expected arguments for ${name}: ${JSON.stringify(tool.inputSchema)}`);
+    }
     return tool.handler(args, context);
   }
 }

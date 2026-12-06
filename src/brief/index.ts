@@ -1,7 +1,8 @@
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
-import { hashSourceFile } from "../evidence/index.js";
+import { sourceHasher } from "../evidence/index.js";
 import type { DependencyGraph } from "../graph/schema.js";
+import { MODULE_MAP_DOCUMENT, renderModuleMap } from "./module-map.js";
 
 // Load the graph file directly (no import from graph/index.js) to keep this
 // module free of a circular dependency — buildGraph calls generateBrief.
@@ -31,6 +32,8 @@ const EXT_LANG: Record<string, string> = {
 };
 
 export const BRIEF_DOCUMENT = ".graphward/context/repo-brief.md";
+/** Documents rewritten with every graph build; they record the hashes they were rendered from. */
+export const DERIVED_DOCUMENTS: ReadonlySet<string> = new Set([BRIEF_DOCUMENT, MODULE_MAP_DOCUMENT]);
 const BRIEF_SOURCES = [".graphward/graph/dependency-graph.json", "package.json"];
 const DERIVED_FROM = /<!-- graphward:derived-from ((?:\S+=[0-9a-f]{64}\s*)+)-->/;
 
@@ -52,9 +55,10 @@ export function readDerivedHashes(content: string): Record<string, string> {
 
 async function derivedHashes(root: string): Promise<Record<string, string>> {
   const hashes: Record<string, string> = {};
+  const hash = sourceHasher(root); // one file policy for all brief sources
   for (const source of BRIEF_SOURCES) {
-    const hash = await hashSourceFile(root, source);
-    if (hash) hashes[source] = hash;
+    const digest = await hash(source);
+    if (digest) hashes[source] = digest;
   }
   return hashes;
 }
@@ -80,14 +84,20 @@ export interface BriefResult {
 
 // Generate the brief from the on-disk graph. If no graph exists yet, returns a
 // minimal placeholder so callers never crash.
-export async function generateBrief(root: string): Promise<BriefResult> {
-  const graph = await loadGraphFile(root);
+export async function generateBrief(root: string, inMemory?: DependencyGraph): Promise<BriefResult> {
+  const graph = inMemory ?? await loadGraphFile(root);
   const pkg = await readPackageJson(root);
-  const markdown = renderBrief(root, graph, pkg, graph ? await derivedHashes(root) : {});
+  const derived = graph ? await derivedHashes(root) : {};
+  const markdown = renderBrief(root, graph, pkg, derived);
 
   const outPath = briefPath(root);
   await mkdir(path.dirname(outPath), { recursive: true });
   await writeFile(outPath, markdown, "utf8");
+  if (graph) {
+    const graphHash = derived[".graphward/graph/dependency-graph.json"];
+    const map = await renderModuleMap(root, graph, graphHash ? `<!-- graphward:derived-from .graphward/graph/dependency-graph.json=${graphHash} -->` : "");
+    await writeFile(path.join(root, MODULE_MAP_DOCUMENT), map, "utf8");
+  }
   return { path: path.relative(root, outPath), markdown };
 }
 

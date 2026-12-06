@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadGwConfig } from "../config/index.js";
 import { acquireLock } from "../manifest/lock.js";
@@ -9,7 +9,43 @@ import { computeProviderSourceSnapshot, toCanonicalPath } from "../providers/wor
 import { inspectProjectProviderRuns, type ProjectProviderRunStatus } from "../providers/project-status.js";
 import { providerStatus } from "../providers/manager.js";
 import { runGraphifyExtraction } from "../providers/graphify.js";
-import { runCceIndex } from "../providers/cce.js";
+import { activeCceBackgroundJob, runCceIndex, startBackgroundCceIndex } from "../providers/cce.js";
+import { resolveRuntimeInvocation } from "../runtime/invocation.js";
+
+/** Longest a preparation waits for a just-started background CCE index (small repos finish in time). */
+const BACKGROUND_CCE_WAIT_MS = 45_000;
+/** Unknowns that only describe provider coverage; native fallback covers them unless providers are required. */
+const isProviderUnknown = (message: string) => /^(?:graphify|cce): /.test(message) || message.startsWith(DEADLINE_NOTE);
+const DEADLINE_NOTE = "Preparation deadline reached during provider refresh";
+/** Non-blocking: the hook fast path keeps the current graph while a background job rebuilds it. */
+export const GRAPH_DEFERRED_NOTE = "graph: full rebuild deferred to a background job";
+const GRAPH_REBUILD_MARKER = ".graphward/.graph-rebuild.json";
+/** A rebuild marker older than this is treated as abandoned. */
+const GRAPH_REBUILD_STALE_MS = 15 * 60_000;
+
+/**
+ * Start one detached `gw map` so a full graph rebuild survives the hook that needed it. A hook
+ * killed at its time limit never saved its rebuild, so every later edit started it again.
+ */
+async function startBackgroundGraphBuild(root: string): Promise<string> {
+  if (process.env.GRAPHWARD_NO_BACKGROUND_INDEX === "1") return `${GRAPH_DEFERRED_NOTE} (background jobs disabled); the current graph is used.`;
+  const marker = path.join(root, GRAPH_REBUILD_MARKER);
+  try {
+    const job = JSON.parse(await readFile(marker, "utf8")) as { pid?: number };
+    const age = Date.now() - (await stat(marker)).mtimeMs;
+    if (typeof job.pid === "number" && age < GRAPH_REBUILD_STALE_MS) { process.kill(job.pid, 0); return `${GRAPH_DEFERRED_NOTE} (pid ${job.pid}, already running); the current graph is used.`; }
+  } catch { /* no marker, or its process is gone */ }
+  try {
+    const { spawn } = await import("node:child_process");
+    const invocation = resolveRuntimeInvocation();
+    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    if (!child.pid) return `${GRAPH_DEFERRED_NOTE} could not start; the current graph is used.`;
+    child.unref();
+    await mkdir(path.dirname(marker), { recursive: true });
+    await writeFile(marker, JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString() }) + "\n");
+    return `${GRAPH_DEFERRED_NOTE} (pid ${child.pid}); the current graph is used until it finishes.`;
+  } catch (error) { return `${GRAPH_DEFERRED_NOTE} could not start (${error instanceof Error ? error.message : String(error)}); the current graph is used.`; }
+}
 
 export interface ContextPreparationReceipt {
   schemaVersion: 1;
@@ -40,6 +76,12 @@ export async function readContextPreparation(root: string): Promise<ContextPrepa
 export async function prepareTaskContext(root: string, options: {
   runner?: ProcessRunner; providerHome?: string; signal?: AbortSignal;
   timeoutMs?: number; retry?: boolean; onProgress?: (message: string) => void;
+  /**
+   * Hook fast path: never wait on providers. A stale CCE index is rebuilt by the detached
+   * background job, a stale Graphify extraction stays a coverage note, and only the native
+   * graph is refreshed, so preparation fits inside a tool hook's time limit.
+   */
+  deferProviders?: boolean;
 } = {}): Promise<ContextPreparationReceipt> {
   root = toCanonicalPath(root);
   const release = await acquireLock(root, { name: ".context-preparation.lock", timeoutMs: 1000 });
@@ -71,6 +113,24 @@ export async function prepareTaskContext(root: string, options: {
         receipt.binaries.push(binary);
         if (runs.find(run => run.name === name)?.health === "current") continue;
         if (binary.health !== "healthy") { receipt.unknowns.push(`${name}: ${binary.message}`); continue; }
+        if (options.deferProviders && name === "graphify") { receipt.unknowns.push("graphify: refresh deferred by fast preparation; GraphWard's native graph is active."); continue; }
+        // Real (non-injected) CCE indexing can take minutes. Run it detached so it survives this
+        // preparation's deadline, and wait briefly so small repositories still get it now.
+        if (name === "cce" && !options.runner && !options.providerHome && process.env.GRAPHWARD_NO_BACKGROUND_INDEX !== "1") {
+          let background: Awaited<ReturnType<typeof startBackgroundCceIndex>>;
+          try { background = await startBackgroundCceIndex(root, resolveRuntimeInvocation()); }
+          catch (error) { receipt.unknowns.push(`cce: background indexing unavailable (${error instanceof Error ? error.message : String(error)}); native scoped retrieval remains active.`); continue; }
+          progress(background.message);
+          const waitUntil = options.deferProviders ? Date.now() : Math.min(deadline - 1_000, Date.now() + BACKGROUND_CCE_WAIT_MS);
+          while (Date.now() < waitUntil && !options.signal?.aborted) {
+            await new Promise(resolve => setTimeout(resolve, 1_000));
+            if ((await inspectProjectProviderRuns(root, { disabled: native })).find(run => run.name === "cce")?.health === "current") { providerRefreshed = true; break; }
+            if (!(await activeCceBackgroundJob(root))) break;
+          }
+          if (!providerRefreshed && await activeCceBackgroundJob(root)) receipt.unknowns.push(`cce: ${background.message}`);
+          continue;
+        }
+        if (options.deferProviders) { receipt.unknowns.push(`${name}: refresh deferred by fast preparation; native scoped retrieval is active.`); continue; }
         progress(`${name}: one bounded local refresh; pinned adapter requires a full rebuild, no dependency downloads.`);
         try {
           const result = await (name === "graphify" ? runGraphifyExtraction : runCceIndex)(root, { runner, providerHome: options.providerHome, onProgress: progress });
@@ -81,14 +141,30 @@ export async function prepareTaskContext(root: string, options: {
     }
     if (!options.signal?.aborted) {
       progress("Refresh canonical native graph and reconcile available provider evidence.");
-      try { if (native || providerRefreshed) await buildGraph(root, { providerEvidence: !native }); else { const graph = await ensureFreshGraph(root); if (graph.staleWarning) receipt.unknowns.push(graph.staleWarning); } }
+      try {
+        // Hook fast path: a full rebuild would outlast the hook's time limit, so it runs detached.
+        if (options.deferProviders) { const graph = await ensureFreshGraph(root, { deferFull: true }); if (graph.deferredFull) receipt.unknowns.push(await startBackgroundGraphBuild(root)); else if (graph.staleWarning) receipt.unknowns.push(graph.staleWarning); }
+        else if (native || providerRefreshed) await buildGraph(root, { providerEvidence: !native });
+        else { const graph = await ensureFreshGraph(root); if (graph.staleWarning) receipt.unknowns.push(graph.staleWarning); }
+      }
       catch (error) { receipt.unknowns.push(`Graph preparation failed: ${String(error)}`); }
     }
     receipt.providers = await inspectProjectProviderRuns(root, { disabled: native });
     for (const run of receipt.providers) if (run.fallback) receipt.unknowns.push(`${run.name}: ${run.message}`);
     const generationChanged = (await computeProviderSourceSnapshot(root)).workspaceHash !== before.workspaceHash;
     if (generationChanged) receipt.unknowns.push("Source generation changed during preparation; prepare the new generation before implementation.");
-    receipt.status = options.signal?.aborted ? "cancelled" : Date.now() >= deadline ? "blocked" : generationChanged ? "blocked" : receipt.unknowns.length ? config.providers.requireProviders ? "blocked" : "degraded" : "ready";
+    if (Date.now() >= deadline) receipt.unknowns.push(`${DEADLINE_NOTE}; native scoped retrieval remains active.`);
+    receipt.unknowns = [...new Set(receipt.unknowns)];
+    // Provider coverage gaps under policy "auto" are notes: GraphWard's native graph and scoped
+    // retrieval are active, and asking the user to accept them cost an extra prompt per task.
+    // requireProviders keeps them blocking; anything else (graph failure, stale graph) still degrades.
+    const providerGaps = receipt.unknowns.filter(isProviderUnknown);
+    const otherGaps = receipt.unknowns.filter(message => !isProviderUnknown(message) && !message.startsWith(GRAPH_DEFERRED_NOTE));
+    receipt.status = options.signal?.aborted ? "cancelled"
+      : generationChanged ? "blocked"
+      : config.providers.requireProviders && providerGaps.length ? "blocked"
+      : otherGaps.length ? "degraded"
+      : "ready";
     receipt.requiresDecision = receipt.status === "degraded";
     const location = path.join(root, CONTEXT_PREPARATION_PATH);
     await mkdir(path.dirname(location), { recursive: true });

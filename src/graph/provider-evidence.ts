@@ -125,9 +125,29 @@ async function currentFileHash(root: string, relative: string): Promise<string |
   try { return graphifyContentHash(await readFile(path.join(root, relative))); } catch { return undefined; }
 }
 
-function candidateNativeNode(nodes: GraphNode[], sourceFile: string | undefined, label: string): GraphNode | undefined {
+/**
+ * Nodes by the files they belong to (their path or any evidence file), in graph order. Built once
+ * per reconciliation: scanning every node for every Graphify node was quadratic and took minutes
+ * on a 1,500-file project.
+ */
+class NodesByFile {
+  private readonly byFile = new Map<string, GraphNode[]>();
+  constructor(nodes: GraphNode[]) { for (const node of nodes) this.add(node); }
+  add(node: GraphNode) {
+    const files = new Set<string>();
+    if (node.path) files.add(node.path);
+    for (const evidence of node.evidence) files.add(evidence.split(":")[0]);
+    for (const file of files) {
+      const list = this.byFile.get(file);
+      if (list) list.push(node); else this.byFile.set(file, [node]);
+    }
+  }
+  of(file: string): GraphNode[] { return this.byFile.get(file) ?? []; }
+}
+
+function candidateNativeNode(index: NodesByFile, sourceFile: string | undefined, label: string): GraphNode | undefined {
   if (!sourceFile) return undefined;
-  const samePath = nodes.filter((node) => node.path === sourceFile || node.evidence.some((evidence) => evidence.split(":")[0] === sourceFile));
+  const samePath = index.of(sourceFile);
   return samePath.find((node) => node.kind === "symbol" && (node.label === label || node.label.split(".").pop() === label))
     ?? samePath.find((node) => node.kind === "module");
 }
@@ -204,6 +224,7 @@ export async function reconcileGraphifyEvidence(root: string, nativeGraph: Depen
   let staleEvidence = 0;
   let rejectedEvidence = 0;
 
+  const nodesByFile = new NodesByFile(nodes);
   for (const rawNode of rawNodes) {
     const rawId = stringValue(rawNode.id);
     if (!rawId) { rejectedEvidence += 1; continue; }
@@ -218,7 +239,7 @@ export async function reconcileGraphifyEvidence(root: string, nativeGraph: Depen
     const expectedHash = sourceFile ? manifest.sourceHashes[sourceFile] : undefined;
     const trustState: TrustState = sourceFile && sourceHash && expectedHash && sourceHash === expectedHash ? "fresh" : sourceFile ? "stale" : "unverifiable";
     if (trustState === "stale") staleEvidence += 1;
-    const candidate = candidateNativeNode(nodes, sourceFile, label);
+    const candidate = candidateNativeNode(nodesByFile, sourceFile, label);
     const native = candidate && nativeNodeIds.has(candidate.id) ? candidate : undefined;
     if (native) {
       nodeMap.set(rawId, { id: native.id, sourceFile, trustState, sourceHash });
@@ -245,6 +266,7 @@ export async function reconcileGraphifyEvidence(root: string, nativeGraph: Depen
       evidence: evidenceFor(sourceFile, stringValue(rawNode.source_location)),
     };
     nodes.push(node);
+    nodesByFile.add(node);
     nodeIds.add(id);
     nodeMap.set(rawId, { id, sourceFile, trustState, sourceHash });
     acceptedNodes += 1;

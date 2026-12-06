@@ -15,7 +15,19 @@ export interface TsConfigInfo {
   configPath: string;
   options: any;
   fileNames: string[];
+  /** fileNames as a set: membership is checked per analysed file. */
+  fileSet?: Set<string>;
   projectReferences?: string[];
+}
+
+/** The most specific config that includes `file` (absolute path), if any. */
+export function owningConfig(configs: Iterable<TsConfigInfo>, file: string): TsConfigInfo | undefined {
+  let best: TsConfigInfo | undefined;
+  for (const config of configs) {
+    const included = config.fileSet ? config.fileSet.has(file) : config.fileNames.includes(file);
+    if (included && (!best || config.configPath.length > best.configPath.length)) best = config;
+  }
+  return best;
 }
 
 export interface ResolvedCompilerSymbol {
@@ -138,6 +150,7 @@ export function discoverTsConfigs(projectRoot: string, ts: any): Map<string, TsC
         configPath: currentPath,
         options: parsed.options,
         fileNames: parsed.fileNames,
+        fileSet: new Set(parsed.fileNames),
         projectReferences: refPaths,
       });
     } catch {}
@@ -156,9 +169,23 @@ export class TypeScriptCompilerResolver {
   private program: any = null;
   private checker: any = null;
   private activeConfiguration?: string;
+  /**
+   * Files a rebuild was asked for but the program still does not contain, such as `.js` files
+   * under a tsconfig without `allowJs`. Rebuilding never loads them, so asking again only
+   * rebuilt the whole program per file: 299 JS migrations cost Outline's setup ~10 minutes.
+   */
+  private unloadable = new Set<string>();
 
-  constructor(projectRoot: string) {
+  /**
+   * `targetsOnly`: root the program at the analysed files instead of every file the tsconfig
+   * includes. TypeScript still loads what those files import, so their calls resolve the same,
+   * but an incremental update of one file no longer type-loads the whole project.
+   */
+  private targetsOnly: boolean;
+
+  constructor(projectRoot: string, options: { targetsOnly?: boolean } = {}) {
     this.projectRoot = path.resolve(projectRoot);
+    this.targetsOnly = options.targetsOnly === true;
   }
 
   async initialize(): Promise<boolean> {
@@ -171,6 +198,11 @@ export class TypeScriptCompilerResolver {
 
   isAvailable(): boolean {
     return this.ts != null;
+  }
+
+  /** Discovered configurations, for callers that would otherwise rediscover them per file. */
+  getConfigs(): TsConfigInfo[] {
+    return [...this.configs.values()];
   }
 
   getDiscoveredConfigs(): string[] {
@@ -198,7 +230,7 @@ export class TypeScriptCompilerResolver {
     // Use the configuration that owns the requested neighborhood, including
     // referenced package projects rather than always choosing the root solution.
     const target = targetFiles?.[0] ? path.resolve(this.projectRoot, targetFiles[0]) : undefined;
-    if (target) primaryConfig = [...this.configs.values()].filter(config => config.fileNames.includes(target)).sort((a, b) => b.configPath.length - a.configPath.length)[0] ?? primaryConfig;
+    if (target) primaryConfig = owningConfig(this.configs.values(), target) ?? primaryConfig;
     const options = primaryConfig?.options ?? {
       target: this.ts.ScriptTarget.ES2022,
       module: this.ts.ModuleKind.NodeNext,
@@ -208,9 +240,13 @@ export class TypeScriptCompilerResolver {
     };
 
     const configuration = primaryConfig?.configPath ?? "default";
-    if (this.activeConfiguration !== configuration) { this.program = null; this.checker = null; this.activeConfiguration = configuration; }
+    if (this.activeConfiguration !== configuration) { this.program = null; this.checker = null; this.activeConfiguration = configuration; this.unloadable.clear(); }
+    const loaded = (abs: string) => this.unloadable.has(abs) || this.program.getSourceFile(abs);
+    // Already in the program: nothing to build. (Building the root set below is O(files) and ran
+    // for every analysed file.)
+    if (this.program && (!targetFiles || targetFiles.every(f => loaded(path.resolve(this.projectRoot, f))))) return this.program;
     const configFiles = primaryConfig?.fileNames ?? [];
-    const rootSet = new Set<string>(configFiles.map((f: string) => path.resolve(this.projectRoot, f)));
+    const rootSet = new Set<string>(this.targetsOnly && targetFiles?.length ? [] : configFiles.map((f: string) => path.resolve(this.projectRoot, f)));
     if (targetFiles) {
       for (const f of targetFiles) {
         rootSet.add(path.resolve(this.projectRoot, f));
@@ -228,7 +264,7 @@ export class TypeScriptCompilerResolver {
     } else if (this.program && targetFiles && targetFiles.length > 0) {
       const missing = targetFiles
         .map((f) => path.resolve(this.projectRoot, f))
-        .filter((abs) => !this.program.getSourceFile(abs));
+        .filter((abs) => !loaded(abs));
       if (missing.length > 0) {
         const existingRoots = this.program.getRootFileNames();
         this.program = this.ts.createProgram({
@@ -240,8 +276,25 @@ export class TypeScriptCompilerResolver {
         this.checker = this.program.getTypeChecker();
       }
     }
+    if (this.program) for (const f of targetFiles ?? []) { const abs = path.resolve(this.projectRoot, f); if (!this.program.getSourceFile(abs)) this.unloadable.add(abs); }
 
     return this.program;
+  }
+
+  /**
+   * Builds one program covering every file about to be analysed. Without it each file outside the
+   * tsconfig's include list rebuilt the program on first sight and threw away the checker's caches.
+   */
+  prime(files: string[]): void {
+    if (!this.ts || files.length === 0) return;
+    if (this.targetsOnly) { this.getProgram(files); return; }
+    this.getProgram();
+    const configured = this.activeConfiguration;
+    const owned = files.filter(file => {
+      const owner = owningConfig(this.configs.values(), path.resolve(this.projectRoot, file));
+      return !owner || owner.configPath === configured;
+    });
+    if (owned.length) this.getProgram(owned);
   }
 
   getTypeChecker(): any {

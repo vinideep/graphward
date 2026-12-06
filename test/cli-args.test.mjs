@@ -1,6 +1,6 @@
 /**
- * CLI argument safety: an omitted command implies `install`, so anything that is not
- * an install option must fail before touching the project.
+ * CLI argument safety: an omitted command runs setup, so anything that is not
+ * a setup option must fail before touching the project.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -18,7 +18,7 @@ for (const args of [["--json"], ["--threshold", "50"], ["--ide", "claude-code", 
     t.after(() => rm(cwd, { recursive: true, force: true }));
     const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", timeout: 60_000 });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr + result.stdout, /not an install option/);
+    assert.match(result.stderr + result.stdout, /not a setup option/);
     assert.deepEqual(await readdir(cwd), []);
   });
 }
