@@ -64,8 +64,10 @@ export function prepare(scratch) {
   run(base, "tar", ["-xf", tar]);
   rmSync(tar, { force: true });
   symlinkSync(path.join(REPO, "node_modules"), path.join(base, "node_modules"));
-  // .claude/ (skills, agents, hooks settings) is gitignored here, so git archive omits it.
-  cpSync(path.join(REPO, ".claude"), path.join(base, ".claude"), { recursive: true });
+  // .claude/ (skills, agents, hooks settings) is not committed, so git archive omits it. A checkout
+  // without one relies on AB_REINSTALL=1 below to write it.
+  if (existsSync(path.join(REPO, ".claude"))) cpSync(path.join(REPO, ".claude"), path.join(base, ".claude"), { recursive: true });
+  else if (!process.env.AB_REINSTALL) throw new Error("this checkout has no .claude/: set AB_REINSTALL=1 so `gw update` writes the install");
   // HEAD's README version banner can lag package.json, which fails a repo test in every arm.
   if (existsSync(path.join(base, "scripts/sync-readme-version.mjs"))) run(base, process.execPath, ["scripts/sync-readme-version.mjs"]);
   run(base, process.execPath, ["scripts/build.mjs"]);

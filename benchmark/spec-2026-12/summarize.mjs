@@ -5,6 +5,8 @@ import path from "node:path";
 
 const dir = path.join(process.argv[2] || ".", "results");
 const runs = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(path.join(dir, f), "utf8")));
+// An "ask" run (SPEC_PROMPT=ask) is its own arm: plain Claude Code told to ask first.
+for (const r of runs) if (r.promptMode && r.promptMode !== "plain") r.arm = `${r.arm}+${r.promptMode}`;
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 const fmt = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d) : "-");
 const groups = new Map();

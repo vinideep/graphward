@@ -1,8 +1,8 @@
 # FEAT-013 · Re-measure the spec lane on real requests
 
 - Epic: EPIC-004
-- Status: proposed
-- Approval: pending
+- Status: done (2026-12-07)
+- Approval: approved (maintainer, 2026-12-07)
 - Priority: P0
 - Risk: low
 - Depends On: FEAT-012

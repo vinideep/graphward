@@ -1,7 +1,7 @@
 # TKT-028 · Re-run real requests with the plain-ask arm
 
 - Feature: FEAT-013
-- Status: todo
+- Status: done (2026-12-07)
 - Type: spike
 - Estimate: S
 - Risk: low
@@ -16,13 +16,13 @@
 
 ## Definition of Ready
 
-- [ ] TKT-027 merged and built into `dist/`.
-- [ ] Maintainer OK for the 15-run token spend.
+- [x] TKT-027 committed (55c4fd0 on feat/triage-routing) and built.
+- [x] Maintainer OK for the 15-run token spend (2026-12-07).
 
 ## Definition of Done
 
-- [ ] Round 6 in `benchmark/spec-2026-12/REPORT.md`.
-- [ ] Affected intelligence and delivery history updated.
+- [x] Round 6 in `benchmark/spec-2026-12/REPORT.md`.
+- [x] Affected intelligence and delivery history updated.
 
 ## Implementation Command
 

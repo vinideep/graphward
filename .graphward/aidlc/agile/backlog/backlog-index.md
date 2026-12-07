@@ -48,8 +48,8 @@
 | TKT-023 | ticket | Prepare the independent reproduction package | FEAT-011 | parked | — | P1 |
 | TKT-024 | ticket | Score and report the independent study | FEAT-011 | parked | — | P1 |
 | EPIC-004 | epic | Route real requests to the right lane | — | in-progress | — | P0 |
-| FEAT-012 | feature | Routing that holds on unseen phrasings | EPIC-004 | in-progress | approved | P0 |
+| FEAT-012 | feature | Routing that holds on unseen phrasings | EPIC-004 | done | approved | P0 |
 | TKT-026 | ticket | Build the labelled routing corpus and check | FEAT-012 | done | — | P0 |
 | TKT-027 | ticket | Restructure triage around question, bug and capability signals | FEAT-012 | done | — | P0 |
-| FEAT-013 | feature | Re-measure the spec lane on real requests | EPIC-004 | proposed | pending | P0 |
-| TKT-028 | ticket | Re-run real requests with the plain-ask arm | FEAT-013 | todo | — | P0 |
+| FEAT-013 | feature | Re-measure the spec lane on real requests | EPIC-004 | done | approved | P0 |
+| TKT-028 | ticket | Re-run real requests with the plain-ask arm | FEAT-013 | done | — | P0 |

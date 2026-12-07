@@ -591,7 +591,9 @@ test('REQ-5 the warning goes to stderr and --json still parses', () => {
 import os from 'node:os';
 import { readdirSync } from 'node:fs';
 const version = JSON.parse(readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version;
-const diag = (root) => gw(root, '--diagnostic');
+// Run from the folder with no other argument: the shared gw() helper appends the project root, which
+// no requirement mentions, so an exact \`graphward --diagnostic\` was rejected as an unknown setup call.
+const diag = (root) => { const r = spawnSync(process.execPath, [CLI, '--diagnostic'], { cwd: root, encoding: 'utf8', timeout: 60_000 }); return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), stdout: r.stdout || '' }; };
 
 test('REQ-1 prints the graphward version', () => {
   const r = diag(tmp());

@@ -65,7 +65,8 @@ function selfcheck(scratch, ids) {
 async function one(scratch, arm, scenarioId, rep) {
   const scenario = SCENARIOS[scenarioId];
   if (!scenario) throw new Error(`unknown scenario ${scenarioId}`);
-  const id = `${scenarioId}__${arm}__r${rep}`;
+  // The prompt mode is part of the id: a plain and an "ask" run of the same arm must not overwrite each other.
+  const id = `${scenarioId}__${arm}${process.env.SPEC_PROMPT === "ask" ? "-ask" : ""}__r${rep}`;
   const outDir = path.join(scratch, "results");
   mkdirSync(outDir, { recursive: true });
   const dir = freshCopy(scratch, id);

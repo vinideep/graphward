@@ -103,3 +103,11 @@ Added `benchmark/triage/` (corpus.json, lib.mjs, run.mjs, README.md, REPORT.md) 
 ## 2026-12-07 · TKT-027 done
 
 Added `requestSignals` to `src/aidlc/triage.ts`, which reads question, capability, defect and chore signals, and rerouted triage with them. Added a conditional line for statements that name no request. `src/routing/catalog.ts` no longer reads a leading `verb.`/`verb(` identifier as a request. Rules were tuned on the tune half; held-out was measured once: accuracy 28%→80%, spec recall 35%→85%, fix→spec 21%→2%, question→edit unchanged at 2 of 7 (target ≤5% missed). All 11 spec-benchmark prompts still route to spec. Tests: 66 pass in triage, task-gate-auto, spec-session, stop-loop, lean-defaults and workflow-mode, and 259 pass in the 18 routing and context test files. `npm run build` updated `dist/`, which ~/personal/AI/algo-trading's hooks load directly.
+
+## 2026-12-07 · FEAT-013 approved
+
+The maintainer asked to commit and run, which approves FEAT-013 and the 15-run spend for TKT-028.
+
+## 2026-12-07 · TKT-028 done, FEAT-013 done
+
+Round 6 of the spec benchmark: s7–s11, one run per cell, on `55c4fd0`. Hidden tests passed: plain 38%, plain told to ask first 96% ($0.41, 7.4 min), GraphWard 96% ($0.32, 2.4 min). The s8 hidden test passed an extra folder argument that no requirement mentions. It was fixed, and the three s8 runs were re-graded from their kept folders. The harness can now prepare a checkout with no local `.claude/` when `AB_REINSTALL=1` is set.

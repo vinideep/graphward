@@ -1,7 +1,7 @@
 # FEAT-012 · Routing that holds on unseen phrasings
 
 - Epic: EPIC-004
-- Status: in-progress
+- Status: done (2026-12-07; question target missed)
 - Approval: approved (maintainer, 2026-12-07)
 - Priority: P0
 - Risk: medium
