@@ -147,6 +147,45 @@ test('/graphward feature forces the spec lane, whatever the wording', () => {
   assert.equal(triageRequest('/graphward audit src/billing', [], options).lane, 'answer', 'an audit changes nothing, so no spec session');
 });
 
+test('issue-style wording: defect statements go direct, capability requests get a spec session (TKT-027)', () => {
+  // benchmark/triage: real issue titles rarely start with "fix" or "add". Before TKT-027, 21% of
+  // defects were sent to the spec lane and 65% of capability requests to the answer lane.
+  const lane = prompt => triageRequest(prompt, [], { autoApproveConcrete: true, autoApproveAll: true, gateOff: true }).lane;
+  const defects = [
+    'gw snapshot panics when the workspace contains a broken symlink',
+    'The claims list drops entries whose author has a space in the name',
+    'Stop hook: affected tests run twice when a file is saved during the run',
+    'Since 1.4.2 the graph no longer includes Python imports',
+    'gw map --json returns HTTP 500 from the visualizer server on an empty graph',
+    'Verification receipts are written with the wrong timestamp; it should use UTC instead of local time',
+  ];
+  for (const prompt of defects) assert.equal(lane(prompt), 'direct', prompt);
+  const capabilities = [
+    'Support TOML config files alongside gw.config.json',
+    'Option to skip the Stop hook for documentation-only changes',
+    'Hooks: allow a per-directory override of verifyScope',
+    'Would be really handy to have a summary line at the end of gw verify',
+    'Is it possible to have gw audit write SARIF?',
+    'Users keep asking for a way to export the dependency graph as DOT',
+    'gw doctor should check that the MCP server binary is on PATH',
+    'When a claim is stale, warn me before the session starts.',
+  ];
+  for (const prompt of capabilities) assert.equal(lane(prompt), 'spec', prompt);
+  // Chores and questions keep their lanes, whatever the defect or capability words in them.
+  for (const prompt of ['Bump typescript to 5.9 in package.json', 'Remove the deprecated --legacy flag from gw sync', 'Refresh package-lock.json to pick up the fixed semver (CVE-2026-1234)']) assert.equal(lane(prompt), 'direct', prompt);
+  for (const prompt of ['How do I make gw verify skip the build step?', 'gw sync rebuilds the graph twice on every run, is this intended?', 'Let me know why the snapshot is missing files']) assert.equal(lane(prompt), 'answer', prompt);
+  // A statement that names no request gets one conditional line instead of silence; a question gets none.
+  const statement = triageRequest('Each graph snapshot is written to disk twice when the hook runs on Windows', [], { gateOff: true, autoApproveAll: true });
+  if (statement.lane === 'answer') assert.match(triageInstruction(statement, { host: 'claude-code', sessionId: 's' }), /fix it directly[\s\S]*spec_session before editing/);
+  const unclear = triageRequest('Graph snapshots on network drives', [], { gateOff: true, autoApproveAll: true });
+  assert.equal(unclear.lane, 'answer');
+  assert.match(triageInstruction(unclear, { host: 'claude-code', sessionId: 's' }), /reads as a statement/);
+  assert.equal(triageInstruction(triageRequest('How does the Stop hook pick tests?'), { host: 'claude-code', sessionId: 's' }), undefined);
+  // An identifier that starts with a verb ("build.cache") does not make a feature request.
+  assert.notEqual(lane('build.cache: stale entries are kept after a branch switch'), 'spec');
+  assert.equal(lane('build.cache: entries are lost after a branch switch'), 'direct');
+});
+
 test('a wish or "can you add…" later in a real request reaches the spec lane (jrnl-style wording)', () => {
   const lane = prompt => triageRequest(prompt, [], { autoApproveConcrete: true, autoApproveAll: true, gateOff: true }).lane;
   assert.equal(lane('Rather than asking users to check their Node version, GraphWard version, operating system, etc., it would be nice to have a general diagnostic dump that outputs all these values. Can you create a diagnostic command line argument?'), 'spec');

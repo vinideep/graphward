@@ -29,6 +29,8 @@ export interface Triage {
   questions: TriageQuestion[];
   /** A small, fully specified chore that names its file: retrieval adds nothing. */
   trivial: boolean;
+  /** A statement triage could not read as a question, defect or request: the agent decides, with one conditional line. */
+  unclear?: boolean;
   /**
    * A feature/refactor the user's prompt specifies completely (a concrete target, stated behaviour
    * or a rename's identifiers, no vague goal, no security/database/API/architecture domain). Under
@@ -73,7 +75,73 @@ function behaviourDetail(text: string): number {
   return quoted + numbers + conditions + obligations;
 }
 
-const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
+/*
+ * Signals read from how real requests are written (benchmark/triage: 264 GitHub issues and 36 probe
+ * prompts). A request often names no verb at all: an issue-style title states a defect ("X panics on
+ * Y"), asks for a capability as a noun phrase ("Option to…", "Support for…") or as a question ("Is it
+ * possible to have…?"). requestIntent only knows leading verbs and wish phrases, so these signals
+ * decide what such a prompt asks for. They are deliberately generic English, not phrases of one project.
+ */
+
+/** Asks how to do something, or whether today's behaviour is intended: an answer, not a change. */
+const ASKS_HOW_OR_WHY = /\bhow (?:do|can|could|should|would) (?:i|we|one)\b|\blet (?:me|us) know\b|\b(?:want|like|need|nice|good|great|helpful|useful) to (?:know|understand|learn|find out|see why|hear)\b|\byour (?:opinion|thoughts|view)\b|\bany (?:docs|documentation|examples?|guidance|pointers)\b|\bis (?:this|that|it) (?:by design|intended|intentional|expected|a bug|normal)\b|\bam i (?:missing|doing)\b|\bwhat(?:'s| is) the (?:best|right|recommended) way\b/i;
+
+/** A change asked for as a question: "Can we get…?", "Is it possible to have…?", "Could you add…?". */
+const REQUEST_AS_QUESTION = /^(?:so,?\s+)?(?:can|could|would|will) (?:we|you|it|ripgrep|this|there be)\s+(?:please\s+)?(?:get|have|add|support|make|create|implement|provide|include|allow|let|offer|expose|show|be made)\b|^(?:is|would) it (?:be )?possible (?:to|for)\b|^(?:any chance|how about|what about) (?:of |to |adding |supporting |having )/i;
+
+/**
+ * A request for a capability that does not exist yet, in the forms issue titles and chat requests
+ * use when they do not start with "add"/"implement": a label ("Feature request:", "Proposal:"), a
+ * capability verb ("Support…", "Allow…", "Let…"), a missing ability ("no way to", "does not support"),
+ * a wish ("would be nice"), a need ("we need…") or "when X, do Y".
+ */
+const CAPABILITY_REQUEST = new RegExp([
+  /^\[?(?:feature(?: request| suggestion)?|proposal|request|rfc|enhancement|idea|feat)\]?\s*[:\-–]/.source,
+  /^(?:please\s+)?(?:add|create|build|implement|introduce|write|generate|support|allow|let|enable|expose|extend|provide|configure|parallel[iz]e|honou?r|respect|warn|notify|send|reload|indicate|manage|align|accept|avoid|prevent)\s/.source,
+  /(?:^|[.!?;]\s+)(?:please\s+)?(?:warn|notify|tell|let|allow|show|ask|prompt)\s+(?:me|us|users?|the user|people)\b(?! know\b)/.source,
+  /^make\b[^.?!]{1,60}\b(?:configurable|optional|customi[sz]able|possible|available|work with)\b/.source,
+  /^(?:an? )?(?:option|ability|way|setting|flag|mode|support) (?:to|for)\b/.source,
+  /\b(?:would|'d|will)(?: also| really| definitely)? be (?:so |very |really )?(?:nice|great|good|useful|helpful|handy|cool)\b|\bwould be (?:more |much more )?(?:logical|preferable|consistent|intuitive|convenient)\b|\b(?:i|we)(?: would|'d) love\b/.source,
+  /\bshould (?:also )?(?:be )?(?:displayed|shown|printed|offered|prompted|available|possible|optional|configurable)\b/.source,
+  /^(?:we|i|users?) (?:really )?(?:need|want)\b|\busers? (?:keep |are )?ask(?:ing|s)? for\b|\bplease (?:add|support|consider|allow|provide|implement)\b/.source,
+  /\b(?:there is|there's|has|have) no (?:way|option|setting|support|ability)\b|\bno way to\b|\b(?:does ?n[o']t|do not|don'?t|cannot|can'?t) (?:yet )?support\b|\bnot (?:yet )?supported\b|\b(?:can ?not|can'?t) be (?:configured|disabled|changed|customi[sz]ed|turned off)\b/.source,
+  /\b(?:should|could|would) (?:also |optionally |now )?(?:support|allow|offer|provide|accept|warn|notify|let|be able to|have an? (?:option|way|setting|flag)|return|print|default to|include|check|detect|validate)\b/.source,
+  /\b(?:a|an|the) (?:way|option|ability|setting) to\b|\bsupport for\b|\badd(?:ing)? support\b|\bmake (?:it|this|them) (?:configurable|optional|possible)\b|\bconfigurable\b/.source,
+  /^(?:when|whenever|if|once|after|before)\b[^,.;]{3,},\s*(?:please\s+)?(?:warn|add|show|print|log|let|allow|support|send|notify|ask|prompt|skip|use|create|make|display|offer|fail|exit|refuse|stop|return|emit|raise|report|keep|retry|include|offer)\b/.source,
+].join("|"), "i");
+
+/** Unmistakable defect report: crashes, regressions, error types, reproduction steps. */
+const STRONG_DEFECT = /\b(?:crash(?:es|ed|ing)?|panic(?:s|ked|king)?|segfault\w*|stack overflow|capacity overflow|deadlock\w*|infinite loop|spins? forever|out of memory|memory leak|regression|regressed|broken|\w+Error\b|exception|traceback|internal server error|bug report|steps to reproduce|what steps will reproduce|reproduc(?:e|es|ed|tion)\b|non-idempotent|not idempotent|corrupt(?:s|ed|ion)?|no longer|used to work|worked (?:fine |well )?(?:in|before|with)|since v?\d+\.\d)|\[bug\]|^bug\b/i;
+
+/** Wrong behaviour described in plain words ("is written twice", "ignores the tsconfig", "doesn't retain…"). */
+const WEAK_DEFECT = /\b(?:bug|wrong(?:ly)?|incorrect(?:ly)?|misleading|misread\w*|fail(?:s|ed|ing|ure|ures)?|error(?:s|ed)?|throws|silently|ignore[sd]|drop(?:s|ped)|loses|lost|omit(?:s|ted)|skip(?:s|ped)|twice|duplicated?|vanish\w*|disappear\w*|flicker\w*|stuck|hangs?|starve[sd]?|leaks?|leaking|unreadable|instead of|expected|actual(?:ly)?|lacks?|missing|has no|keeps? \w+ alive|(?:does ?n[o']t|don'?t|do not|did ?n[o']t|never|cannot|can'?t|won'?t|isn'?t|aren'?t|wasn'?t|is not|are not) (?:\w+ ){0,2}?(?:work|run|match|load|start|compile|build|close|open|save|show|reflow|resize|resolve|apply|respect|honou?r|trigger|reload|retain|ignore|exclude|include|escape|parse|handle|recogni[sz]e|render|update|invalidate|searchable|readable|recogni[sz]ed|shown|selected|found|close))\b|\b(?:exit(?:s|ed)?|aborts?) (?:with )?(?:status|code) \d+|\bHTTP \d{3}\b|\b[45]\d\d (?:error|status|response)\b/i;
+
+/** Maintenance with a known result: dependency and version bumps, lockfile refreshes, removals, advisories, typos. */
+const CHORE = /^(?:remove|drop|delete|deprecate|bump|upgrade|downgrade|pin|unpin)\b|\b(?:bump|upgrade|downgrade)\b[^.]{0,60}\b(?:to|from)\b|\bupdate\b[^.]{0,60}\bto (?:v?\d|the latest|a fixed)|\brefresh\b[^.]{0,40}\block\w*|\b(?:remove|delete|drop)\s+(?:the\s+)?(?:unused|dead|deprecated|stale|obsolete|leftover)\b|\bunused (?:import|variable|code|dependency|function)s?\b|\btypo\b|\bspelling\b|\bcve\b|\bcve-\d|\bghsa-|\brustsec-|\bsecurity (?:fix|patch|update|advisory)\b/i;
+
+export interface RequestSignals {
+  /** Asks how to do something or whether behaviour is intended. */
+  asksHowOrWhy: boolean;
+  /** Asks for a capability (in any of the forms CAPABILITY_REQUEST and REQUEST_AS_QUESTION know). */
+  capability: boolean;
+  /** "strong" for crashes, regressions and error types; "weak" for wrong behaviour in plain words. */
+  defect?: "strong" | "weak";
+  /** Maintenance with a known result. */
+  chore: boolean;
+}
+
+/** Reads the request signals from the user's words (the first sentence of a title weighs like the rest). */
+export function requestSignals(prompt: string): RequestSignals {
+  const text = prompt.trim();
+  const asksHowOrWhy = ASKS_HOW_OR_WHY.test(text);
+  // Issue titles often start with an area ("API: Expose…", "Actions: optional priority…"); the request follows it.
+  const unprefixed = text.replace(/^[\w./@-]{1,25}(?: [\w./@-]{1,25})?:\s+/, "");
+  const capability = !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));
+  const defect = STRONG_DEFECT.test(text) ? "strong" : WEAK_DEFECT.test(text) ? "weak" : undefined;
+  return { asksHowOrWhy, capability, defect, chore: CHORE.test(text) };
+}
+
+const SPEC_SESSION_STEPS ="start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
@@ -144,9 +212,12 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   const vague = [...new Set((text.match(VAGUE_TERMS) ?? []).map(term => term.toLowerCase()))];
   const reasons: string[] = [];
   const base = { anchors, vague, questions: [] as TriageQuestion[], trivial: false };
+  const signals = requestSignals(text);
 
   if (intent === "plan") return { ...base, lane: "plan", reasons: ["planning or design request"] };
-  if (intent === "read" || intent === "discuss") return { ...base, lane: "answer", reasons: [`${intent} request: no change is asked for`] };
+  // "Is it possible to have…?", "When the graph is stale, warn…": a request that reads like a question.
+  if ((intent === "read" || intent === "discuss") && !signals.capability) return { ...base, lane: "answer", reasons: [`${intent} request: no change is asked for`] };
+  if (signals.asksHowOrWhy && !signals.capability && intent !== "mutate") return { ...base, lane: "answer", reasons: ["asks how to do something or whether it is intended"] };
 
   const targets = anchors.filter(anchor => TARGET_ANCHORS.has(anchor));
   const behaviour = anchors.filter(anchor => !TARGET_ANCHORS.has(anchor));
@@ -154,8 +225,10 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   // Without a task gate the bar is higher: a described change ("fix the bug where X repeats") is
   // enough for the agent to find the code itself, and every clarify round costs the user a turn.
   // Only a vague goal or a bare few-word request with no target is worth asking about.
+  // A short capability request with no vague goal ("Add multi-repo support.") is a feature to
+  // specify, not a request to clarify.
   const underspecified = options.gateOff
-    ? !targets.length && (vague.length > 0 || (!behaviour.length && text.split(/\s+/).length < 5))
+    ? !targets.length && (vague.length > 0 || (!behaviour.length && text.split(/\s+/).length < 5 && !signals.capability))
     : !targets.length && (vague.length > 0 || !behaviour.length);
   // "Yes, go ahead and clean it up the way you suggested": the earlier turns define "it", so asking
   // again would only cost the user a round trip. Triage sees one prompt, not the conversation.
@@ -164,12 +237,22 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
     reasons.push(vague.length ? `vague goal (${vague.join(", ")}) with no concrete target` : "no concrete target or expected behaviour");
     return { ...base, lane: "clarify", reasons, questions: clarifyingQuestions(text, vague, pointers) };
   }
-  if (intent === "ambiguous" && !behaviour.length) return { ...base, lane: "answer", reasons: ["no change is clearly requested"] };
+  // A statement with no request, no defect and no capability ("Each file is opened twice…" aside):
+  // nothing to act on, so retrieval only. Defect statements and capability requests go on.
+  if (intent === "ambiguous" && !signals.capability && !signals.defect && !signals.chore) {
+    return { ...base, lane: "answer", reasons: ["no change is clearly requested"], unclear: true };
+  }
 
   const classification = classifyRequest(text);
-  const kind: Triage["kind"] = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug" ? "refactor"
-    : classification.kind === "bug" ? "fix"
-    : classification.kind === "simple" && !CAPABILITY.test(text) ? "chore"
+  // A defect report is a fix even when it names no fix verb ("X panics on Y"), unless it asks for a
+  // capability ("…would be nice", "should warn"); a crash or regression is a fix either way. Without a
+  // gate, a security/API/database defect is a fix too: there is no approval to route it to.
+  const ordinaryKind = classification.kind === "feature" || classification.kind === "bug" || classification.kind === "simple";
+  const defectFix = (signals.defect === "strong" || (signals.defect === "weak" && !signals.capability)) && (ordinaryKind || Boolean(options.gateOff));
+  const chore = signals.chore && !signals.capability && (ordinaryKind || Boolean(options.gateOff));
+  const kind: Triage["kind"] = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug" && !defectFix && !chore && !signals.capability ? "refactor"
+    : classification.kind === "bug" || defectFix ? "fix"
+    : chore || (classification.kind === "simple" && !CAPABILITY.test(text) && !signals.capability) ? "chore"
     : "feature";
   const ungated = options.gateOff ? { ungated: true } : {};
   if (kind === "fix" || kind === "chore") {
@@ -263,6 +346,12 @@ export function triageInstruction(triage: Triage, session: { host: string; sessi
       ].join("\n");
     case "confirm":
       return `GraphWard triage: concrete ${triage.kind}; its scope needs the user's approval. Inspect only what you need to define the scope, call propose_task_contract (host ${session.host}, sessionId ${session.sessionId}), then in this same turn call AskUserQuestion with the returned challenge in the question text and an "Approve scope" option, and continue implementing once approved. Do not end your turn to ask for approval. Include every file the change needs (GraphWard suggests missing ones); directly linked files can be added later automatically. Run only the specific tests you need; Stop runs the affected tests.`;
+    case "answer":
+      // Issue-style statements ("Each file is opened twice on Windows…") name no request; without a
+      // line the agent never considers specifying first, and with "do not edit" it would stall fixes.
+      return triage.unclear
+        ? "GraphWard triage: this reads as a statement, not a clear request. If it reports wrong behaviour, fix it directly. If it asks for new behaviour it does not spell out (inputs, output, errors, limits), settle that with the spec_session tool before editing. If it is a question, answer it."
+        : undefined;
     default:
       return undefined;
   }

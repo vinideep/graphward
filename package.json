@@ -43,6 +43,7 @@
     "benchmark:gate5": "npm run build && node --experimental-strip-types benchmarks/phase5-scalability.ts",
     "benchmark:gate6": "npm run build && node --experimental-strip-types benchmarks/eval-runner.ts",
     "benchmark:scale": "npm run build && node benchmark/scale/run.mjs",
+    "benchmark:triage": "npm run build && node benchmark/triage/run.mjs",
     "benchmark:all": "npm run benchmark:gate1 && npm run benchmark:gate2 && npm run benchmark:gate3 && npm run benchmark:gate4 && npm run benchmark:gate5 && npm run benchmark:gate6",
     "prepack": "npm run build",
     "bench": "npm run build && node bench/replay.mjs . --commits 30",

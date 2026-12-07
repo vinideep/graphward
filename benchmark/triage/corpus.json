@@ -1,0 +1,2588 @@
+{
+ "schemaVersion": 1,
+ "createdAt": "2026-12-07",
+ "description": "Labelled prompts for GraphWard's request triage. Labels were set before triage was run on these prompts. Judge routing changes on the held-out half only; add new cases to the tune half.",
+ "options": {
+  "autoApproveConcrete": true,
+  "autoApproveAll": true,
+  "gateOff": true
+ },
+ "heldOut": {
+  "sha256": "1a2f66a6daf45fe2a12b6054440ec2a7020c44ed5ca0115f4b1a0f3dd231fa0f",
+  "count": 152
+ },
+ "excluded": {
+  "reason": "spam, duplicate, non-English or release checklist",
+  "ids": [
+   "ripgrep-3535",
+   "uv-23574",
+   "uv-23291",
+   "excalidraw-12881",
+   "excalidraw-12880",
+   "excalidraw-12879",
+   "excalidraw-12824",
+   "excalidraw-12749",
+   "excalidraw-12738",
+   "gitea-40584",
+   "gitea-40574",
+   "prettier-20673",
+   "prettier-20439",
+   "bat-4080",
+   "bat-4013",
+   "vite-24330"
+  ]
+ },
+ "items": [
+  {
+   "id": "bat-3839",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3839",
+   "lane": "direct",
+   "prompt": "Several relative links are broken in translated READMEs under `doc/`\n\nSeveral links in the translated READMEs resolve relative to the `doc/` directory, but still use paths appropriate for the repository-root README. This makes them return 404 on GitHub.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3844",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3844",
+   "lane": "direct",
+   "prompt": "bat panics (capacity overflow) on `--terminal-width 1` wrapping a double-width char with a background\n\n`bat --terminal-width 1 --wrap character` aborts with `capacity overflow` (exit 101) when a line contains a character wider than the terminal (a double-width CJK char or emoji) **and** a background is painted on that line (`--highlight-line`, or a theme/style that fills the row background).",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-3845",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3845",
+   "lane": "direct",
+   "prompt": "bat panics (capacity overflow) on a huge `--line-range` offset-from-end\n\n`bat --line-range :-N` (an *offset-from-end* range) with a very large `N` aborts with `capacity overflow` (exit 101). The offset is parsed as an unbounded `usize` and flows directly into `VecDeque::with_capacity`, which aborts when the requested capacity exceeds what the allocator can represent.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3854",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3854",
+   "lane": "answer",
+   "alsoOk": [
+    "spec",
+    "plan"
+   ],
+   "prompt": "Consider honoring XDG_CONFIG_HOME on Windows (related to #3000)\n\nOpening this to ask before sending a PR, not sure it's wanted. `BatProjectDirs::new()` (`src/bin/bat/directories.rs`) always uses etcetera's Windows strategy for the default config/cache dirs, which ignores `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` even when they're set — that's what #3000 is hitting…",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-3856",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3856",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Support `-b` / `--number-nonblank` for `cat` compatibility\n\nAdd a top-level `-b` / `--number-nonblank` option that numbers nonblank output lines. Expected behavior: - Number lines containing any content, including spaces or tabs. - Don't number empty lines containing only a line ending. - Give `-b` precedence over `-n`, regardless of option order.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3866",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3866",
+   "lane": "direct",
+   "prompt": "log syntax exhibits catastrophic performance on bash xtrace logs\n\n**What steps will reproduce the bug?** 1. download log file 2. print it with bat --no-pager and autodetected syntax **What happens?** i save my logs at log-\"tool\"-\"time\".log files, for now i save bash xtrace log of one program size of file: 564K cat time: 0.009s bat: 37s",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3878",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3878",
+   "lane": "direct",
+   "prompt": "Recursive custom syntax definition can crash MacOS due to OOM\n\nHello, I was trying to make bat highlight files with `uv run` shebangs and an agent wrote a recursive syntax definition that crashes MacOS due to unbounded memory consumption. I thought you'd probably want to protect against this here or in syntect. **What steps will reproduce the bug?**",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-3887",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3887",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Support `-v`, `-e`, and `-t` for `cat` compatibility\n\nAdd cat-compatible `-v`, `-e`, and `-t` options. Expected behavior: - `-v` / `--show-nonprinting` uses caret and `M-` notation for nonprinting bytes, except tabs and line feeds. - `-e` includes `-v` behavior and writes `$` before each line feed. - `-t` includes `-v` behavior and writes tabs as `^I`.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3893",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3893",
+   "lane": "answer",
+   "prompt": "Adding non-builtin support for a new language\n\nIs it possible to add support for a new language that isn't merged into bat as a builtin language? If so - any docs or examples I could use? I'd like to add support for a proprietary batch serialization format used by a realtime database.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-3896",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3896",
+   "lane": "spec",
+   "prompt": "Reload current file via keybinding and optional auto-reload\n\nWhen using `bat` to tail/live-inspect files (logs, generated configs, source files being edited by another process), there is currently no way to refresh the displayed content without quitting and re-running `bat`. It would be very useful to be able to reload the current file in place.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-3905",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3905",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Add RPM Spec Syntax\n\n**Syntax:** Red Hat Package Manager (RPM) Spec files. Most common in distros based on Fedora, CentOS and Red Hat Enterprise Linux. **Guideline Criteria:** [[RPM Spec Syntax]](https://packagecontrol.io/packages/RPM%20Spec%20Syntax)",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-3909",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/3909",
+   "lane": "direct",
+   "prompt": "[fish] Completion breaks under subshell completion evaluation: \"command $bat --list-languages\": command is empty\n\n1. Install bat + fish with `fish-autopair` on (autopair binds `<TAB>` to `_autopair_tab`, which calls `commandline --function complete`). 2. Run fish interactively. 3. Type `bat -l` and press `<TAB>`. `bat -l`>`<TAB>` aborts with: followed by: The language list is never shown.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4004",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4004",
+   "lane": "spec",
+   "prompt": "displaying latex maths in a readable way\n\nPrograms like innomd and mdcat can convert latex math-blocks from `.md` files into plain ascii representations, so that they're somewhat readable in the terminal. Unfortunately, they're not as versatile/widespread as `bat`, and they both have some issues when the math becomes slightly complicated.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4005",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4005",
+   "lane": "direct",
+   "prompt": "Font color not readable in light mode\n\n**What steps will reproduce the bug?** 1. Open the MacOS Terminal app during light mode on the OS 2. Run bat on any file. I did it on my /etc/fstab **What happens?** Notice how the font color of the the first words on some lines are white on the white background.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4007",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4007",
+   "lane": "spec",
+   "prompt": "Option to lay out Markdown tables with aligned columns\n\nMarkdown tables get written with the pipes wherever they happen to land, so in the source they usually look like this. That is fine for a file you are about to commit, but it is hard to read when you are just looking at someone's README with bat.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4017",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4017",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Build cache on first run of `bat`\n\nOn new system, the themes are not found by default. `bat` has to index them manually by building the cache with `bat cache --build` That is annoying, since it is a step that has to be repeated every time I install my dotfiles somewhere.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4019",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4019",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Add `-ppp` alias that adds `--color=never`\n\nWhen using `-pp`, it uses plain style and disables paging. This makes looks like cat but with the exception of having syntax colors. I would like to have another `p` that disables syntax color so this will make an output exactly like cat does. Thanks for your work on bat",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4023",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4023",
+   "lane": "direct",
+   "prompt": "builtin pager: some words are not searchable in man pages\n\n**What steps will reproduce the bug?** 1. `MANPAGER=\"bat -plman\" man setlocale` or `MANPAGER=\"bat -plman\" man setlocale` 2. do `/LC_CTYPE` or `/CTYPE` **What happens?** No search results found. **What did you expect to happen instead?** multiple matches for `LC_CTYPE` is found.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4034",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4034",
+   "lane": "direct",
+   "prompt": "Auxiliary output paths panic on broken pipe instead of exiting quietly\n\n**What steps will reproduce the bug?** Run `bat` with stdout connected to a pipe whose read end is closed before (or while) `bat` writes — e.g. a consumer that exits immediately.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4039",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4039",
+   "lane": "direct",
+   "prompt": "Capacity overflow panic with huge negative --line-range on macOS\n\n1. Install bat 0.26.1 via Homebrew on macOS. 2. Run: printf 'line1\\nline2\\nline3\\n' | bat --line-range ':-999999999999999999' **What happens?** bat panics with a `capacity overflow` error and exits instead of displaying the input. The terminal output includes: thread 'main' panicked",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4061",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4061",
+   "lane": "direct",
+   "prompt": "non-consistent higlighting\n\n**What steps will reproduce the bug?** 1. run bat on attached file zqlite.txt **What happens?** IoerrDir_fsync and ioerrshmmap is highlited white instead of green. **What did you expect to happen instead?** consistent highlighting **How did you install `bat`?** windows scoop and ubuntu wsl",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4073",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4073",
+   "lane": "spec",
+   "alsoOk": [
+    "answer"
+   ],
+   "prompt": "Align columns in tabulated file formats\n\nFor example, CSV files. Would it be possible to align columns?",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4081",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4081",
+   "lane": "direct",
+   "prompt": "Bundled Svelte grammar has cyclical includes — syntect consumers spin forever\n\nTitle: Bundled Svelte grammar has cyclical includes — syntect consumers spin forever The Svelte syntax this crate bundles (`02_Extra/Svelte`, the `corneliusio/svelte-sublime` submodule) contains **cyclical includes**: Sublime Text / VS Code tolerate these (their include walk is cycle-safe), but",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4083",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4083",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "configure grid\n\nI would like to be able to disable the bottom horizontal grid line. `cat /some/dir/*` looks icky with the duplicate grid borders touching",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4090",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4090",
+   "lane": "direct",
+   "prompt": "Syntax highlight `uv` scripts\n\nFiles with a `#!/usr/bin/env -S uv run --script` shebang line should be syntax highlighted as python files.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4105",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4105",
+   "lane": "answer",
+   "prompt": "Questions to theme format\n\nHi, i'm trying to port `highlight`s Candy theme over. One issue is that highlight uses semantic tokens (function, keyword, regexp, ...) that don't map 1:1, but i can sort that out. The other, that i can find nowhere documentation to some of the keys.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4114",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4114",
+   "lane": "direct",
+   "alsoOk": [
+    "spec",
+    "answer"
+   ],
+   "prompt": "Nano RC syntax support?\n\n**Syntax:** .nanorc files. That includes the \"nano\" editor config itself and other config files such as syntax highlighting **Guideline Criteria:** Nano RC Syntax",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4120",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4120",
+   "lane": "direct",
+   "prompt": "Unknown `--language` / `--map-syntax` is silently ignored (exit 0) when color is disabled\n\n`bat --language NoSuch` correctly errors with `unknown syntax` when color is on (`--color=always`, or a TTY). With `--color=never`, or `--color=auto` when stdout is redirected/piped, the same unknown language is accepted: bat prints the file as plain text and exits 0 with no message.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4123",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4123",
+   "lane": "spec",
+   "prompt": "Add neofetch-like display for `/etc/lsb-release`\n\n**Syntax:** `lsb-release` file **Guideline Criteria:** When running: Instead of displaying the raw contents: It would be nice to display a `neofetch`/`fastfetch`-like output: Ideally, the ASCII logo and colors would match the detected Linux distribution.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4124",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4124",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Syntax request: Confetti 1.0 (`.confetti`)\n\n**Syntax:** Confetti.sublime-syntax I’d like to propose syntax highlighting for Confetti 1.0, a small, application-independent directive syntax. It’s used by Lispico Confetti (it uses bat to render source location in case of evaluation failure with syntax highlighting).",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4129",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4129",
+   "lane": "direct",
+   "prompt": "First-run cache build prints its progress to stdout\n\n**What steps will reproduce the bug?** 1. Put any `.tmTheme` in `\"$(bat --config-dir)/themes\"` and make sure there's no cache yet (`bat cache --clear`, or a fresh machine) 2. `echo hello > hello.txt` 3. `bat hello.txt > out.txt`, then `cat out.txt` **What happens?**",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4139",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4139",
+   "lane": "direct",
+   "prompt": "--wrap=word breaks words in the middle when syntax highlighting is on\n\nWith `--wrap=word`, a line can only break at whitespace that sits in the same highlighted token (or the same text run between two ANSI escape sequences) as the character that overflows. Code is split into many small tokens, so with colors on, most wraps fall back to breaking in the middle of a word.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4163",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4163",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Output does not reflow or resize grid borders when terminal window is resized\n\n**What steps will reproduce the bug?** 1. Open a narrow terminal window (e.g. ~80 columns wide). 2. Run `bat <file>` on a file with lines longer than the narrow content area (with default grid/line-numbers/pager enabled). 3.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4167",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4167",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Syntax Request: Ayu-mirage\n\n**Syntax:** Ayu-Mirage **Guideline Criteria:** [[packagecontrol.io link here]](https://ayutheme.com)",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4194",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4194",
+   "lane": "direct",
+   "prompt": "[bat error] and [bat warning] prefixes are colored when stderr is not a terminal\n\n**What steps will reproduce the bug?** Redirect bat's stderr to a file or a pipe and trigger an error or a warning: **What happens?** The `[bat error]` and `[bat warning]` prefixes are always painted with ANSI escape codes, even when stderr is not a terminal.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4198",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4198",
+   "lane": "direct",
+   "prompt": "--highlight-line with an offset from the end (-N: or :-N) highlights the wrong lines\n\n`--highlight-line` accepts the \"offset from the end\" forms (`-N:` and `:-N`) that `--line-range` supports, since both options use the same `LineRange` parser.",
+   "split": "heldout"
+  },
+  {
+   "id": "bat-4201",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4201",
+   "lane": "direct",
+   "prompt": "ANSI escape sequences are written twice before the text that follows them\n\nPassing through an ANSI escape and then printing the following text writes that escape a second time from the style tracker. The color sequence appears twice before `Color`. The same duplication happens for hyperlinks and for a later SGR on the same line.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-4212",
+   "origin": "github",
+   "source": "https://github.com/sharkdp/bat/issues/4212",
+   "lane": "direct",
+   "prompt": "v0.27.0 linux-gnu release binaries need glibc 2.34+ on x86_64 and 2.39+ on aarch64 (v0.26.1 needed 2.18)\n\n**What steps will reproduce the bug?** 1. On Ubuntu 22.04 (glibc 2.35, x86_64), download `bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz` from the v0.27.0 release. 2. Run `bat --version`.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12693",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12693",
+   "lane": "direct",
+   "prompt": "Update Dockerfile to patch for NGINX2Root (and push new image to dockerhub)\n\nNginx released new versions 1.31.9 (mainline), 1.30.7 (stable) to patch for the NGINX2Root CVE. The Dockerfile currently builds against **stable-alpine-slim** on a specific SHA. Latest **stable-alpine-slim** is built on the 1.30.7 release.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12705",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12705",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "prompt": "Problems with opening saved drawing on Android PWA\n\nI'm having problem with my PWA on Android when file is saved via `window.showSaveFilePicker` and `fileHandle.createWritable()` and I'm trying to upload/read it via `window.showOpenFilePicker`.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12714",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12714",
+   "lane": "direct",
+   "prompt": "Typo: \"siderbar.test.helpers.tsx\" instead of \"sidebar.test.helpers.tsx\"\n\nI noticed a minor spelling mistake in the test helper filename `packages/excalidraw/components/Sidebar/siderbar.test.helpers.tsx`, where `siderbar` is used instead of `sidebar`.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12719",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12719",
+   "lane": "direct",
+   "prompt": "Allow TradingView widgets in web embeds (tradingview-widget.com)\n\nPlease add TradingView's official embed-widget domains to the web-embed allowlist: - `www.tradingview-widget.com` - `s.tradingview.com` (older widget domain, still used by some embed codes) I'd like to put live, interactive TradingView charts on the board (switch timeframes, hover prices) next to…",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12720",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12720",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Minimap can be opened with the keyboard but cannot be operated without a pointer\n\nWhen working on a large drawing with several distant groups of elements, I use the minimap to move between different areas without changing the current zoom level. The minimap toggle can be reached and opened with the keyboard. However, after it is opened, pressing `Tab` skips the minimap itself.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12723",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12723",
+   "lane": "direct",
+   "prompt": "Bug report: Excalidraw+ MCP refuses every write when a deleted shape still lists a detached arrow\n\nOn an Excalidraw+ scene, every MCP write (edit_scene_content, any patch, even on an unrelated element) fails with: elements[53].boundElements[1].id: Bound arrow element Eo17kceE-OVBLcd_Al0eG must reference element glzHYxi26Zn43TKWAABJK; … Every listed element is already deleted (isDeleted: true).",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12739",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12739",
+   "lane": "direct",
+   "prompt": "[Bug] Deleted text elements reappear after concurrent editing in collaboration sessions\n\nDear Excalidraw Team, We are a team of security researchers from the Beijing University of Posts and Telecommunications. We would like to report a collaboration data-loss behavior in Excalidraw's Firebase-backed collaboration persistence path.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12743",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12743",
+   "lane": "direct",
+   "prompt": "Excalidraw missing page (Plus Export)\n\n- This URL goes to a blank page https://excalidraw.com/excalidraw-plus-export Solution: - Redirect to 404 page",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12745",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12745",
+   "lane": "direct",
+   "prompt": "The embedded #json share link (\"https://excalidraw.com/#drawing=drawingId, encryptionKey\") shows \"Replace my content\" prompt on every reload (e.g. in Notion)\n\nWhen I open an Excalidraw #json share link (\"https://excalidraw.com/#drawing=drawingId,encryptionKey\")  is embedded in an iframe, the \"Load from link\" dialog with the \"Replace my content\" button appears every time the page is loaded or reloaded.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12750",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12750",
+   "lane": "direct",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Drop React 17 support\n\n`@excalidraw/excalidraw` still lists React 17 in its peer dependencies (`\"react\": \"^17.0.2 || ^18.2.0 || ^19.0.0\"`), but it hasn't worked there since 0.18.0, and we keep paying for it in new code. **Why drop it** - It's already broken: #10446 (`useDeferredValue` isn't exported by React 17).",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12757",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12757",
+   "lane": "direct",
+   "prompt": "Selecting items with a stylus moves them\n\nWhen using excalidraw.com on ipad with apple pencil, selecting an item will almost always move it a few pixels. Expected behavior: - stylus tap selects. - stylus drag selects & moves. - there should be some drag distance threshold below which a drag is just interpreted as a tap.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12765",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12765",
+   "lane": "direct",
+   "prompt": "convertToExcalidrawElements: arrow or line with width 0 comes out diagonal\n\n`convertToExcalidrawElements` ignores a width or height of `0` on an arrow or line skeleton and uses the default instead. A straight vertical arrow comes out diagonal. `packages/element/src/transform.ts`, in the `line` and `arrow` cases: `0 || 100` is `100`, so a width of 0 is read as \"not given\".",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12767",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12767",
+   "lane": "direct",
+   "prompt": "convertToExcalidrawElements: arrows bound to a frame's child are put in the frame and clipped\n\nWhen a skeleton frame lists a shape in `children`, `convertToExcalidrawElements` also gives the frame every element bound to that shape, including arrows that leave the frame. Since a frame clips its elements, an arrow from a box inside the frame to a box outside is cut off at the frame's edge.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12778",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12778",
+   "lane": "answer",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Self-hosted collaboration: would a community-maintained Holm setup fit the docs?\n\nHi Excalidraw team — I’m exploring a way for a small team to run its own Excalidraw rooms: one person sends an invite, another draws or pastes an image, and either can reopen the board after everyone leaves. This is the self-hosting use case discussed in #1772 and #3660.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12780",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12780",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Theme is hardcoded to dark: light mode cannot be selected\n\nHi, and thanks for Excalidrawer, it works great as a self-hosted, offline drawing manager. **Issue** The app is always in dark mode and there is no way to switch to light mode: - The editor's hamburger menu does not show the usual Excalidraw theme toggle (light/dark).",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12795",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12795",
+   "lane": "direct",
+   "prompt": "Thin line changes appearance after toggling Sloppiness\n\n:-Description A single line with a thin stroke and maximum Sloppiness appears as two separate parallel strokes. Changing Sloppiness from 3 to 2 and back to 3 changes how the strokes look, even though the line itself has not moved. :-Steps to reproduce 1. Draw a diagonal line.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12798",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12798",
+   "lane": "direct",
+   "alsoOk": [
+    "clarify"
+   ],
+   "prompt": "Problem with real-time collaboration on the whiteboard\n\nHello! I am experiencing an issue with the real-time collaboration feature on the whiteboard. Previously, I could share a link to my whiteboard with other users, allowing everyone with access to work on it simultaneously. All participants could see each other's actions in real time.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12799",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12799",
+   "lane": "direct",
+   "prompt": "Sticky note: redo after undoing creation resurrects auto-deleted empty bound text element\n\nWhen you place a sticky note and press `Escape` without typing, Excalidraw automatically deletes the empty label, leaving only the `stickynote` element active.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12807",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12807",
+   "lane": "spec",
+   "prompt": "add bullet and check lists to the text tool\n\nit would be useful if you could create bullet and check lists with the text tool.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12808",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12808",
+   "lane": "direct",
+   "prompt": "Pasted charts draw negative values as zero (bar and line charts)\n\nWhen spreadsheet data with negative numbers is pasted onto the canvas, the bar chart draws every negative value as a zero-height bar, and the y-axis always starts at 0. The losses silently disappear, so the chart tells a different story than the data.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12813",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12813",
+   "lane": "direct",
+   "prompt": "Pasted charts misread decimal commas: 9,6 is charted as 96\n\nPasting spreadsheet data that uses a comma as the decimal mark (common in German, French, Spanish, Italian and many other locales) produces a chart with the wrong values. The comma is dropped, so `9,6` is charted as 96 and `0,6` as 6.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12816",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12816",
+   "lane": "direct",
+   "prompt": "Search highlights stay on canvas when Find is closed within the debounce window\n\n1. Add a text element containing \"frame\" to the canvas. 2. Open Find (Cmd/Ctrl+F). 3. Type \"frame\" and press Esc within ~350 ms. No search highlights remain after Find is closed. The matches come back after Find closes and stay highlighted (still visible 6+ seconds later).",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12817",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12817",
+   "lane": "direct",
+   "prompt": "Command palette: arrow keys get stuck on library items with the same name\n\n1. Add three library items: a rectangle named \"Twin Widget\", an ellipse also named \"Twin Widget\", and a diamond named \"Twin Widget Extra\". 2. Open the command palette (Cmd/Ctrl+/) and search \"Twin Widget\". 3. Press Arrow Down repeatedly, then Enter. Only one row is highlighted at a time.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12818",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12818",
+   "lane": "direct",
+   "prompt": "Bucket fill paints over sticky notes inside the filled shape\n\nBucket fill paints on top of sticky notes and hides them. A rectangle drawn inside the same shape is correctly left as a hole, but a sticky note gets covered, label and all. 1. Draw a rectangle. 2. Place a sticky note inside it and type a label. 3. Select the Bucket fill tool (`B`).",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12823",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12823",
+   "lane": "direct",
+   "prompt": "Mermaid import preview and canvas lose linkStyle arrow colors.\n\n1. In Excalidraw, open More tools → Mermaid to Excalidraw. 2. Paste the following and click Insert. flowchart LR A[Start] --> B[Middle] B --> C[End] C --> D[Default] linkStyle 0 stroke:#ff0000 linkStyle 1 stroke:#0000ff Expected The first arrow is red, the second is blue, and the third uses…",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12825",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12825",
+   "lane": "direct",
+   "prompt": "Chart paste misreads numbers in adjacent columns with different decimal formats\n\nReproduction Paste this tab-separated data into Excalidraw and select Bar chart. Item\tComma decimals\tDot decimals A\t9,6\t9.6 B\t1,250\t1,250 C\t1.234\t1.234 Expected The comma-decimal column plots [9.6, 1.25, 1234]. The dot-decimal column plots [9.6, 1250, 1.234].",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12828",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12828",
+   "lane": "direct",
+   "prompt": "Pasting a shape's styles onto text resets its font size, font and alignment\n\nUsing **Paste styles** on a text element, when the styles were copied from a shape or arrow, resets the text's font size, font family, alignment and line height to the defaults (20, Excalifont, left). Only the colors and stroke should change: a rectangle or arrow has no typography to paste.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12830",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12830",
+   "lane": "direct",
+   "prompt": "Left formatting panel flickers when double-clicking the canvas while editing text\n\nWhile editing text on the desktop canvas, double-clicking an empty spot finishes the current edit and opens a new text editor. The left formatting panel briefly disappears and reappears. 1. Select the Text tool, click the canvas, and type `Sidebar test`. 2. Press Esc to finish editing.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12834",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12834",
+   "lane": "direct",
+   "prompt": "Editor crashes when a collaborator ungroups a group you have selected with Canvas & Shape properties open\n\nIn a live collaboration session, if you have a group selected with the **Canvas & Shape properties** panel open (Alt+/) and a collaborator ungroups or deletes that group, your editor crashes to a blank page. The other person is unaffected. Reloading recovers.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12847",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12847",
+   "lane": "direct",
+   "prompt": "Chart color shuffle button has no accessible name\n\nThe paint-bucket button next to the **Paste charts** heading shuffles the chart preview colors, but it has no accessible name. Screen reader users can identify it as a button without knowing what it does. 1. Open Excalidraw and paste this CSV onto the canvas with `Ctrl+V` or `Cmd+V`.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12861",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12861",
+   "lane": "direct",
+   "prompt": "Async socket.on(\"client-broadcast\") listener in Collab.tsx lacks error handling\n\nThe `async` socket listener awaits `this.decryptPayload(...)` without a `try/catch`, and `socket.on` ignores the returned promise.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-12862",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12862",
+   "lane": "direct",
+   "prompt": "Unawaited AdapterTransaction.getLibraryItems() inside try/catch in library.ts\n\nInside `try { ... } catch`, `AdapterTransaction.getLibraryItems(...)` is returned without `await`. - Rule: `promise-return-escapes-catch` (`reliability`, severity: `high`) If the storage adapter rejects during `getLibraryItems`, the error bypasses the local `catch` block.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12875",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12875",
+   "lane": "direct",
+   "prompt": "Freedraw strokes vanish when pen PointerEvent.pressure is above 1\n\nWith a pressure-sensitive freedraw stroke (**Pressure: Variable**), a pen that reports `PointerEvent.pressure` above 1 draws a hairline, a few specks, or nothing at all. The spec puts `pressure` in [0, 1], but some pen digitizers report more.",
+   "split": "heldout"
+  },
+  {
+   "id": "excalidraw-12898",
+   "origin": "github",
+   "source": "https://github.com/excalidraw/excalidraw/issues/12898",
+   "lane": "direct",
+   "prompt": "docs: development guide says localhost:3000, but `pnpm start` serves on port 3001\n\nHi!  The development guide (`dev-docs/docs/introduction/development.mdx`, line 31) says to open http://localhost:3000 after `pnpm start`.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40534",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40534",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Proposal: label_mode=all|any for issue list APIs\n\nThe two issue-list APIs disagree on how multiple `labels` values combine: `GET /repos/{owner}/{repo}/issues` requires all labels, while `GET /repos/issues/search` requires any.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40537",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40537",
+   "lane": "spec",
+   "prompt": "Indicate when a commit author has no linked Gitea account\n\nPush a commit authored by `Example Contributor <contributor@example.com>` to an instance where that address is associated with no account. On Gitea 1.27.3, the commit list displays the name with an avatar. The current main branch renders the same kind of entry as an author-search link.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40543",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40543",
+   "lane": "spec",
+   "prompt": "API: Expose the merge check status of pull requests\n\nFor an open, non-draft pull request, the API's `mergeable: false` can mean that the conflict check is still running, that it failed, that the branches have unrelated histories, or that the PR conflicts with its base (`PullRequest.Mergeable()` in `models/issues/pull.go`).",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40546",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40546",
+   "lane": "direct",
+   "prompt": "Gitea zip download on windows bug\n\n28.4.0 Hi team, Downloading the main branch of ResearchCave/InteraktifOtel as a ZIP archive currently fails on our Gitea server with ERR_INVALID_RESPONSE. The server logs show that Git cannot generate the archive because the repository contains a tracked file with an invalid Windows path:",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40547",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40547",
+   "lane": "spec",
+   "prompt": "Actions: optional priority for queued jobs\n\nGitea Actions currently has no way to prioritise queued jobs. When a runner asks for work, `CreateTaskForRunner` (`models/actions/task.go`, `release/v1.26`) selects waiting jobs ordered by `updated, id` ascending and hands out the first one whose labels match.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40549",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40549",
+   "lane": "direct",
+   "prompt": "Slow pull mirror starves all mirror queue workers via blocking globallock.Lock\n\n28.4.0 A single slow pull mirror starved all 20 workers in the `mirror` queue and halted synchronization across the entire instance (~217k pull mirrors): - `[queue.mirror]` has `MAX_WORKERS = 20`. - `[cron.update_mirrors]` runs with `SCHEDULE = @every 10m` and `PULL_LIMIT = 200`.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40551",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40551",
+   "lane": "direct",
+   "prompt": "Associate OIDs button does not work\n\n28.x upwards Adding a file to Git LFS in a PR (from a fork to main repo) used to create unassociated blob pointers in the main repo. These could be associated using a button in the LFS settings menu. The button is still there but pressing it does not lead to the files being associated afterwards.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40552",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40552",
+   "lane": "direct",
+   "prompt": "Content-history and comment-attachment endpoints leak the text and attachments of pending (unpublished) review comments to anyone who can read the issue\n\n--- `b888671` (main, 2026-11-26). Verified at runtime; the affected code paths are the same in 1.24/1.25/1.26. Pending (unpublished) code review comments are intentionally private: only their author can see them until the review is submitted. The visibility rule is",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40553",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40553",
+   "lane": "direct",
+   "prompt": "LFS over SSH (git-lfs-transfer): nil pointer panic in Download when SERVE_DIRECT returns a non-internal href\n\n--- `b888671` (main, 2026-11-26), also affects 1.24/1.25/1.26 by code inspection. With LFS object storage configured with `SERVE_DIRECT = true` (S3/MinIO/azureblob), the batch API returns a **presigned object-storage URL** as the `href` of the `download` action (`services/lfs/server.go:497-503`).",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40568",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40568",
+   "lane": "direct",
+   "prompt": "Editing a wiki page with a raw non-ASCII file name creates a duplicate page\n\n28.4.0 (also on main) 1. Push a wiki page with git using a raw UTF-8 file name, e.g. `Café-menu.md`. 2. Open the page in the web UI (it displays fine) and save an edit. Expected: `Café-menu.md` is updated.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40575",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40575",
+   "lane": "direct",
+   "prompt": "A power cut within about 30 s after creating a repository with a README leaves it unreadable for good: Git runs with the default core.fsync\n\nA repository created with \"Initialize Repository\" is broken for good when the server loses power within about 30 s, although Gitea already answered the creation and listed the repository as not empty.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40576",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40576",
+   "lane": "direct",
+   "prompt": "A stopwatch stopped after the server's clock steps back records a negative tracked time, which lowers the issue's total\n\nWhen the server's wall clock steps back while an issue's stopwatch runs, stopping it stores a negative tracked time, which the \"Add Time\" form would refuse and which lowers the issue's total. - **What happens:** a stopwatch ran 28 s, and the clock was set back by 60 s meanwhile.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40585",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40585",
+   "lane": "spec",
+   "prompt": "Make expensive/strict paths of `REQUIRE_SIGNIN_VIEW` configurable\n\nOn the @fsfe's Gitea instance we have significant trouble with scrapers. However, `REQUIRE_SIGNIN_VIEW = true` or `expensive` is too aggressive for some of our use cases, e.g. anonymous source archive downloads or fetching `{username}.keys`. Others hit the same limits, e.g. #36048 and #40250.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40588",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40588",
+   "lane": "direct",
+   "prompt": "UI shows merge button for \"work in progress\" pull requests\n\n28.4.0 I'm pretty sure the merge button used to be hidden / disabled for \"work in progress\" pull requests in earlier versions. Now the button is shown, and only when you click it you get this notification: _No response_",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40593",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40593",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Should unicode be part of URL?\n\n29.0.0+dev-516-g0aafa878e5 Chinese comma became part of and broke URL, is this by design? docker",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40601",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40601",
+   "lane": "direct",
+   "prompt": "Actions: a job that concludes success while its own steps did not run still gets a green commit status\n\n28.4.0 (Helm chart release `gitea-12.7.0`, image `gitea/gitea:28.4.0-rootless`), act_runner v3.0.2 (`docker.gitea.com/runner:3.0.2`), k3s single control plane, PostgreSQL.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40602",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40602",
+   "lane": "spec",
+   "prompt": "Show changed passages with context in rendered markup diffs\n\nI tried the rendered view from https://github.com/go-gitea/gitea/pull/40509 on a documentation PR. Changing one cell produces a small source diff. In the rendered view the words are highlighted correctly, but the whole document and every row of the table are still visible.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40604",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40604",
+   "lane": "direct",
+   "prompt": "PROXY protocol LOCAL header is 17 bytes, so git push fails with USE_PROXY_PROTOCOL\n\n28.2.0 (the main branch still has the same line) Hi, I'm fairly new to Gitea, so I hope I'm reading this right. With USE_PROXY_PROTOCOL = true and PROTOCOL = https, behind HAProxy (send-proxy, TCP mode), the web pages work, but every git push fails.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40607",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40607",
+   "lane": "direct",
+   "prompt": "Silent failure to run workflow and/or \"500 Internal Server Error\" when called workflow has invalid `on.workflow_call.outputs`\n\n28.4.0 If I have a workflow with invalid `on.workflow_call.outputs`, I'll get some strange & confusing behaviour on the server: 1. `on: [push]` on the \"parent\" workflow (the caller) is silently ignored &mdash; there is no warning about an invalid YAML file, just ... nothing happens",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40610",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40610",
+   "lane": "spec",
+   "alsoOk": [
+    "clarify"
+   ],
+   "prompt": "User groups in Gitea do not support nesting.\n\nUser groups in Gitea do not support nesting. User groups in Gitea do not support nesting.Also, the design that displays everything in two columns isn't particularly aesthetically pleasing.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40611",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40611",
+   "lane": "direct",
+   "prompt": "`.just` isn’t recognized as a justfile in the preview.\n\n28.4.0 The Justfile is correctly recognized as Just in the language statistics, but in the preview it’s highlighted as Makefile. However, `.just` is different: it’s also correctly recognized as Just in the language statistics, but in the preview it’s highlighted as plain text.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40612",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40612",
+   "lane": "spec",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Inconsistent methods for setting user and team permissions for repository collaborators\n\nIn Gitea, the methods for configuring collaborator permissions—specifically for individual users versus teams—are inconsistent. It would be more logical to adopt a unified approach, applying the same permission-setting mechanism used for individual users to teams as well.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40617",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40617",
+   "lane": "direct",
+   "prompt": "NuGet packages with UTF-16 `.nuspec` fail to upload\n\n1.23.4 **Description:** Uploading Microsoft.Web.Infrastructure 1.0.0 to Gitea returns HTTP 500. Its `.nuspec` is UTF-16LE with a BOM and declares `encoding=\"utf-16\"`. **Reproduction:** 1. Download the package from NuGet.org. 2. Push it to a Gitea NuGet registry using `dotnet nuget push`.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40622",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40622",
+   "lane": "spec",
+   "prompt": "ssh-mldsa44-ed25519 support\n\nNSA, NIST, Cloudflare and a lot of other parties suggest that we must move to PQC now, as RSA and ECC are compromised. Adding support for PQC SSH keys would be nice.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40624",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40624",
+   "lane": "direct",
+   "prompt": "Wrong attribution in timeline for initial labels set via Gitea Actions\n\nv1.28.4 When automatically setting labels on a PR via Gitea Actions similar to https://github.com/go-gitea/gitea/blob/main/.github/workflows/pull-labeler.yml, the initial timeline action is wrongly attributed to the user who opened the PR: Subsequent label changes are correctly attributed to…",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40625",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40625",
+   "lane": "direct",
+   "prompt": "Auth source \"Skip local 2FA\" is lost when creating a source in the admin UI or updating it via the CLI\n\n28.4.0 The \"Skip local 2FA\" setting of an authentication source is lost in two cases. 1. Site Administration → Authentication Sources → Add Authentication Source 2. Choose OAuth2 / OpenID Connect, fill in the required fields and check \"Skip local 2FA\" 3.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40632",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40632",
+   "lane": "direct",
+   "prompt": "security.TWO_FACTOR_AUTH=enforced still blocks LDAP users even with \"Skip local 2FA\" enabled on the source\n\n28.4.0 (docker image gitea/gitea:28.4.0) MariaDB With `[security] TWO_FACTOR_AUTH = enforced` set, users authenticated via an LDAP (via BindDN) source are still shown \"You must set up two-factor authentication to get access to repositories\", even though the authentication source has \"Skip local…",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40637",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40637",
+   "lane": "direct",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Bump minimum Git version to 2.43\n\nMultiple recent topics like https://github.com/go-gitea/gitea/pull/40609 and more require features from recent git versions, so I think we bump the minimum to 2.43 (the one shipped in Ubuntu 24.04) for Gitea v30 after the v29 release is done.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40639",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40639",
+   "lane": "spec",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Remove installation page\n\nI'd like to suggest simplifying the installation process to remove the install page entirely. Instead gitea should start with default configuration if possible and fail to start if it cannot do so (build with no sqlite driver as an example though that's no longer the case afair).",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40650",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40650",
+   "lane": "direct",
+   "prompt": "Documentation typo: Configuration Cheatsheet specifies `-` as `_0x2c_`, but it should be `_0x2d_`\n\n28.4.0 The currently-published configuration cheat sheet says: I think that's a typo? The hex for `-` is `0x2D`. Instead `0x2c` is `,` I think this is what parses that and it doesn't seem to have any special handling of this, it looks like normal hex decoding.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40654",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40654",
+   "lane": "direct",
+   "prompt": "SSH-signed commits by non-collaborators are incorrectly shown as trusted under the Collaborator trust model\n\n28.4.0 With the Collaborator (or Collaborator+Committer) trust model, a valid signature by a user who is not a collaborator should be marked \"untrusted\".",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40665",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40665",
+   "lane": "spec",
+   "prompt": "Offer ML-DSA when registering passkeys\n\nPasskeys registered with Gitea are always classical (ES256 in practice), even from authenticators that can make ML-DSA keys. A passkey lets you sign in without a password, so its key is worth protecting against a future quantum attacker.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40667",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40667",
+   "lane": "spec",
+   "prompt": "Allow disabling Actions artifact storage while keeping CI and logs\n\nOn a self-hosted Gitea instance, Actions artifacts can consume substantial disk space. Some administrators want to run CI and keep its normal run history and logs, but do not need to store build artifacts after a job.",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40668",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40668",
+   "lane": "answer",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Offer: free visual review for the e2e tests, and an always-current screenshots page\n\nGitea does not currently have an automatically updated screenshot gallery or a good solution for visual regression testing. Hi there! I'm Nathan from DocSpring. I've built VisualCI, which is a service that compares screenshots between commits, and I'd like to offer it to Gitea for free.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40673",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40673",
+   "lane": "direct",
+   "prompt": "3D model preview (/render/branch/...) embeds raw Git LFS pointer instead of resolving LFS binary\n\n28.4.0 When viewing a Git LFS-tracked `.stl` file in the web UI, the built-in 3D viewer (`viewer-3d` / `frontend-render-viewer`) fails with: Inspecting the `/render/branch/...` iframe response shows that Gitea embeds the raw 3-line Git LFS pointer text into `<textarea id=\"frontend-render-data\"…",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40677",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40677",
+   "lane": "spec",
+   "prompt": "manage ssh keys for bot users\n\nWhen a user of type `bot`, in admin can manage its tokens, but not ssh keys. You can actually set up ssh keys for it while it's a regular user account, then switch to bot, and the keys are still active (but invisible).",
+   "split": "heldout"
+  },
+  {
+   "id": "gitea-40679",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40679",
+   "lane": "spec",
+   "prompt": "Gitea should provide an option to allow the use of the upstream repository's secrets within forked branches.\n\nhttps://github.com/go-gitea/gitea/issues/35145 I’ve seen similar issues raised in the past; however, when there are many developers, it’s not feasible for everyone to create branches directly in the main repository.",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-40683",
+   "origin": "github",
+   "source": "https://github.com/go-gitea/gitea/issues/40683",
+   "lane": "direct",
+   "prompt": "Pushing an unsigned commit to a branch that requires signed commits shows \"Internal Server Error\"\n\n28.4.0 When a branch protection rule has \"Require Signed Commits\" enabled, a push with an unsigned commit should be rejected with a message that says which commit is not verified.",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20370",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20370",
+   "lane": "direct",
+   "prompt": "YAML: Extra blank line before end comment when the last value has a trailing comment (regression in 3.7.0)\n\n**Prettier 3.9.10** Playground link **Input:** **Output:** **Why?** The single blank line before the end comment is doubled. Running Prettier again keeps two blank lines, so a file in this shape never matches its original formatting. It happens only when the last value has a trailing comment.",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20378",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20378",
+   "lane": "direct",
+   "prompt": "Format on paste inserts an invalid semicolon before an async arrow callback with semi false\n\n**Prettier v3.9.10** Playground link **Input:** **Output:** See the semicolon before the async arrow callback! **Why?** Cutting and pasting lines inside an async callback in VS Code causes Prettier to insert a semicolon before async, producing invalid JavaScript.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20381",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20381",
+   "lane": "direct",
+   "prompt": "Tabs in template literal text are measured as zero width, so interpolations overflow `printWidth`\n\n**Prettier 3.9.10** Playground link **Input:** **Output:** **Why?** Since #15209, a line break that's already inside `${…}` means the interpolation is formatted as normal.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20404",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20404",
+   "lane": "direct",
+   "prompt": "Angular: non-idempotent indentation when removing parentheses from logical expressions\n\n**Prettier v3.9.10** Playground link **Input:** **Output:** **Second Output:** **Why?** The first pass removes the inner parentheses but leaves an extra indentation level on the last condition. The second pass removes those two spaces.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20408",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20408",
+   "lane": "direct",
+   "prompt": "JSX whitespace splitting changes text rendering with letter-spacing\n\n3.9.10 `--parser babel --print-width 40` Formatting should preserve rendered glyph positions when CSS `letter-spacing` is applied. The output preserves `textContent`, but splits the `\" · \"` text run into `\" ·\"` and `\" \"`.",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20422",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20422",
+   "lane": "answer",
+   "prompt": "Next release?\n\nHi, Just wondering if there is a target schedule or plan for the cutting the next release (3.9.11 or 3.10.0) Thanks for reviewing and integrating all the recent changes! Cheers",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20426",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20426",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Support Babel v8.1",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20433",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20433",
+   "lane": "direct",
+   "prompt": "Unstable comments in `for..of` head\n\n**Prettier v3.9.10** Playground link **Input:** **Output:** **Second Output:** **Why?** Should be stable",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20458",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20458",
+   "lane": "direct",
+   "prompt": "TypeScript: parenthesized `<` comparison before `> (` is formatted into a generic call\n\n**Prettier 3.9.10** Playground link **Input:** **Output:** **Why?** Formatting a parenthesized `<` comparison on the left side of `>` with `--parser typescript` (or `babel-ts`) drops the inner parentheses around `a < b` when the right operand starts with `(` or a template literal.",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20460",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20460",
+   "lane": "direct",
+   "prompt": "HTML: whitespace-only content of <pre> and <textarea> is removed\n\n**Prettier 3.9.10** Playground link **Input:** **Output:** **Why?** Whitespace in `<pre>` and `<textarea>` is content (for `<textarea>` it is the default value), and Prettier keeps it as written when there is any non-whitespace text.",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20471",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20471",
+   "lane": "direct",
+   "prompt": "Extra line added in folded block scalar with `--prose-wrap=never`\n\n**Prettier 303363c6f** Playground link **Input:** **Output:** **Why?** Regression This is a real-world case https://github.com/vega/vega-lite/blob/4a29260c30c2a7352ec681ecca65c0c2ad960dfc/.github/workflows/check.yml#L14 I believe this was caused by #19764 or #20297 @splincode @fixfon Can you please…",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20472",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20472",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "prompt": "parser html Area tag\n\ntest.xml run command .prettierrc.json ERROR [error] ../tmp/test.xml: SyntaxError: Void elements do not have end tags \"Area\" (1:22) [error] > 1 | <RealEstate><Area>123</Area></RealEstate> [error]     |                      ^^^^^^^ when test.xml changed to no errors. the xml successfully prettified",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20495",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20495",
+   "lane": "direct",
+   "prompt": "JSX under numbered lists is not handled properly\n\n**Prettier 3.10.0** Playground link **Input:** sh npm i -D all-contributors-cli sh pnpm add -D all-contributors-cli sh yarn add -D all-contributors-cli **Output:** sh npm i -D all-contributors-cli sh pnpm add -D all-contributors-cli sh yarn add -D all-contributors-cli sh npm i -D…",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20501",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20501",
+   "lane": "direct",
+   "prompt": "Missing parens around `MatchExpression`\n\n**Prettier 3aec82c2d** Playground link **Input:** **Output:** **Why?** Should not turn an expression into a statement. Same as #20026",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20502",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20502",
+   "lane": "direct",
+   "prompt": "graphql: empty selection set with comment throws error\n\n**Prettier v3.10.0** Playground link **Input:** **Output:** The same as input, no error. **Why?** I think comments are legal here, too.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20513",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20513",
+   "lane": "direct",
+   "prompt": "[css] space seperated <url-modifier> within url() gets collapsed.\n\n**Prettier f391bf3e7** Playground link **Input:** **Output:** **Why?** url-modifiers that should be space-separated after a quoted url are collapsed into the quoted string. https://www.w3.org/TR/css-values-4/#typedef-url-modifier https://www.w3.org/TR/css-values-4/#funcdef-url",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20520",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20520",
+   "lane": "plan",
+   "alsoOk": [
+    "direct",
+    "spec"
+   ],
+   "prompt": "Rewrite `LogicalExpression` print\n\nI had this idea in mind for a long time: the children of `LogicalExpression` should be flattened in the printer, and print like the union type. We should be able to get rid of `rebalanceLogicalTree`",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20528",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20528",
+   "lane": "direct",
+   "prompt": "--debug-check and --debug-print-ast crash on files containing BigInt literals\n\nRunning Prettier with `--debug-check` (or `--debug-print-ast`) on any JavaScript/TypeScript file that contains a BigInt literal crashes with: The crash happens in the CLI's debug-output path (`JSON.stringify` on the parsed AST, which holds native `bigint` values).",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20531",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20531",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Support import attributes in TypeScript ambient module declarations\n\n**Prettier 3.10.1** **Input:** **Output:** **Why?** TypeScript 7.1 introduces import attributes in ambient module declarations. Prettier currently rejects this syntax.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20536",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20536",
+   "lane": "direct",
+   "prompt": "clearConfigCache() and useCache:false do not reload a configuration that is a module\n\n**Environments:** - Prettier Version: 3.11.0-dev, `main` at 2cc4f0fd2cc44a970229a5cb025cd47c63f31b04 - Running Prettier via: Node.js API - Runtime: Node.js v22.23.5 - Operating System: Linux (`node:22-bookworm-slim`) - Prettier plugins (if any): none In one long-lived process, as an editor…",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20548",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20548",
+   "lane": "direct",
+   "prompt": "CSS: `var(--100px)` becomes `var(--100px,)` inside a nested function (3.10 regression, not idempotent)\n\n**Prettier 3.10.1** **Input:** **Output:** **Why?** Prettier adds a comma inside `var()`. `var(--100px,)` is valid CSS, but it is not the same value: it gives the variable an empty fallback, so the declaration no longer becomes invalid when `--100px` is not set. A formatter should not change that.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20556",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20556",
+   "lane": "direct",
+   "prompt": "Missing semicolon after ignored class properties\n\n**Prettier v3.10.1** Playground link **Input:** **Output:** **Why?** It doesn't matter how it's written; the `;` should always be printed. Even in this case https://github.com/prettier/prettier/issues/19420#issuecomment-6737202201",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20558",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20558",
+   "lane": "direct",
+   "prompt": "Vue: with `semi: false` an event handler with several statements no longer compiles\n\n**Prettier 3.10.1** **Input:** **Output:** **Why?** The output is a template that Vue cannot compile, while the input compiles. `@vue/compiler-dom` 3.5.45 on the output: Vue does not apply ASI to an inline handler.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20560",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20560",
+   "lane": "direct",
+   "prompt": "[CSS] Semicolon is removed from nested blocks in custom property values\n\n**Prettier v3.10.1** Playground link **Input:** **Output:** **Why?** Prettier removes the semicolon immediately following a nested block inside a CSS custom property value. CSS custom property values can contain nested simple blocks, and their contents must be preserved during formatting.",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20565",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20565",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Extensionless `README` should not be inferred as Markdown\n\n**Environments:** - Prettier Version: 3.10.1 (`main`) - Running Prettier via: CLI (`prettier --write .`), Node.js API (`prettier.getFileInfo(\"README\")`), pre-commit hooks (`pretty-quick` / `lint-staged`) - Runtime: Node.js v22 - Operating System: Linux / macOS / Windows",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20567",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20567",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "SCSS: respect `objectWrap: \"preserve\"` for maps and argument lists\n\n**Prettier 3.10.1** Playground link **Input:** **Output:** same as input. **Background** I've been working on biomejs/biome#12863 and this came up while testing the design system for my website.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20571",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20571",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "prompt": "Use `assert.deepEqual()` to compare AST when running CLI with `--debug-check` flag\n\nDon't know why we use `JSON.stringify` to compare stringified AST. https://github.com/prettier/prettier/blob/78a1e8feda483f09b580381e29d3c4e24aa4fef7/src/cli/format.js#L136 `assert.deepEqual()` should be easier to use.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20590",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20590",
+   "lane": "direct",
+   "prompt": "Markdown: list item continuation lines drift right on every format when the paragraph contains `[[ ]]`\n\n**Prettier v3.10.1** Playground link **Input:** **Output:** **Why?** Formatting is not idempotent: each run indents the continuation line again. It is not limited to empty brackets: a nested array such as `[[1, 2], [3, 4]]` on a continuation line drifts the same way.",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20591",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20591",
+   "lane": "direct",
+   "prompt": "Markdown: footnote definition continuation lines drift right when the paragraph contains `[[ ]]`\n\n**Prettier v3.10.1** Playground link **Input:** **Output:** **Why?** This looks like the same cause as #20590, in a footnote definition.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20595",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20595",
+   "lane": "direct",
+   "prompt": "`.eslintrc` incorrectly parsed as YAML in 3.10.0+\n\n**Environments:** - Prettier Version: 3.10.0 - Running Prettier via: CLI - Runtime: Node.js v26 - Operating System: macOS - Prettier plugins (if any): N/A File skipped as in 3.9.10 due to no inferred parser, or parsed as JSONC and formatted without error.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20608",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20608",
+   "lane": "direct",
+   "prompt": "Markdown: reference definition labels are decoded, breaking the link (regression in 3.9.0)\n\n**Prettier 3.10.1** Also on `main` at `cbfe542870d8f40bdf1638e70b7633833f68e3c3`. Playground link **Input:** **Output:** **Why?** CommonMark matches reference labels on the raw text, without decoding character references or backslash escapes.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20617",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20617",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Support comments in CSS/LESS/SCSS selectors\n\nAfter we upgrade `postcss-selector-parser` https://github.com/prettier/prettier/pull/20515, comments inside selector can be recognized now, but we still need some work to print them nicely.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20630",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20630",
+   "lane": "direct",
+   "prompt": "Windows: `--write` fails with `UNKNOWN: unknown error, open` on a file another process holds a mapped view of, with no retry\n\n**Environments:** - Prettier Version: 3.11.0-dev (`main` at ecd7fc5529548a6f9df4f82dce9c023d8b696fd0), and 3.10.1 from npm - Running Prettier via: CLI - Runtime: Node.js v26.12.1 - Operating System: Windows 11 (10.0.26300) - Prettier plugins (if any): none Reproducer:…",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20674",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20674",
+   "lane": "direct",
+   "prompt": "Non-idempotent formatting after a soft line break in `fill()`\n\n**Prettier 3.10.1** Also reproduced on main at a764172. Enable **Show second format** to compare the two passes. Playground link The first pass should produce output that stays unchanged on a second pass. The expanded layout above is one example, as the third pass matches the second.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20688",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20688",
+   "lane": "direct",
+   "prompt": "Angular 22.3: formatting changes what `++` and `--` do\n\n**Prettier 3.10.2** Playground link **Input:** **Output (3.10.2):** **Output (`main` at 4ee3d36):** **Why?** Angular 22.3.0 added `++` and `--` to template expressions (angular/angular@6ea13ef).",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20691",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20691",
+   "lane": "direct",
+   "prompt": "Formatting intersection types with `--experimental-operator-position start` is not idempotent\n\n**Prettier 3.10.2** Playground link **Input:** **Output:** **Reformatted Output:** Only one format should be required **Why?** The formatting output should be idempotent. https://github.com/prettier/prettier/issues/17716 appears to be the same bug, but in logical expressions",
+   "split": "heldout"
+  },
+  {
+   "id": "prettier-20693",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20693",
+   "lane": "direct",
+   "prompt": "Flow enums crash with babel-flow parser since 3.10.0\n\n**Prettier v3.10.2** Playground link **Input:** **Output:** **Why?** this worked in 3.9.10, and `--parser flow` still formats it fine.",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-20705",
+   "origin": "github",
+   "source": "https://github.com/prettier/prettier/issues/20705",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "The most compact (minimal) GFM tables should be printed as are\n\n**Prettier 32ea339b5** Playground link **Input:** **Output:** **Why?** Biome: https://github.com/biomejs/biome/discussions/13523 - Reduce git diff noise - Reduce unnecessary git conflicts - Make editing easier in remote editors without built-in Prettier plugins - It makes no sense to properly…",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-01",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Feature request: support for YAML config files in addition to JSON.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-02",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Support reading the config from an environment variable.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-03",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "It'd be great if the CLI could output colors.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-04",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Would be nice to have a dry-run mode for sync.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-05",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Proposal: a watch mode that re-runs verification when files change.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-06",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Allow configuring the timeout for the Stop hook.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-07",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "We need pagination on the claims list endpoint.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-08",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Users keep asking for a way to undo the last sync.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-09",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Can we get a progress bar during graph builds?",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-10",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Please add webhook notifications when a verification fails.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-11",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Add rate limiting to the API.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-12",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "The export should also support CSV.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-13",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Make the cache size configurable.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-14",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Add retries for flaky provider downloads.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-15",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Implement caching for search results.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-16",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "When the graph is stale, warn the user instead of silently rebuilding.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-17",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "gw doctor should check for a missing node_modules folder.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-18",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Add an --output flag to gw map.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-19",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Add multi-repo support.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-20",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Let admins disable telemetry for the whole team.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-21",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Is it possible to have the context pack include recent git commits?",
+   "split": "tune"
+  },
+  {
+   "id": "probe-22",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "I need a command that cleans up old flight records.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-23",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Add dark mode to the visualizer.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-24",
+   "origin": "probe-2026-12-07",
+   "lane": "spec",
+   "prompt": "Send a Slack message when the audit finds something critical.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-25",
+   "origin": "probe-2026-12-07",
+   "lane": "direct",
+   "prompt": "Fix the typo 'recieve' in src/cli/app.ts.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-26",
+   "origin": "probe-2026-12-07",
+   "lane": "direct",
+   "prompt": "Bump the version in package.json to 1.6.0.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-27",
+   "origin": "probe-2026-12-07",
+   "lane": "direct",
+   "prompt": "gw verify crashes with TypeError: cannot read properties of undefined (reading 'tests') when the graph is empty.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-28",
+   "origin": "probe-2026-12-07",
+   "lane": "direct",
+   "prompt": "The --json output of gw claims list is missing the author field; it should include it.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-29",
+   "origin": "probe-2026-12-07",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Rename `loadGraph` to `readDependencyGraph` everywhere.",
+   "split": "tune"
+  },
+  {
+   "id": "probe-30",
+   "origin": "probe-2026-12-07",
+   "lane": "direct",
+   "prompt": "Remove the unused import of path in src/spec/check.ts.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-31",
+   "origin": "probe-2026-12-07",
+   "lane": "answer",
+   "prompt": "How does the Stop hook decide which tests to run?",
+   "split": "tune"
+  },
+  {
+   "id": "probe-32",
+   "origin": "probe-2026-12-07",
+   "lane": "answer",
+   "prompt": "Where is the context pack built?",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-33",
+   "origin": "probe-2026-12-07",
+   "lane": "answer",
+   "prompt": "Why does gw sync take 4 seconds with no changes?",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-34",
+   "origin": "probe-2026-12-07",
+   "lane": "answer",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Is there a way to make gw verify skip the build?",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-35",
+   "origin": "probe-2026-12-07",
+   "lane": "clarify",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Make the audit better.",
+   "split": "heldout"
+  },
+  {
+   "id": "probe-36",
+   "origin": "probe-2026-12-07",
+   "lane": "clarify",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Improve performance of graph builds.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3494",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3494",
+   "lane": "direct",
+   "prompt": "x86_64-unknown-linux-musl binaries occasionally segfault during very-large searches\n\nripgrep 15.2.0 (rev e89fff89ac) features:+pcre2 simd(compile):+SSE2,-SSSE3,-AVX2 simd(runtime):+SSE2,+SSSE3,+AVX2 PCRE2 10.45 is available (JIT is available) I originally encountered this bug in the `rg` bundled with OpenAI Codex.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3498",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3498",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "prompt": "15.2.0 - Search pattern that include \" didn't save output on file\n\n15.2.0 use by command line Windows 11 25H\" 64bit pro. DOS prompt. When you want to search in a text file a string pattern that include \" you cannot redirect the output to a file (you can see only on screen).",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3499",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3499",
+   "lane": "spec",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Request: artifact-bound provenance for ripgrep 15.2.0 Windows ZIP\n\nWe are preparing a reproducible offline Windows runtime package and need artifact-bound provenance for the official ripgrep Windows release.",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3503",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3503",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Missing column number for a multi-line pattern in a lookahead segment\n\nripgrep 15.1.0 Stock system APT package Debian GNU/Linux forky/sid I'd like to match a start of a multi-line regular expression and show its line and column numbers.  By default ripgrep reports each line for a multi-line match, but in my case I am interested only in the start of the match.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3508",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3508",
+   "lane": "direct",
+   "prompt": "-U/--multiline with PCRE2 (-P): a top-level anchor (^/$) inside a lookaround silently drops an unrelated match elsewhere in the same pattern\n\nHomebrew macOS 26.5.2 (arm64) Under `-P -U --passthru -r` (multiline PCRE2 search-and-replace), adding a top-level anchor (`^` or `$`) as one alternative inside a lookaround causes ripgrep to silently fail to find/replace a *different, unrelated* match elsewhere in the buffer — even",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3510",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3510",
+   "lane": "spec",
+   "prompt": "Parallelise Search whithin a single file\n\nPlease describe the behavior you want and the motivation. Please also provide examples of how ripgrep would be used if your feature request were added. If you're not sure what to write here, then try imagining what the ideal documentation of your new feature would look like in ripgrep's man page.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3514",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3514",
+   "lane": "direct",
+   "prompt": "[ignore] \"whitelisted\"/negated patterns in ignore files are included even if they are otherwise hidden\n\nripgrep 15.2.0 features:+pcre2 simd(compile):+SSE2,-SSSE3,-AVX2 simd(runtime):+SSE2,+SSSE3,+AVX2 PCRE2 10.45 is available (JIT is available) pacman (archlinux) archlinux If `.gitignore` (or `.ignore`, etc.) include a negated pattern (starting with \"!\"), then files that match that are included in…",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3517",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3517",
+   "lane": "spec",
+   "prompt": "Allow RIPGREP_CONFIG_PATH to be a list of files\n\nBassically, it would be great if I could put: (paths are seperated by `:`s as is \"standard\"?) in my shell profile, and then ripgrep would use all the options I have in my global `~/.ripgreprc`, but allow me to override them on a per directory basis with a local `.ripgreprc` (e.g.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3520",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3520",
+   "lane": "direct",
+   "prompt": "[ignore]: `Gitignore::matched()` doesn't ignore `foo` directory when `foo/*` is in the `.gitignore`\n\n15.2.0 Homebrew Mac OS `Gitignore::matched()` doesn't ignore `foo` directory when `foo/*` is in the `.gitignore`) A pattern like `foo/*` targets only the contents of a directory. The pattern does not target the directory itself. A user can create this pattern in two ways.",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3522",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3522",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Feature: add `-G` to exclude files by glob pattern\n\nA very common use case for me is to exclude some file or directory from a search: documentation, translations, etc.. Notice that these are under version control, so `.gitignore` doesn't help me.",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3526",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3526",
+   "lane": "direct",
+   "prompt": "Hyperlink URI contains raw non-UTF-8 path bytes on Unix\n\nReproduced with `ripgrep 14.1.0` (Ubuntu 24.04, apt). The relevant code path looks unchanged on master as of today — see the two links below. `apt install ripgrep` inside `ubuntu:24.04`.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3527",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3527",
+   "lane": "direct",
+   "prompt": "A bare \"!\" line in a .gitignore compiles to a whitelist matching everything, re-including the subtree (and .git/)\n\nThe `x86_64-unknown-linux-musl` tarball from the 14.1.1 release page. Linux (x86_64), git 2.55.0 as the reference. A `.gitignore` line consisting of a bare `!` compiles to the glob `**/` marked as a whitelist.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3532",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3532",
+   "lane": "spec",
+   "prompt": "Add a method of showing end columns of matches for better Vim compatibility\n\nCurrently `rg` only shows the start columns for matches. This makes it not ideal for Vim/Neovim use since the internal `:vimgrep` command does output start and end columns. When using `rg`  the `end_col` value for matches is set to 0.",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3533",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3533",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "A flag for words that might be on different lines\n\nThis proposes two new flags: `--wrapped-words` and `--wrapped-chars`.  They can't be used together.  Both must be used with `-F` (`--fixed-strings`). They are for CLI convenience in a very common scenario: you want to search for a phrase, and the target files have line wrapping.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3538",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3538",
+   "lane": "direct",
+   "prompt": "ignore: matched_path_or_any_parents doesn't skip excluded ancestors, and the doc-comment doesn't say so\n\n`matched_path_or_any_parents` returns as soon as the *full* path matches a rule — whitelist included — and only walks up to the parents when the path itself matched nothing (`gitignore.rs:234`). git never descends into an excluded directory, so a negation under one rescues nothing.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3548",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3548",
+   "lane": "spec",
+   "prompt": "After reading all ignore files (global & local), `ripgrep` should include all tracked files no matter what\n\nSo today I noticed a pattern was not found when I ran `rg`. The pattern is available in a `shell.nix` file which I ignore globally in `~/.config/git/ignore`, but I added it a long time ago to my current repo with `git add --force shell.nix`.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3566",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3566",
+   "lane": "direct",
+   "prompt": "`rg -o -b` reports a later match than the leftmost: `(ba)?a` on `xbaa` gives `2:a` instead of `1:baa` (regression since 14.0.0)\n\nFor an optional group followed by a literal that the group ends with, ripgrep reports the match that starts at offset 2 although a match that starts at offset 1 exists. 13.0.0 answers correctly; 14.0.0 and every later release up to 15.2.0 answer with the later match.",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3567",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3567",
+   "lane": "direct",
+   "prompt": "`rg -n` omits a line that contains a match: `(b[^b].)*b` on four lines prints lines 1, 3 and 4 (changed in 14.0.0)\n\nWith some patterns containing a repeated group, ripgrep 14.0.0 and every later release up to 15.2.0 do not print a line that contains a match. 13.0.0 prints all four lines. First bad release 14.0.0, last good release 13.0.0, still present in 15.2.0.",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3568",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3568",
+   "lane": "direct",
+   "prompt": "`rg -o -b` prefers the later alternative: `a+a|a+b` on `aab` prints `0:aab`, 13.0.0 prints `0:aa` (changed in 14.0.0)\n\nFor an alternation whose branches begin with the same repeated item, ripgrep 14.0.0 and every later release up to 15.2.0 report the match of the second branch where the first branch also matches. 13.0.0 reports the first branch.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3569",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3569",
+   "lane": "direct",
+   "prompt": "ignore: a .gitignore that is a symlink to /dev/zero, or a FIFO, exhausts memory or hangs the walk\n\nripgrep 15.1.0 features:+pcre2 simd(compile):+SSE2,-SSSE3,-AVX2 simd(runtime):+SSE2,+SSSE3,+AVX2 PCRE2 10.43 is available (JIT is available) APT (Ubuntu's `ripgrep` package, built with `ignore` 0.4.25) Ubuntu 26.04.1 LTS A `.gitignore` that is a symlink to `/dev/zero` makes `rg --files` allocate…",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3583",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3583",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Release workflow depends on mutable third-party actions/images with write, OIDC, and attestation permissions\n\nAffected version: confirmed on the `.github/workflows/release.yml` file at `master` HEAD as of 2026-10-31. The tag-triggered release workflow grants `contents: write`, `id-token: write` (build provenance signing), and `attestations: write`, then uses three unpinned/mutable upstream dependencies…",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3584",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3584",
+   "lane": "direct",
+   "prompt": "ignore: `Gitignore` matcher created by `GitignoreBuilder::build()` with no globs added doesn't retain the builder's `root`\n\n`ignore` crate version `0.4.34` cargo macOS 27.0.1 Since 0.4.34 (#3555), calling `build()` on a `GitignoreBuilder` with no globs added returns an empty `Gitignore` matcher (`Gitignore::empty()`).",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3589",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3589",
+   "lane": "direct",
+   "prompt": "globset: deeply nested `{…}` alternates recurse without a depth limit and overflow the stack (aborts ripgrep)\n\nripgrep 15.2.0 cargo install ripgrep --locked --version 15.2.0 Ubuntu 24.04, x86-64. `globset` compiles a glob to a regex with a recursive walk (`Tokens::tokens_to_regex` in `crates/globset/src/glob.rs`) that has no depth limit. A glob with deeply nested alternation",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3591",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3591",
+   "lane": "direct",
+   "prompt": "ignore: tildes are expanded anywhere in the path, not just leading\n\nOriginally found on just using the `ignore` crate v0.4.32 I use `ignore` as a cargo dependency. Windows 11 `ignore` expands any `~` (tilde) into $HOME whereas Git actually only expands a leading `~/` or a leading `~<user>/` (into the respective users own home dir)",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3593",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3593",
+   "lane": "direct",
+   "prompt": "`-v -m N -A k` prints every remaining line as a match when the search takes the slow path or crosses a buffer\n\nripgrep 15.2.0 (features:+pcre2, simd:+NEON). The code is the same on master (91f5d22), in grep-searcher 0.1.17. Homebrew. Found through grep-searcher used as a library. macOS 27.0.1 (Apple silicon). With `--invert-match`, `--max-count N` and `--after-context`, ripgrep should",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3594",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3594",
+   "lane": "direct",
+   "prompt": "grep-printer: `StandardSink` canonicalizes every printed path for a hyperlink even when no hyperlink format is set\n\ngrep-printer 0.3.1, used as a library; the code is the same on master (91f5d22). Seen beside ripgrep 15.2.0. Cargo, as a dependency of another program. macOS 27.0.1 (Apple silicon); the call happens on Linux too. With the default (empty) hyperlink format, `Standard::start_hyperlink`",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3603",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3603",
+   "lane": "direct",
+   "prompt": "ignore: Unix strip_prefix incorrectly strips partial path components\n\nCrate `ignore`, version 0.4.34 (178cc027e2). Or Built from source with Cargo. Ubuntu 24.04.1 LTS, Linux kernel 6.11.0-26-generic. On Unix, `pathutil::strip_prefix` compares raw bytes without checking path component boundaries. It strips `/home/foo` from `/home/foobar`, leaving `bar`.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3604",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3604",
+   "lane": "direct",
+   "prompt": "ignore: Invalid UTF-8 line causes subsequent gitignore patterns to be skipped\n\nCrate `ignore`, version 0.4.34 (`178cc027e2`). Or Built from source with Cargo. Ubuntu 24.04.1 LTS, Linux kernel 6.11.0-26-generic. `GitignoreBuilder::add` stops processing an ignore file when it encounters a line containing invalid UTF-8.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3607",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3607",
+   "lane": "direct",
+   "prompt": "aarch64-pc-windows-msvc release binary dynamically links vcruntime140.dll (missing +crt-static in .cargo/config.toml)\n\nThe `ripgrep-15.2.0-aarch64-pc-windows-msvc.zip` release binary imports `VCRUNTIME140.dll` (plus the usual `api-ms-win-crt-*` UCRT imports), so it won't start on a Windows ARM64 machine without the VC++ Redistributable installed.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3612",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3612",
+   "lane": "direct",
+   "prompt": "globset: matches_all skips globs with a different required extension\n\n`globset` 0.4.21 from ripgrep 15.2.0, commit fdf7d95485ec69c599418b7e7154baa4518fed2c Build from source code Ubuntu 24.04.1 LTS, Linux 6.11.0-26-generic (x86_64).",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3617",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3617",
+   "lane": "direct",
+   "prompt": "Each file is opened twice on Windows when stdout is a pipe\n\nripgrep 15.0.0 for the numbers below. 15.2.0 has the same code in crates/ignore/src/walk.rs and still imports USERENV.dll directly. GitHub release binary (x86_64-pc-windows-msvc), and built from the 15.0.0 tag for the patched builds.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3631",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3631",
+   "lane": "direct",
+   "prompt": "-U -o prints nothing for zero-width line anchor patterns (^, $) while exiting with status 0\n\nripgrep 16.0.0 (rev 669cb4c755) features:+pcre2 simd(compile):+SSE2,-SSSE3,-AVX2 simd(runtime):+SSE2,+SSSE3,+AVX2 PCRE2 10.45 is available (JIT is available) GitHub binary release (`ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz`).",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3635",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3635",
+   "lane": "direct",
+   "prompt": "-r/--replace corrupts -b/--byte-offset, --column, and --vimgrep offsets for subsequent matches on the same line\n\nripgrep 16.0.0 (rev 669cb4c755) features:+pcre2 simd(compile):+SSE2,-SSSE3,-AVX2 simd(runtime):+SSE2,+SSSE3,+AVX2 PCRE2 10.45 is available (JIT is available) Official GitHub release binary (ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz) Ubuntu 22.04.5 LTS When -r/--replace changes the length of a…",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3636",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3636",
+   "lane": "direct",
+   "prompt": "-v/--invert-match with context (-A/-B/-C/--passthru) applies -o, -r, and --json submatches to context lines\n\nripgrep 16.0.0 (rev 669cb4c755) features:+pcre2 simd(compile):+SSE2,-SSSE3,-AVX2 simd(runtime):+SSE2,+SSSE3,+AVX2 PCRE2 10.45 is available (JIT is available) Official GitHub release binary (ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz) Ubuntu 22.04.5 LTS When -v/--invert-match is combined with…",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3639",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3639",
+   "lane": "clarify",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Improvements to Text Search in Binary files\n\nI compared several file text search utilities to see how they handle complex cases; here are the results: UnrealCommander v4.21 x64 - (24/24) ✅ FarManager v3.0 (6758) x64 - (24/24) ✅ FarManager v3.0 (6699) x64 - (20/24) ❌ DoubleCommander v1.2.8 x64 - (20/24) ❌ TotalCommander v11.58.1 x64 - (18/24) ❌",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3641",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3641",
+   "lane": "spec",
+   "prompt": "Allow disabling WARNING: stopped searching binary file after match messages\n\nI'm using ripgrep with a repo that has git-lfs enabled. So there are a bunch of binary assets that are not ignored. When searching with rg, I get these `WARNING: stopped searching binary file after match` messages that I can't disable.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3642",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3642",
+   "lane": "direct",
+   "prompt": "rg 16.0.0 regression, `-g` no longer matches\n\nHomebrew macOS 27.2.1 Ensure .gitignore doesn't have `TODO_PLAN.md` but also that `TODO_PLAN.md` isn't tracked by git. ripgrep should've returned 8 matches, e.g., with a TODO_PLAN.md containing FWIW: It used to work without `HIuuu`; I added these on as a final hackery to try and get it to work.",
+   "split": "heldout"
+  },
+  {
+   "id": "ripgrep-3645",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3645",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Add mise installation support\n\nAdd mise installation support or describe it in the documentation in case of mise installation already supported",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3648",
+   "origin": "github",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3648",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "[Feature Suggestion] Apply ignore rules within an explicitly specified search directory, without excluding the directory itself\n\nWhen you pass a directory to ripgrep that sits inside an ignored path, ripgrep shouldn't let the rule that ignored that path wipe out the search. Other parent ignore rules, local ignore files, and hidden-file filtering should keep applying to its contents.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23279",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23279",
+   "lane": "direct",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Move to an rsa >= 0.10 (RUSTSEC-2023-0071) once reqsign supports it\n\nuv 0.13.9 and main lock rsa 0.9.10, pulled in by reqsign-core 3.3.2, reqsign-google 3.2.0 and reqsign-azure-storage 3.3.0 (all require rsa ^0.9.2).",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23280",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23280",
+   "lane": "direct",
+   "prompt": "Refresh Cargo.lock to pick up fixed zstd, zstd-safe, icu_normalizer and ctutils (RustSec advisories)\n\nuv 0.13.9 and main lock crate versions that have published RustSec advisories, where the fixed releases are already semver-compatible with uv's dependency requirements, so a `cargo update` should be enough: `zstd` 0.13.3 requires `zstd-safe ^7.1`, `zstd` 0.14.0 and `compression-codecs` 0.4.45…",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23284",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23284",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Report HTTP proxy errors\n\nWhen a HTTP proxy environment variable, e. g. `HTTP_PROXY` is set, then `uv` will use that proxy. However that happens silently, even in the verbose output. Due to the pecularities of `uv`'s Rust network stack it won't be able to resolve single label names.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23293",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23293",
+   "lane": "direct",
+   "prompt": "Misleading version constraint output from `uv pip install`\n\n`uv pip install` has some strange output relating to yanked releases. Running this: Produces this output: This output is overly noisy and quite misleading, because *all* versions of this module, including the yanked releases, require `Python>=3.14`.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23295",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23295",
+   "lane": "direct",
+   "prompt": "uv lock --check reports multiple matches when a dependency has no package entry\n\nFollowing the merging, uv lock-check gave an error saying there were multiple matching packages. However, in checking for duplicates in the lockfile, I found no instances of that package. While the dependency was there, its package had disappeared.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23298",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23298",
+   "lane": "spec",
+   "prompt": "Avoid invalidating consumer lockfiles when a local path dependency's unrequested extras change\n\nAn application's `uv.lock` includes optional dependency declarations from a local path dependency, even when those extras are not requested anywhere in the application's dependency graph.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23299",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23299",
+   "lane": "direct",
+   "prompt": "uv run --with starts a console script outside the ephemeral environment when the cache path contains a space\n\nWhen the cache directory path contains a space, `uv run --with <pkg> <entrypoint>` starts the entry point with the interpreter of the cached `--with` environment (`archive-v0/...`). That interpreter sees neither the project's packages nor the other `--with` overlay.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23300",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23300",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "\"uv install\" creates python*.exe shims to .local/bin regardless of UV_PYTHON_BIN_DIR or UV_TOOL_BIN_DIR\n\nIn case of data loss on C: after a clean Windows system reset, I used to install all tools to D:, besides uv, like below: uv successfully goes into \"D:\\uv\\bin\" and python installations goes into \"D:\\uv\\python\".",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23319",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23319",
+   "lane": "direct",
+   "prompt": "uv python pin and uv lock write through repo-shipped .python-version / uv.lock symlinks\n\nA repository can ship `.python-version` or `uv.lock` as a symlink, and uv writes through the link to its target, outside the project. Verified on uv 0.13.9: 1. `.python-version` as a symlink (the stronger case): `uv python pin 3.13` clobbers the symlink's target with no content gate.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23323",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23323",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Support `--env-file-if-exists` (no error thrown sans `.env` file)\n\nIn addition to the existing `--env-file` feature, Node also has `--env-file-if-exists`, which does not throw an error if the given file does not exist. This is particularly useful in dev/lifecycle scripts/CI etc. ~~~ py import os UV_ENV_FILE = os.getenv(\"UV_ENV_FILE\", \".env\")",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23340",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23340",
+   "lane": "direct",
+   "prompt": "Arbitrary external directory deletion during PEP 832 .venv redirect replacement\n\nIn `uv` 0.13.9 (commit `7c31e8c`, PR #21822), experimental support for PEP 832 `.venv` redirect files was introduced. The stated intention in the PR is: However, when an external virtual environment referenced by a project's `.venv` redirect file is incompatible (e.g., Python version mismatch via…",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23362",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23362",
+   "lane": "direct",
+   "prompt": "Azure Artifacts authentication via artifacts-keyring fails with `UV_KEYRING_PROVIDER=subprocess`\n\nuv appears unable to retrieve Azure Artifacts credentials from `artifacts-keyring` when using: The `artifacts-keyring` backend is installed and functional. Direct keyring access successfully acquires and returns an Azure Artifacts token, but `uv pip install` still fails with `401 Unauthorized`.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23364",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23364",
+   "lane": "direct",
+   "prompt": "`uv python upgrade` reports its own bin link as \"not managed by uv\" when the install path traverses a symlink\n\nWhen the Python install and bin directories are reached through a symlinked parent directory, `uv python upgrade` treats the existing `python3.X` link in the bin directory as foreign.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23376",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23376",
+   "lane": "direct",
+   "prompt": "Bash activator leaves the --prompt value unescaped in PS1 when promptvars is off, so prompt expansion later executes it\n\nCVE-2026-115586 was recently disclosed for `virtualenv`, corresponding to https://github.com/pypa/virtualenv/security/advisories/GHSA-cx6f-vjhg-g3cc.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23386",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23386",
+   "lane": "direct",
+   "prompt": "read_venv_redirect errors unconditionally on empty/invalid .venv when preview features are disabled\n\n﻿Split out from #23340 per @zsol's comment confirming this is a bug when preview features are disabled. In `uv` 0.13.9 (commit `7c31e8c`, PR #21822), experimental support for PEP 832 `.venv` redirect files was introduced.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23388",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23388",
+   "lane": "direct",
+   "prompt": "pep508_rs 0.9.2: Requirement::from_str panics on a package name ending in '-' followed by more input\n\n`pep508_rs` 0.9.2 (latest on crates.io) panics instead of returning `Err(Pep508Error)` when a requirement's name ends in `-` and is followed by further input (specifier, extras, URL, marker, whitespace).",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23390",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23390",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "virtualenv activation scripts run code from a path that contains a placeholder name\n\nCVE-2026-113776 was recently disclosed for `virtualenv`, corresponding to https://github.com/pypa/virtualenv/security/advisories/GHSA-8rjx-v5ww-45pp.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23405",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23405",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Support 32-bit ARM (armv7) targets in `--python-platform`\n\n`--python-platform` has `aarch64-*` and `x86_64-*` Linux targets, but nothing for 32-bit ARM, even though uv already ships binaries and managed Python builds for `armv7-unknown-linux-gnueabihf`.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23406",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23406",
+   "lane": "direct",
+   "prompt": "LenientRequirement missing-dot fixup rewrites requests==2.32.3* to requests==2.3.*\n\nWhen `LenientRequirement` fixes a missing dot before `*` on a three-part version whose middle segment has two digits, it drops the leading digits and rewrites the version to a different release series.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23408",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23408",
+   "lane": "direct",
+   "prompt": "`--link-mode=clone` fails with ERROR_MORE_DATA on Windows ReFS Dev Drive\n\nInstalling `annotated-types==0.8.0` with `--link-mode=clone` consistently fails on a Windows ReFS Dev Drive with `ERROR_MORE_DATA` (`0x800700EA`). Both the uv cache and the virtual environment reside on the same ReFS volume.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23410",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23410",
+   "lane": "direct",
+   "prompt": "`uv lock --upgrade` writes a dead edge (`python_version < '0'`) that a lock-guided `uv lock` drops, so uv.lock flips\n\nWhen a lock forks on the Python version, `uv lock --upgrade` (or locking with no `uv.lock` yet) writes a dependency edge whose marker can never be true: A plain `uv lock` that has to re-resolve against the existing lock, for example after the project's own `version` changed, writes the same…",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23412",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23412",
+   "lane": "spec",
+   "prompt": "proxy indexes - option to resolve dependencies with one index and download from another\n\nin my workplace, we are forced to use an internal registry with the following issues: - it's less secure than just using the regular pypi one, because it does not support the metadata required for `exclude-newer` to work - it's very slow to resolve dependencies so i'm wondering if it could be…",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23458",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23458",
+   "lane": "direct",
+   "prompt": "Remove tokio-tar backend\n\nI realized I didn't file a tracking issue for #23375.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23465",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23465",
+   "lane": "direct",
+   "prompt": "Update aws-lc-rs to 1.18.1+ and aws-lc-sys to 0.45.0+ (GHSA-xv35-xp83-5wrf)\n\nuv 0.13.10 (and `main`) lock `aws-lc-rs` 1.18.0 and `aws-lc-sys` 0.44.0. Both are affected by GHSA-xv35-xp83-5wrf: `aws-lc-rs` is patched in 1.17.4 and 1.18.1, `aws-lc-sys` in 0.45.0. **Request:** a lockfile refresh for these two crates in an upcoming release (`cargo update -p aws-lc-rs`).",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23478",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23478",
+   "lane": "direct",
+   "prompt": "Cannot declare conflicts between root dependency groups in a workspace root without [project]\n\nWith uv 0.13.10 and the following `pyproject.toml`: `uv lock` fails with: Note, if I add a `[project]` section with a `name` to the root of the pyproject.toml, then the issues goes away. Windows 11 uv 0.13.10 (e3e7c1eac 2026-11-24 x86_64-pc-windows-msvc) _No response_",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23488",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23488",
+   "lane": "direct",
+   "prompt": "Cached PEP 658 metadata is reused when the index advertises a different core-metadata hash\n\nuv caches parsed PEP 658 metadata (the `.whl.metadata` sidecar) under the index, project and wheel filename. The advertised `core-metadata` hash isn't part of that key, and the hash check only runs when the sidecar is downloaded.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23500",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23500",
+   "lane": "direct",
+   "prompt": "A non-standard HTTP status (618) is read as the wheel: no retry and a misleading zip error\n\nA response with a non-standard HTTP status such as `618` is treated as a success. uv reads the error body as the wheel, does not retry, and reports a zip error instead of the HTTP status.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23501",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23501",
+   "lane": "direct",
+   "prompt": "failure to inspect Python interpreter graalpy-25.0.5.1-windows-amd64\n\nThe updated Python interpreter mechanism is failing for graalpy-25.0.5.1-windows-amd64 This was observed during cibuildwheel weekly update workflow: https://github.com/pypa/cibuildwheel/actions/runs/46364351728/job/141684151744 With no direct access to Windows, I could not get a deeper analysis…",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23502",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23502",
+   "lane": "direct",
+   "prompt": "`python_find::python_find_search_path` test regression in 0.13.12 or 0.13.11\n\nWhen running the test suite on Gentoo, I'm getting the following regression: Genoo Linux amd64 uv 0.13.12 (x86_64-unknown-linux-gnu) n/a",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23519",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23519",
+   "lane": "direct",
+   "prompt": "uv run exits 2 with a child PID error after Ctrl-C on macOS\n\nOn macOS (Macbook Pro M5), sending SIGINT to the process group running `uv run` can make uv print `Failed to get PID of child process` and exit with status 2. The result I'd expect here is exit status 130 and nothing on stderr. I've provided a script that reproduces the failure.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23525",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23525",
+   "lane": "direct",
+   "prompt": "`uv venv --clear` and `uv sync` fail with \"Directory not empty (os error 39)\" when removing a venv on NFS\n\nOn an NFS mount, recreating a virtual environment that contains a directory of a few thousand files often fails: With uv 0.13.12, this failed in 8 of 10 runs and left 4095 or 2047 files in `big`.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23537",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23537",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "Malware check: an OSV lookup error stops `uv run` in an already-synced environment\n\nWhen the malware check is on (a preview feature), `uv run` exits with code 2 if the OSV lookup fails. This also happens when the environment is already in sync and the sync installs nothing. `--offline` does not skip the check: the command also exits with code 2.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23555",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23555",
+   "lane": "spec",
+   "prompt": "Warn if the selected Python version is vulnerable to eMudhra\n\nuv should warn after selecting a Python version for an operation if that version is vulnerable to the eMudhra intermediate CA compromise, i.e. does not explicitly reject those intermediates.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23556",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23556",
+   "lane": "direct",
+   "prompt": "uv add moves a dependency comment to the wrong line\n\nAppending a dependency moves the last item's comment to the previous item when there is no trailing comma. Create this `pyproject.toml` in an empty directory: Run `uv add --frozen sniffio`. The dependencies become: The comment should stay on `iniconfig`.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23575",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23575",
+   "lane": "direct",
+   "prompt": "Server error details are dropped for failed downloads when `Content-Type` has parameters (e.g. `charset=utf-8`)\n\nuv shows the `title` and `detail` from an RFC 9457 Problem Details response (#16199), but only when the `Content-Type` header is exactly `application/problem+json`. If the server adds a parameter, as in `application/problem+json; charset=utf-8`, uv skips the body and shows only the bare status.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23576",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23576",
+   "lane": "direct",
+   "prompt": "RFC 9457 problem details are not shown when a resumed wheel download (Range request) fails\n\nuv shows the `title` and `detail` from an RFC 9457 Problem Details response when a wheel download fails (#16199). That doesn't happen when the failure is on a *resumed* download: if uv resumes an interrupted wheel download with a `Range` request and the server answers with an error, uv shows only…",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23579",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23579",
+   "lane": "direct",
+   "prompt": "`uv publish` shows the raw JSON error body when `Content-Type` has parameters (e.g. `charset=utf-8`)\n\nWhen an upload fails, `uv publish` extracts the `code` field from a JSON error body (the format PyPI uses), but only when the `Content-Type` header is exactly `application/json`. If the server adds a parameter, as in `application/json; charset=utf-8`, uv prints the raw JSON body instead.",
+   "split": "heldout"
+  },
+  {
+   "id": "uv-23582",
+   "origin": "github",
+   "source": "https://github.com/astral-sh/uv/issues/23582",
+   "lane": "direct",
+   "prompt": "Managed Python installs silently broken: pinned install_only_stripped artifacts (20261013) lack C extensions\n\n`uv python install` and venvs created on top of managed Pythons silently produce broken interpreters: the pinned python-build-standalone `install_only_stripped` artifacts (release `20261013`) are missing nearly all C extension modules (`_math`, `_socket`, `_ssl`, ...).",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24093",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24093",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "prompt": "SSR dev doesn't pre-transform imports by default since Vite 6, cold SSR loads are ~2x slower\n\nwas profiling cold SSR loads in dev and noticed the same module graph takes way longer through the module runner than when the browser loads it on the client side (~3s vs ~0.8s here). the main thread is idle for a big chunk of it, so it's a waterfall, not CPU.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24102",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24102",
+   "lane": "direct",
+   "prompt": "bundledDev: dev server memory grows with every rebuild because replaced chunks stay in `memoryFiles`\n\nWith `experimental.bundledDev`, the dev server's memory goes up on every rebuild and never comes back down. On my app it went from ~4.5 GB to 9.6 GB after about a day of editing, and I had to restart the server. When a chunk's content changes, the rebuild gives it a new hashed file name.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24111",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24111",
+   "lane": "direct",
+   "prompt": "build.license omits packages whose content reaches the output through a CSS @import\n\n`build.license` is documented as writing a `.vite/license.md` that \"includes all bundled dependencies' licenses\" (`docs/config/build-options.md`). A dependency reached through a CSS `@import` is left out of it, although its content is in the output.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24117",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24117",
+   "lane": "direct",
+   "prompt": "Dependency scanning ignores an explicit top-level tsconfig\n\nWe set the top-level `tsconfig` option to pick one config for a project, and dependency scanning ignores it. We can reproduce this on Vite 8.3.8 with Rolldown 1.2.18. With `tsconfig: './selected.json'`, scanning still loads a nearer `src/tsconfig.json`.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24120",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24120",
+   "lane": "spec",
+   "alsoOk": [
+    "plan",
+    "direct"
+   ],
+   "prompt": "`vite:oxc` transforms block the main thread in dev and vitest\n\nin dev and SSR (so every vitest run), `vite:oxc` compiles TS with `transformSync` on the main thread. when lots of requests are in flight, like vitest workers or a cold page load, they all queue behind whichever file is compiling.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24128",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24128",
+   "lane": "spec",
+   "prompt": "Extend vmStrategy loader with possibility to load remotes in isolated context\n\nloading remotes using 'vm' strategy (`getHttpModule`) assumes execution of script body inside `vm.SourceTextModule` api. This api by default uses same context for all loading remotes. Each remote may have code which _pollutes_ `globalThis`.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24131",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24131",
+   "lane": "direct",
+   "prompt": "security: vite depends on picomatch@4.0.7 affected by CVE-2026-112366\n\nThe `vite` package (current latest: **8.3.8**) declares `picomatch: ^4.0.7` as a direct dependency. Version `picomatch@4.0.7` is affected by **CVE-2026-112366** (Denial of Service via single-branch), severity HIGH, per Trivy/vuln DB.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24133",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24133",
+   "lane": "direct",
+   "prompt": "dev server silently serves syntactically invalid plain `.js` modules (HTTP 200, no error)\n\nIn dev mode, when a plain `.js` module contains a syntax error (e.g. `const y = ;`), the dev server serves the file back verbatim with **HTTP 200** instead of reporting the error.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24138",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24138",
+   "lane": "direct",
+   "prompt": "Chunk content changes without its hashed file name when `modulePreload.resolveDependencies` changes\n\nAfter deploying a release whose only build change was removing a `build.modulePreload.resolveDependencies` from our Vite config, our app no longer loaded. The browser blocked the entry script: The entry chunk had the same name as in the previous release, but different content.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24140",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24140",
+   "lane": "direct",
+   "prompt": "Module runner: deleting a pruned self-accepting module logs \"Failed to reload\"\n\nIn the module runner, a self-accepting module that is no longer imported (the server sent `prune` for it) still reacts to updates. Deleting its file then makes the runner fetch the deleted URL: Nothing imports `/left.js` anymore, so I'd expect the delete to be silent.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24142",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24142",
+   "lane": "direct",
+   "prompt": "Dev: a transform requested while hotUpdate hooks run is cached with the pre-update ?t=, so a self-importing module loads twice\n\nAfter a file save, a transform request that starts while `hotUpdate` hooks run (from the browser or a plugin) is cached after the update, but its import URLs are built with the module's previous timestamp. The module served at `/a.js?t=<new>` then imports `/a.js`.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24143",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24143",
+   "lane": "direct",
+   "prompt": "Orphaned file-only module from a CSS addWatchFile dependency turns every later change of that file into a full reload\n\nWhen a CSS transform registers a source file with `this.addWatchFile()` (as `@tailwindcss/vite` v4 does for every scanned file), and that file is deleted, the stylesheet is transformed again, and the file is recreated, every later edit of the file causes a full page reload instead of an HMR update.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24145",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24145",
+   "lane": "direct",
+   "prompt": "8.3.8 (Windows): modules are bundled twice when the working directory has a lowercase drive letter\n\nSince 8.3.8, on Windows, `vite build` started from a working directory spelled with a lowercase drive letter (`c:\\project`) bundles a module twice when it is imported both through a relative path and through an alias built from `import.meta.url` (the `'@'` alias that create-vue scaffolds).",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24147",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24147",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "prompt": "vite 7: build fails in import analysis when `of` is divided in a `for` header (bundled es-module-lexer 1.x, fixed in 2.1.0); backport the bump to 7.3.x?\n\nOn Vite 7.3.8, `vite build` fails with \"Failed to parse source for import analysis because the content contains invalid JS syntax\" on valid JavaScript. The trigger is an identifier named `of` that is divided inside a `for (...)` header, in a module that also has a dynamic `import()`.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24153",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24153",
+   "lane": "direct",
+   "prompt": "SSR inline source map extraction fails with non-LF line terminators\n\nThe inline source map extraction logic in `EvaluatedModules` does not correctly handle all JavaScript line terminators. Currently, the extraction logic searches for `\\n` and only accounts for `\\r` when it appears immediately before `\\n`.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24157",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24157",
+   "lane": "direct",
+   "prompt": "Vite SSR module runner can expose an uninitialized export during concurrent cyclic module loads\n\nI originally reported this to vinext, and they determined the bug is likely in Vite. See that ticket here. The first request after a cold dev-server start can fail with HTTP 500: `TypeError: Cannot read properties of undefined (reading 'Provider')` Vinext’s investigation traced this to concurrent…",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24160",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24160",
+   "lane": "direct",
+   "prompt": "Vite 8 skips asset URL transformation when a comment appears between URL arguments\n\nAfter upgrading from Vite 7 to Vite 8, I found this code can not be transformed anymore: The problem is: an asset referenced with `new URL(..., import.meta.url)` may be left untransformed if a **comment** appears between the URL arguments.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24172",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24172",
+   "lane": "direct",
+   "prompt": "Dev server pins a CPU core forever on Windows after vite build (or any tool) deletes and recreates a watched folder\n\n- vite 8.2.1 and 8.3.7, both bundling chokidar 3.6.0 with vite's `patches/chokidar@3.6.0.patch`; the 8.2.2 to 8.4.0-beta.1 changelogs carry no change in this area, and 8.3.8 was not tested - Node v24.18.0 (libuv 1.52.1), Windows 10 Pro 10.0.19045, NTFS - Seen with SvelteKit apps using adapter-node…",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24181",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24181",
+   "lane": "direct",
+   "prompt": "`vite build --watch` does not close its watchers on Ctrl-C or SIGTERM (`closeWatcher` never runs)\n\nStopping `vite build --watch` with Ctrl-C or SIGTERM kills the process without closing the build watchers, so no plugin `closeWatcher` hook runs. A plugin that cleans up in `closeWatcher` (temp files, child processes) leaks on every stop.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24183",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24183",
+   "lane": "direct",
+   "prompt": "Module runner: `export *` from a module still evaluating in a cycle never gets its later exports (`undefined` where Node has the value)\n\nWhen `b.js` does `export * from './a.js'` while `a.js` is still evaluating (an import cycle), `b.js` never gets the exports `a.js` gains afterwards through its own `export *`. Reading `b.js`'s export after the whole graph has finished gives `undefined`; native ESM gives the value.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24218",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24218",
+   "lane": "direct",
+   "prompt": "SSR build externalizes a bundled package's dependency, but the output loads a different copy of it\n\nWhen a package is bundled through `ssr.noExternal`, its own dependencies can still be externalized. Vite checks whether a bare import is externalizable by resolving it from the project root (`tryNodeResolve(id, undefined, …)` in `src/node/external.ts`), not from the file that imports it.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24219",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24219",
+   "lane": "direct",
+   "prompt": "`build --watch`: `closeBundle` does not run when an output hook fails\n\nThis issue was found and written with the help of an AI assistant. In `vite build --watch`, when `renderStart`, `renderChunk`, `generateBundle` or `writeBundle` throws, the build's `closeBundle` never runs (Vite 7), or runs only at `watcher.close()` if no other build happened in between (Vite 8).",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24240",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24240",
+   "lane": "direct",
+   "prompt": "server.fs.strict 'extended' returns 403 for SPA routes that match a root directory\n\nWith `server.fs.strict: 'extended'`, an extensionless URL like `/home`, `/Users` or `/tmp` returns 403 when a directory of that name exists at the filesystem root, unless the request sends `Sec-Fetch-Dest: document`.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24245",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24245",
+   "lane": "direct",
+   "prompt": "In dev, `this.resolve()` answers an id a plugin resolved as a string without `external`, unlike `vite build` and `ResolvedId`\n\nIn dev, `this.resolve()` answers with what the plugin container's `resolveId` builds. When the plugin that resolves the id returns a string, `partial` only gets that `id` and is returned as it is, and `PluginContext.resolve()` hands it on as Rolldown's `ResolvedId`, whose `external: boolean |…",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24250",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24250",
+   "lane": "direct",
+   "prompt": "Windows: a module imported through a link whose target uses 8.3 short names gets a short-name id\n\nOn Windows, a module imported through a symlink or junction whose target uses 8.3 short names resolves to the short path. In the reproduction, `linked` is a junction to `C:\\VITE-8~1\\lib`, the short path of `C:\\vite-83-repro\\lib`: - `./lib/state.js` resolves to `C:/vite-83-repro/lib/state.js`",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24258",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24258",
+   "lane": "direct",
+   "prompt": "Dev: a deleted file's transform is still served (onFileDelete does not invalidate its modules)\n\nAfter a file is deleted, a fresh `transformRequest` for it returns its old code instead of failing. With `server.hmr: false` this happens to any transformed file. With HMR on, it happens when the file's transform was in flight during the delete.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24262",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24262",
+   "lane": "direct",
+   "prompt": "Every config reload keeps the previous config module alive, and with it any dev server a plugin captured (bundle and native loaders)\n\nEach dev server restart that reloads the config keeps the previous dev server alive if a plugin keeps the `server` it got in `configureServer`. This happens with the `bundle` loader (the default) and with `native`, but not with `runner`. Many real plugins keep the server like that.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24263",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24263",
+   "lane": "direct",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "drop `build.minify: 'terser'`\n\nplugin-legacy now defaults to Oxc, so now we can drop `build.minify: 'terser'` in the next major.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24265",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24265",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "prompt": "Vite 8.4.0 failing on CPUs without SIMD\n\nJust wanted to confirm if it was intentional that 8.3.8 was going to be last version that supported CPUs without SIMD, starting with 8.4.0, builds fail with this error. npm create vite with all default answers replicates this On a CPU without SIMD: 1. `npm create vite@latest`",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24275",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24275",
+   "lane": "direct",
+   "prompt": "Dep scanner fails on exports that have no declaration in an extracted `<script>` (Svelte snippet exports, rolldown scanner)\n\nSame as #20511 (whose closing reason may be a mistake. The quoted vite-plugin-svelte code deletes the plugin's own `buildStart`, `transform` and `buildEnd` hooks during the scan rather than disabling Vite's built-in `.svelte` extraction) The dependency scanner fails when a `.svelte` file's `<script…",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24290",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24290",
+   "lane": "direct",
+   "prompt": "Windows: package resolved to the pnpm store folder when package.json is a hard link (\"Failed to resolve entry for package\")\n\nOn Windows, with pnpm's default `package-import-method` (hard links when the store and the project are on the same drive), `vite build` sometimes fails while bundling the config: `resolvePackageData` takes the real path of `node_modules/vite/package.json` with `safeRealpathSync`, which is…",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24291",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24291",
+   "lane": "spec",
+   "alsoOk": [
+    "answer"
+   ],
+   "prompt": "Support chunkImportMap preloads in browsers without import.meta.resolve\n\nCould `build.chunkImportMap` support browsers that can resolve native imports through import maps but lack `import.meta.resolve`? The build options docs explicitly require `import.meta.resolve`, so this is a request to extend the supported browser range.",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24293",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24293",
+   "lane": "direct",
+   "prompt": "Direct load / transform hook calls fail type checking in Vite 8.4.1 (TS2554)\n\nVite 8.4.1 includes #24257. That change makes the `options` parameter of the `load` and `transform` hooks in the `Plugin` type required. In 8.4.0 it was optional (`plugin.ts#L155-L187`). The changelog lists the change under \"Code Refactoring\".",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24300",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24300",
+   "lane": "direct",
+   "prompt": "`preprocessCSS` inlines CSS `@import`s without rebasing relative `url()` paths\n\nCurrently, `preprocessCSS` inlines plain CSS `@import`s, but relative `url()` values from the imported file are copied unchanged. Therefore, the returned CSS may incorrectly contains paths that are only valid from the imported file's directory.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24314",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24314",
+   "lane": "direct",
+   "prompt": "Module runner keeps a module's accept callbacks across full reloads\n\nSince 8.4.0, a module that calls `import.meta.hot.accept()` in the SSR module runner gains one accept callback each time a runner full reload evaluates it again. Each callback closes over the module scope of the evaluation that registered it, so earlier evaluations stay in memory.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24317",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24317",
+   "lane": "spec",
+   "prompt": "Resolve an import from a plugin without registering it with the dependency optimizer\n\nThis issue was written with an AI assistant (Claude); I reviewed the repro and the results. A plugin that only wants to know what an import resolves to (to analyse code it is about to remove) can't ask Vite's dev resolver without the dependency optimizer registering the import:",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24318",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24318",
+   "lane": "direct",
+   "alsoOk": [
+    "plan"
+   ],
+   "prompt": "Default to `worker.format: 'es'`\n\nThe current `build.target` default of Vite 8 is `['chrome111', 'edge111', 'firefox114', 'safari16.4', 'ios16.4']` which supports module workers. https://developer.mozilla.org/en-US/docs/Web/API/Worker/Worker#browser_compatibility Default `worker.format` to `'es'`",
+   "split": "heldout"
+  },
+  {
+   "id": "vite-24325",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24325",
+   "lane": "direct",
+   "prompt": "build.watch: convertToWatcherOptions silently drops chokidar options and overwrites build.watch.watcher\n\nIn Vite `8.4.1`, `buildEnvironment` passes watch options to Rolldown `watch(...)` like this: Where `convertToWatcherOptions` only returns: This leads to two configuration contract issues: 1.",
+   "split": "tune"
+  },
+  {
+   "id": "vite-24326",
+   "origin": "github",
+   "source": "https://github.com/vitejs/vite/issues/24326",
+   "lane": "direct",
+   "prompt": "experimental.bundledDev: server.watcher excludes root, leaving non-module root assets undocumented/unwatched\n\nIn Vite `8.4.1`, when `experimental.bundledDev: true` is enabled, `createServer` excludes `root` from `server.watcher`: In standard dev mode, plugins and downstream frameworks (e.g., static asset copy plugins, template compilers, or mini-program frameworks) often rely on `server.watcher` to detect…",
+   "split": "tune"
+  }
+ ]
+}

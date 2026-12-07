@@ -17,3 +17,11 @@ None — this was a first-pass initialization with no interactive Q&A; all six i
 ## Unknowns
 
 - N/A
+
+## EPIC-003 implementation evidence (parked 2026-12-07)
+
+The context pack used native retrieval and reported empty knowledge trust and stale claims. Confirm product impact against scoped current source before edits. Before the real pilot, verify the frozen candidate and tickets, model and host versions, pilot roles, review budget and available usage evidence. Name the independent team before freezing the reproduction study.
+
+## EPIC-004
+
+- Which public repositories may TKT-026 read issue titles from? Resolved 2026-12-07: the maintainer asked to start, and uv, ripgrep, prettier, vite, excalidraw, gitea and bat were used.
