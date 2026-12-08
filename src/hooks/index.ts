@@ -1052,17 +1052,19 @@ async function startSessionForAsk(root: string, request: string, asked: unknown)
     return question && options.length >= 2 ? [{ category: "behaviour", kind: "decision", question, options: options.map((option: { text: string }) => option.text), ...(recommended !== undefined ? { recommended } : {}) }] : [];
   });
   let suggested: import("../spec/session.js").CandidateQuestion[] = [];
+  let files: string[] = [];
   if (!resumed) try {
     const { searchCodeContext } = await import("../providers/cce.js");
     const search = searchCodeContext(root, request, [], { topK: 8 }).then(result => result.chunks.map(chunk => chunk.path));
-    const files = await Promise.race([search, new Promise<string[]>(resolve => setTimeout(() => resolve([]), 8_000).unref())]);
+    files = await Promise.race([search, new Promise<string[]>(resolve => setTimeout(() => resolve([]), 8_000).unref())]);
     // Without the agent's exploration the files are retrieval's guess, so their "may callers see a
     // change" questions are mostly noise here; tests and glossary conflicts still apply.
     suggested = (await groundRequest(root, request, files)).suggested.filter(question => !/^May code that uses /.test(question.question));
   } catch { /* no index: contract questions below still apply */ }
   // The contract questions come first: the graph's "may callers see a change" questions are about
   // files retrieval guessed at, and four of them filled the whole first round in a trial run.
-  const contract = resumed ? [] : await contractQuestions(root, request, [], { always: true });
+  // The retrieved files ground the behaviour questions (existing messages, settings, record types).
+  const contract = resumed ? [] : await contractQuestions(root, request, files, { always: true });
   let current = session;
   for (const candidate of resumed ? own : [...own, ...contract, ...suggested]) {
     try { current = (await spec.addQuestions(root, session.slug, [candidate])).session; } catch { /* one malformed question does not stop the rest */ }

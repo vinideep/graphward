@@ -96,7 +96,9 @@ async function firstMatch(root: string, files: string[], pattern: RegExp): Promi
  * for lists. Where the touched code already has a convention, it is cited as evidence.
  */
 export async function contractQuestions(root: string, request: string, files: string[], options: { always?: boolean } = {}): Promise<CandidateQuestion[]> {
-  if (!options.always && !SURFACE.test(request)) return [];
+  // Messages, settings and edits to existing records have their own triggers; a request about them
+  // need not name a command.
+  if (!options.always && !SURFACE.test(request)) return behaviourQuestions(root, request, files);
   const questions: CandidateQuestion[] = [];
   const json = await firstMatch(root, files, /--json|\bjson\b.*(?:flag|option)|JSON\.stringify/);
   questions.push({
@@ -142,7 +144,179 @@ export async function contractQuestions(root: string, request: string, files: st
     });
   }
   questions.push(...await proposedValueClashes(root, request, files));
+  questions.push(...await behaviourQuestions(root, request, files));
   return questions;
+}
+
+const WARNING = /\b(?:warn(?:s|ed|ing|ings)?|notif(?:y|ies|ication)|feedback|complain\w*|alert)\b/i;
+const REFUSAL = /\b(?:refus\w*|reject\w*|disallow\w*|forbid\w*|den(?:y|ied)|(?:should|must|would) (?:fail|error|stop|abort))\b/i;
+const SETTING = /\b(?:config(?:uration)?|settings?|preferences?)\b[^.?!]{0,120}\b(?:default|set|specify|choose|pick|key|value)\b|\bdefault (?:\w+ ){0,2}(?:format|value|mode|behaviou?r|output)\b/i;
+const EDIT_EXISTING = /\b(?:edit\w*|overwrit\w*|clobber\w*|in place|amend\w*|modif(?:y|ies|ied|ying))\b|\b(?:fix|change|correct|update)(?:s|es|ed|ing)? (?:a |the |its |their )?(?:typo|statement|title|name|text|description|message|label)\b|\balready (?:exists?|present|there|recorded|added)\b/i;
+/** Fields that say whether a record was checked; editing the record usually makes them stale. */
+const CHECK_FIELD = /^(?:confidence|status|state|verified\w*|checked\w*|reviewed\w*|approved\w*|validated\w*|valid)$/i;
+const ID_FIELD = /^(?:id|uuid|key|slug|number)$/i;
+/** A line that emits a warning or notice with literal text, and one that refuses with literal text. */
+const EMITS_WARNING = /(?:console\.(?:warn|error)|stderr\.write|\blog(?:ger)?\.warn|warnings\.warn|eprintln!|log\.Print\w*)\s*\(\s*(?:[`'"]|f["'])/;
+const EMITS_REFUSAL = /(?:throw new \w*Error|raise \w+(?:Error|Exception)|console\.error|stderr\.write|errors\.New|fmt\.Errorf|bail!|anyhow!)\s*\(\s*(?:[`'"]|f["'])/;
+const VALIDATES_CHOICE = /must be one of|expected one of|allowed (?:values|choices)|(?:invalid|unknown|unsupported) (?:value|setting|option|format|mode)|is not (?:one of|a valid)/i;
+
+/**
+ * Source modules to scan for the code's conventions: the touched files, then modules under the same
+ * top folder (the product's `src/`, not a benchmark script beside it), then the rest of the graph.
+ */
+async function projectSources(root: string, files: string[]): Promise<string[]> {
+  const graph = await loadGraph(root);
+  const all = (graph?.nodes ?? []).filter(node => node.kind === "module" && typeof node.path === "string").map(node => (node.path as string).replace(/\\/g, "/"));
+  const tops = new Set(files.map(file => file.replace(/\\/g, "/").split("/")[0]).filter(top => top && !/\./.test(top)));
+  const near = all.filter(file => tops.has(file.split("/")[0]));
+  return [...new Set([...files, ...near, ...all])].filter(file => SOURCE_FILE.test(file) && !TEST_FILE.test(file)).slice(0, MAX_SCAN);
+}
+
+/** Where an emitting line sends its text, read from the line itself. */
+function streamOf(line: string): string {
+  if (/stderr|console\.(?:warn|error)|eprintln|warnings\.warn|log(?:ger)?\.warn/.test(line)) return "stderr";
+  if (/stdout|console\.log|println!|print\(/.test(line)) return "stdout";
+  return "the same place";
+}
+
+/**
+ * Decisions about behaviour that the request states loosely and the code already has conventions for:
+ * what a warning or refusal must say and where it goes, which commands show it, what an invalid
+ * setting does, and what an edited record keeps. In the 2026-12 spec benchmark these were the
+ * requirements no arm asked about (s7: the warning's line number and which commands show it; s9: an
+ * invalid format value), while a plain agent told to ask first matched GraphWard's other questions.
+ * Each question cites what the code does today, which is what an agent without the graph lacks.
+ */
+export async function behaviourQuestions(root: string, request: string, files: string[] = []): Promise<CandidateQuestion[]> {
+  const warning = WARNING.test(request), refusal = REFUSAL.test(request), setting = SETTING.test(request), editing = EDIT_EXISTING.test(request);
+  if (!warning && !refusal && !setting && !editing) return [];
+  const sources = await projectSources(root, files);
+  const questions: CandidateQuestion[] = [];
+  if (warning || refusal) {
+    const example = await firstUse(root, sources, warning ? EMITS_WARNING : EMITS_REFUSAL);
+    const stream = example ? streamOf(example.note ?? "") : "stderr";
+    const seen = example ? ` Existing ${warning ? "messages" : "refusals"} look like ${example.path}:${example.line}: ${example.note}` : "";
+    questions.push(warning ? {
+      category: "behaviour", kind: "decision",
+      question: "What must the warning say, and where does it go?",
+      why: `Users and tests rely on exactly what a message names.${seen}`,
+      options: [`Name the item it is about and where it is (file and line number), on ${stream} like the existing messages`, `Name the item only, on ${stream}`, "A general notice with no details"],
+      recommended: 0,
+      evidence: example ? [example] : [],
+    } : {
+      category: "failure", kind: "decision",
+      question: "When it refuses, what must the message say?",
+      why: `The message is how the user learns what to do next.${seen}`,
+      options: ["Name the conflicting item (its ID or name) and the flag or command that overrides it; exit 1", "Name the item only; exit 1", "A general error; exit 1"],
+      recommended: 0,
+      evidence: example ? [example] : [],
+    });
+  }
+  if (warning) {
+    const shared = await mostImported(root, files);
+    questions.push({
+      category: "scope", kind: "decision",
+      question: "Which commands should show the warning?",
+      why: shared ? `${shared.path} is imported by ${shared.importers.length} modules (${list(shared.importers, 3)}), so the warning could appear in all of them.` : "A warning shown in one command only is easy to miss; shown everywhere, it can be noisy.",
+      options: [shared ? `Every command that loads it (everything that imports ${shared.path})` : "Every command that loads the affected file", "Only a check command (for example doctor or status)", "Only when the user asks for it with a flag"],
+      recommended: 0,
+      evidence: shared ? [{ path: shared.path, note: `imported by ${shared.importers.length} modules` }] : [],
+    });
+  }
+  if (setting) {
+    const validation = await firstUse(root, sources, VALIDATES_CHOICE);
+    questions.push({
+      category: "failure", kind: "decision",
+      question: "What happens when the setting has a value it does not accept?",
+      why: `An invalid value either stops the command or is quietly replaced; scripts depend on which.${validation ? ` The code already checks a value like this at ${validation.path}:${validation.line}: ${validation.note}` : ""}`,
+      options: ["An error that names the setting and lists the allowed values; exit 1", "A warning on stderr, then the default is used", "Ignored: the default is used silently"],
+      recommended: 0,
+      evidence: validation ? [validation] : [],
+    });
+    const flag = request.match(/(?:^|[\s`(])(--[a-z][\w-]+)/i)?.[1];
+    if (flag) {
+      const readers = await filesUsing(root, sources, new RegExp(`["'\`]${flag.replace(/-/g, "\\-")}(?:[="'\`\\s]|$)`));
+      if (readers.length > 1) questions.push({
+        category: "scope", kind: "decision",
+        question: `Which commands should the setting apply to? ${readers.length} files read ${flag} today.`,
+        why: `A default that covers only some of the commands with ${flag} surprises users of the others.`,
+        options: [`Every command that has ${flag}`, "Only the commands the request names", "Only one command, to start with"],
+        recommended: 0,
+        evidence: readers.slice(0, 2).map(file => ({ path: file, note: `reads ${flag}` })),
+      });
+    }
+  }
+  if (editing) {
+    const record = await recordType(root, sources, request);
+    if (record) {
+      const id = record.fields.find(field => ID_FIELD.test(field)) ?? "identity";
+      const check = record.fields.find(field => CHECK_FIELD.test(field));
+      questions.push({
+        category: "data", kind: "decision",
+        question: `When an existing ${record.name} is changed, which of its fields stay as they are?`,
+        why: `A ${record.name} has ${record.fields.join(", ")} (${record.path}:${record.line}). What stays decides what references, history and checks still point at.`,
+        options: [
+          ...(check ? [`It keeps its ${id} and every field the change does not name; ${check} is reset because the content changed`] : []),
+          `It keeps its ${id} and every field the change does not name`,
+          `It keeps its ${id}; every field the new input gives is replaced`,
+          `It is replaced by a new ${record.name} with a new ${id}`,
+        ],
+        recommended: 0,
+        evidence: [{ path: record.path, line: record.line, note: `${record.name}: ${record.fields.join(", ")}` }],
+      });
+    }
+  }
+  return questions.slice(0, 3);
+}
+
+/** The touched module most other modules import, when at least three do. */
+async function mostImported(root: string, files: string[]): Promise<{ path: string; importers: string[] } | undefined> {
+  const graph = await loadGraph(root);
+  if (!graph || !files.length) return undefined;
+  const { editNeighbourhood } = await import("../hooks/edit-context.js");
+  let best: { path: string; importers: string[] } | undefined;
+  for (const file of files.filter(file => SOURCE_FILE.test(file) && !TEST_FILE.test(file)).slice(0, 8)) {
+    const { importers } = editNeighbourhood(graph, file, () => []);
+    if (importers.length >= 3 && (!best || importers.length > best.importers.length)) best = { path: file, importers };
+  }
+  return best;
+}
+
+/** Files with at least one line matching the pattern. */
+async function filesUsing(root: string, files: string[], pattern: RegExp): Promise<string[]> {
+  const found: string[] = [];
+  for (const file of files) {
+    try { if (pattern.test(await readFile(path.join(root, file), "utf8"))) found.push(file); } catch { /* unreadable */ }
+  }
+  return found;
+}
+
+/**
+ * The record type a request is about: a word in the request ("claims", "Order") that names an
+ * interface, type, class or struct in the code, with its field names.
+ */
+async function recordType(root: string, files: string[], request: string): Promise<{ name: string; path: string; line: number; fields: string[] } | undefined> {
+  const words = [...new Set((request.match(/[A-Za-z][A-Za-z0-9]{3,}/g) ?? []).map(word => word.replace(/(?:ies)$/, "y").replace(/(?<=[^s])s$/, "").toLowerCase()).filter(word => !STOP_WORDS.has(word)))];
+  if (!words.length) return undefined;
+  const declaration = new RegExp(`^\\s*(?:export\\s+)?(?:interface|type|class|struct|data class)\\s+(${words.map(word => `${word[0]}${word.slice(1)}`).join("|")})\\b`, "i");
+  for (const file of files) {
+    let lines: string[];
+    try { lines = (await readFile(path.join(root, file), "utf8")).split("\n"); } catch { continue; }
+    for (let index = 0; index < lines.length; index++) {
+      const match = declaration.exec(lines[index]);
+      if (!match || match[1][0] !== match[1][0].toUpperCase()) continue;
+      const fields: string[] = [];
+      // Multi-line declarations only: one field per line until the closing brace.
+      for (let next = index + 1; next < Math.min(lines.length, index + 40); next++) {
+        const line = lines[next];
+        if (/^\s*[})]/.test(line)) break;
+        const field = /^\s*(?:readonly\s+|public\s+|private\s+)?([a-z_][\w]*)\??\s*[:=]/i.exec(line);
+        if (field && !fields.includes(field[1]) && !/^(?:export|interface|type|class|return|const|let|var)$/.test(field[1])) fields.push(field[1]);
+      }
+      if (fields.length >= 2) return { name: match[1], path: file, line: index + 1, fields: fields.slice(0, 10) };
+    }
+  }
+  return undefined;
 }
 
 const MAX_SCAN = 800;

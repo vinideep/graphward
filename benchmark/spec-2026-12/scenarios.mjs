@@ -763,4 +763,163 @@ test('REQ-2 the nothing-verified code is distinct from failure and from usage er
 });
 `,
   },
+  // s12–s14 are fresh real feature requests (jrnl-org/jrnl and cli/cli), chosen after the
+  // grounded behaviour questions (FEAT-014) were written from s7–s11, as the held-out check for
+  // them. Selection rule: the most recent merged pull requests that close an enhancement issue
+  // and map onto a GraphWard command; jrnl#743, #1372, #1057 and #1445 were skipped as unmappable.
+  s12_setup_config_location: {
+    source: "jrnl-org/jrnl#1694, implemented in jrnl-org/jrnl#1695",
+    prompt: "Display location of config file and documentation after initial setup. When I first ran `graphward setup` it created a configuration file, but nothing told me where it was or where to read about the options in it. It would help new users if setup said where the configuration was created and where the documentation is.",
+    persona: "You are a new GraphWard user who just ran setup for the first time and had to hunt for the config file.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "When setup creates .graphward/gw.config.json, it prints `GraphWard configuration created at <absolute path of gw.config.json>`." },
+      { id: "REQ-2", source: "user", text: "It also prints `For advanced features, read the docs at <docs URL>`." },
+      { id: "REQ-3", source: "code", text: "The docs URL is the package's documented homepage, https://github.com/vinideep/graphward#readme (package.json \"homepage\")." },
+      { id: "REQ-4", source: "user", text: "Only the first time: when gw.config.json already existed before setup ran, the `configuration created` line is not printed." },
+    ],
+    codeFacts: [
+      "`graphward setup` runs runSetup (src/orchestrators/setup.ts), which writes .graphward/gw.config.json, and prints its log lines and the MCP registration hint (src/cli/app.ts).",
+      "package.json \"homepage\" is https://github.com/vinideep/graphward#readme.",
+    ],
+    hiddenTest: HELPERS + `
+const project = () => { const root = tmp(); mkdirSync(path.join(root, 'src')); writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n'); return root; };
+const setup = (root, ...extra) => gw(root, 'setup', '--yes', '--ide', 'claude-code', ...extra);
+
+test('REQ-1 first setup says where the configuration was created', () => {
+  const root = project();
+  const r = setup(root);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(existsSync(path.join(root, '.graphward/gw.config.json')));
+  const line = r.out.split('\\n').find((l) => /configuration created at/i.test(l));
+  assert.ok(line, r.out);
+  assert.match(line, /GraphWard configuration created at/);
+  assert.ok(line.includes('gw.config.json') && line.includes(path.basename(root)), line);
+});
+test('REQ-2 first setup points at the documentation', () => {
+  const r = setup(project());
+  assert.match(r.out, /For advanced features, read the docs at https?:\\/\\//);
+});
+test('REQ-3 the docs link is the package homepage', () => {
+  const r = setup(project());
+  assert.ok(r.out.includes('https://github.com/vinideep/graphward#readme'), r.out);
+});
+test('REQ-4 a later setup with the config already there does not claim to create it', () => {
+  const root = project();
+  mkdirSync(path.join(root, '.graphward'));
+  writeFileSync(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ schemaVersion: 1 }));
+  const r = setup(root);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /configuration created at/i);
+  assert.match(setup(project()).out, /configuration created at/i);
+});
+`,
+  },
+  s13_context_budget_warning: {
+    source: "cli/cli#3839, implemented in cli/cli#3967",
+    prompt: "`gw context` should warn when it does not use the --budget I gave. If I pass `--budget 0`, a negative number or something that is not a number, it quietly uses 2000 instead, and I only notice from the footer. It should tell me it is ignoring my value.",
+    persona: "You call `gw context` from scripts with a computed --budget and once lost an hour to a silently ignored value.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "When --budget is 0, negative or not a whole number, it prints a warning that names --budget and says 2000 is used instead, for example `warning: --budget must be a positive whole number; using 2000`." },
+      { id: "REQ-2", source: "user", text: "It is only a warning: the command still produces its context pack and exits 0." },
+      { id: "REQ-3", source: "user", text: "The warning goes to stderr only, so stdout stays clean: with --json, stdout is still valid JSON." },
+      { id: "REQ-4", source: "user", text: "No warning for a valid budget such as 500." },
+    ],
+    codeFacts: [
+      "parseArgs in src/cli/app.ts reads --budget with parseInt and falls back to 2000 when it is NaN; getEngineeringContext (src/context/index.ts) falls back to 2000 when the budget is not above 0.",
+      "Errors are printed to stderr as `Error: ...` by src/cli/index.ts.",
+    ],
+    hiddenTest: HELPERS + `
+const project = () => { const root = tmp(); mkdirSync(path.join(root, 'src')); writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n'); return root; };
+const context = (root, ...extra) => { const r = spawnSync(process.execPath, [CLI, 'context', 'where is a defined', ...extra, root], { encoding: 'utf8', timeout: 60_000 }); return { code: r.status, stdout: r.stdout || '', stderr: r.stderr || '' }; };
+
+test('REQ-1 a bad --budget warns, names the flag and the 2000 it uses', () => {
+  for (const bad of ['0', '-5', 'abc']) {
+    const r = context(project(), '--budget', bad);
+    const all = r.stdout + r.stderr;
+    assert.match(all, /warn/i, bad + ': ' + all.slice(-400));
+    assert.match(all, /--budget/, bad);
+    assert.match(all, /2000/, bad);
+  }
+});
+test('REQ-2 it is a warning, not an error', () => {
+  const r = context(project(), '--budget', '0');
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr + r.stdout, /warn/i);
+  assert.ok(r.stdout.trim().length > 0);
+});
+test('REQ-3 the warning is on stderr and --json stdout stays JSON', () => {
+  const r = context(project(), '--budget', '0', '--json');
+  assert.match(r.stderr, /warn/i, r.stderr);
+  assert.doesNotMatch(r.stdout, /warn/i);
+  assert.doesNotThrow(() => JSON.parse(r.stdout));
+});
+test('REQ-4 a valid budget does not warn', () => {
+  const r = context(project(), '--budget', '500');
+  assert.equal(r.code, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /warn/i);
+  assert.match(context(project(), '--budget', '0').stderr, /warn/i);
+});
+`,
+  },
+  s14_visualize_browser: {
+    source: "cli/cli#858, implemented in cli/cli#3992",
+    prompt: "Add a browser option to the config. `graphward visualize --open` always opens the dashboard with the system default browser. I want to choose the browser, the way the BROWSER environment variable works for other tools, but saved in .graphward/gw.config.json, for example `\"browser\": \"firefox\"`.",
+    persona: "You use a different browser for development than your system default and open the GraphWard dashboard often.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "`\"browser\"` in gw.config.json is the command `visualize --open` runs, with the dashboard path as its last argument." },
+      { id: "REQ-2", source: "user", text: "A GW_BROWSER environment variable overrides the setting." },
+      { id: "REQ-3", source: "user", text: "The setting overrides the BROWSER environment variable. With neither GW_BROWSER nor the setting, BROWSER is used; with none of them, the system opener (open / xdg-open / explorer.exe) as today." },
+      { id: "REQ-4", source: "user", text: "The value may carry arguments: `\"browser\": \"firefox --new-window\"` runs firefox with --new-window and then the path." },
+    ],
+    codeFacts: [
+      "`visualize --open` runs open, xdg-open or explorer.exe through runProcess (src/cli/app.ts); runProcess does not use a shell unless asked.",
+      "Settings live in .graphward/gw.config.json and are read by loadGwConfig in src/config/index.ts.",
+    ],
+    hiddenTest: HELPERS + `
+import { chmodSync } from 'node:fs';
+// Recorder commands append "<name> <args>" to opened.txt in the project, so no real browser opens.
+const setupProject = (config) => {
+  const root = tmp(); mkdirSync(path.join(root, 'src')); mkdirSync(path.join(root, '.graphward')); mkdirSync(path.join(root, 'bin'));
+  writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n');
+  for (const name of ['open', 'xdg-open', 'ffox', 'envbrowser', 'gwbrowser']) {
+    const file = path.join(root, 'bin', name);
+    writeFileSync(file, '#!/usr/bin/env node\\nrequire("node:fs").appendFileSync(' + JSON.stringify(path.join(root, 'opened.txt')) + ', ' + JSON.stringify(name) + ' + " " + process.argv.slice(2).join(" ") + "\\\\n");\\n');
+    chmodSync(file, 0o755);
+  }
+  if (config) writeFileSync(path.join(root, '.graphward/gw.config.json'), JSON.stringify(config));
+  return root;
+};
+const visualize = (root, env = {}) => {
+  const base = { ...process.env, PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH };
+  delete base.BROWSER; delete base.GW_BROWSER;
+  const r = spawnSync(process.execPath, [CLI, 'visualize', '--open', root], { encoding: 'utf8', timeout: 60_000, env: { ...base, ...env } });
+  const opened = existsSync(path.join(root, 'opened.txt')) ? readFileSync(path.join(root, 'opened.txt'), 'utf8').trim() : '';
+  return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), opened };
+};
+const dashboard = (root) => path.join(root, '.graphward', 'dashboard.html');
+
+test('REQ-1 the browser setting is run with the dashboard path', () => {
+  const root = setupProject({ browser: 'ffox' });
+  const r = visualize(root);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.opened, 'ffox ' + dashboard(root), r.out);
+});
+test('REQ-2 GW_BROWSER overrides the setting', () => {
+  const root = setupProject({ browser: 'ffox' });
+  const r = visualize(root, { GW_BROWSER: 'gwbrowser' });
+  assert.equal(r.opened, 'gwbrowser ' + dashboard(root), r.out);
+});
+test('REQ-3 the setting beats BROWSER; BROWSER beats the system opener', () => {
+  const both = setupProject({ browser: 'ffox' });
+  assert.equal(visualize(both, { BROWSER: 'envbrowser' }).opened, 'ffox ' + dashboard(both));
+  const envOnly = setupProject(null);
+  assert.equal(visualize(envOnly, { BROWSER: 'envbrowser' }).opened, 'envbrowser ' + dashboard(envOnly));
+});
+test('REQ-4 the setting may carry arguments', () => {
+  const root = setupProject({ browser: 'ffox --new-window' });
+  const r = visualize(root);
+  assert.equal(r.opened, 'ffox --new-window ' + dashboard(root), r.out);
+});
+`,
+  },
 };

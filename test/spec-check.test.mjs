@@ -8,7 +8,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildGraph } from '../dist/graph/index.js';
-import { groundRequest, proposedValueClashes } from '../dist/spec/grounding.js';
+import { groundRequest, proposedValueClashes, behaviourQuestions } from '../dist/spec/grounding.js';
 import { checkSpec } from '../dist/spec/check.js';
 import { writeTickets } from '../dist/spec/tickets.js';
 import { createConsolidatedRegistry } from '../dist/mcp/consolidated.js';
@@ -167,6 +167,32 @@ test('grounding: a proposed exit code or flag the code already uses is raised wi
   assert.match(clashes[1].question, /names --force, which the code already reads \(src\/cli\.ts:2\)/);
   // Exit 1 means failure everywhere; an unused code, and prose numbers, raise nothing.
   assert.deepEqual(await proposedValueClashes(root, 'Exit with code 1 on failure and exit 8 when nothing ran. It returns 2 results.', ['src/cli.ts']), []);
+});
+
+test('grounding: messages, settings and edits ask what the code already does (behaviourQuestions)', async t => {
+  const root = await project(t);
+  await writeFile(path.join(root, 'src/config.ts'), 'export function load(v: string) {\n  if (!["a", "b"].includes(v)) throw new Error(`format must be one of a, b`);\n  process.stderr.write(`Warning: ${v} is deprecated\\n`);\n}\n');
+  await writeFile(path.join(root, 'src/list.ts'), 'export const json = (argv: string[]) => argv.includes("--json");\n');
+  await writeFile(path.join(root, 'src/show.ts'), 'export const json = (argv: string[]) => argv.includes("--json");\n');
+  await writeFile(path.join(root, 'src/order.ts'), 'export interface Order {\n  id: string;\n  title: string;\n  status: string;\n}\n');
+  const files = ['src/config.ts', 'src/list.ts', 'src/show.ts', 'src/order.ts'];
+
+  const [say, where] = await behaviourQuestions(root, 'Warn me when the config file has the same key twice.', ['src/config.ts']);
+  assert.equal(say.question, 'What must the warning say, and where does it go?');
+  assert.match(say.why, /src\/config\.ts:3: .*Warning: /, 'an existing message is cited');
+  assert.match(say.options[0], /file and line number\), on stderr/);
+  assert.equal(where.question, 'Which commands should show the warning?');
+
+  const setting = await behaviourQuestions(root, 'Let me set a default output format in the config instead of passing --json every time.', files);
+  assert.match(setting[0].question, /value it does not accept/);
+  assert.deepEqual(setting[0].evidence[0], { path: 'src/config.ts', line: 2, note: 'export function load(v: string) { if (!["a", "b"].includes(v)) throw new Error(`format must be one of a, b`);' });
+  assert.match(setting[1].question, /2 files read --json today/);
+
+  const [edit] = await behaviourQuestions(root, 'Let me fix a typo in the title of an order without re-creating it.', files);
+  assert.match(edit.why, /An? Order has id, title, status \(src\/order\.ts:1\)/);
+  assert.match(edit.options[0], /keeps its id .*; status is reset/);
+
+  assert.deepEqual(await behaviourQuestions(root, 'Speed up saveOrder', files), [], 'no trigger, no question');
 });
 
 test('spec_session batches: facts answered while added, answers and skips in one call', async t => {
