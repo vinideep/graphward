@@ -719,6 +719,35 @@ export function scriptWriteTargets(command: string): string[] | undefined {
   return targets.length ? [...new Set(targets.map(at))] : undefined;
 }
 
+/**
+ * Files a shell command probably writes, for the spec reminder only: a note, never a gate.
+ * The strict detectors above refuse any command they cannot fully account for, which is right
+ * when scoping a task. But agents wrap their edits in other commands: `head x; cat > f <<'EOF' …`
+ * then `npm run build && node --test`, or a python heredoc followed by `ls`. In round 6 of the
+ * 2026-12 spec benchmark an agent edited that way and never got the reminder. This reads each
+ * heredoc on its own, plus `sed -i`/`perl -pi`, `>`/`>>` redirects and `tee` in the rest.
+ */
+export function likelyShellWriteTargets(command: string): string[] {
+  const strict = inPlaceEditTargets(command) ?? scriptWriteTargets(command);
+  if (strict) return strict;
+  const unquote = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2");
+  const targets: string[] = [];
+  let rest = command;
+  for (const match of command.matchAll(/([^\n;&|]*<<-?\s*(['"]?)([A-Za-z_]\w*)\2[ \t]*)\n([\s\S]*?)\n\3[ \t]*(?=\n|$)/g)) {
+    targets.push(...(scriptWriteTargets(`${match[1].trim()}\n${match[4]}\n${match[3]}`) ?? []));
+    rest = rest.replace(match[0], "");
+  }
+  for (const line of rest.split("\n")) {
+    for (const part of topLevelParts(line) ?? [line]) targets.push(...(inPlaceEditTargets(part) ?? []));
+    // Quoted strings are matched first and skipped, so `echo "a > b"` names no file.
+    for (const match of line.matchAll(/'[^']*'|"[^"]*"|(?:^|[^<>&\w])\d?>>?\s*(?!&)("[^"]+"|'[^']+'|[^\s;&|<>()]+)|\btee\s+(?:-a\s+)?("[^"]+"|'[^']+'|[^\s;&|<>()]+)/g)) {
+      const file = match[1] ?? match[2];
+      if (file && !/^\/dev\//.test(unquote(file))) targets.push(unquote(file));
+    }
+  }
+  return [...new Set(targets)];
+}
+
 /** True when every segment of a shell command (pipelines and && / ; lists included) is read-only. */
 export function isReadOnlyShellCommand(command: string): boolean {
   const segments = splitShellSegments(command.trim());
@@ -1282,8 +1311,9 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   if (effect.kind === "shell") {
     // Agents also edit through the shell (python/sed/heredocs). In the 2026-12 spec benchmark one
     // skipped the questions that way, so a shell write to a source file gets the same reminder.
-    const writes = effect.command !== undefined ? inPlaceEditTargets(effect.command) ?? scriptWriteTargets(effect.command) : undefined;
-    const source = (writes ?? []).filter(file => isInsideProject(root, path.resolve(root, file)) && isSourceFile(path.relative(root, path.resolve(root, file)).replace(/\\/g, "/")));
+    // The loose reading is fine here: at worst it adds one note while a spec is pending.
+    const writes = effect.command !== undefined ? likelyShellWriteTargets(effect.command) : [];
+    const source = writes.filter(file => isInsideProject(root, path.resolve(root, file)) && isSourceFile(path.relative(root, path.resolve(root, file)).replace(/\\/g, "/")));
     const reminder = source.length ? await specReminder(root, input).catch(() => undefined) : undefined;
     return reminder ? context(reminder) : ALLOW;
   }

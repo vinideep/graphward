@@ -8,7 +8,7 @@ import test from 'node:test';
 import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { triageRequest, triageInstruction } from '../dist/aidlc/triage.js';
+import { triageRequest, triageInstruction, requestSignals } from '../dist/aidlc/triage.js';
 import { runHook, defaultConfigFile } from '../dist/hooks/index.js';
 
 const lane = prompt => triageRequest(prompt).lane;
@@ -196,4 +196,21 @@ test('a wish or "can you add…" later in a real request reaches the spec lane (
   assert.equal(lane('Rather than grep, can you explain how who-calls works?'), 'answer');
   assert.equal(lane('Thanks, that works. Could you add the same check to src/b.ts?'), 'direct');
   assert.equal(lane('I want to bump the version in package.json to 2.0.0'), 'direct');
+});
+
+test('questions that look like requests stay answers unless they also ask for the change (TKT-030)', () => {
+  const lane = prompt => triageRequest(prompt, [], { autoApproveConcrete: true, autoApproveAll: true, gateOff: true }).lane;
+  for (const question of [
+    'Is there a way to make gw sync follow symlinked folders?',
+    'Question about gw verify: does it read the affected test command from the config?',
+    'Clarification on the Stop hook timeout in the docs',
+    'gw status prints a stale brief. Why is the brief not refreshed by gw sync?',
+    'Moving GraphWard to a monorepo. Is there any sample setup for workspaces? Suggestions are welcome.',
+  ]) assert.equal(lane(question), 'answer', question);
+  // An explicit ask still wins: the question is how the request is framed.
+  assert.notEqual(lane('Is there a way to make gw sync follow symlinked folders? If not, please add one.'), 'answer');
+  // A strong defect blocks the question reading, so it is weighed as a defect report.
+  const crash = requestSignals('gw sync stopped. Why is it throwing a TypeError on an empty repository?');
+  assert.equal(crash.asksHowOrWhy, false);
+  assert.equal(crash.defect, 'strong');
 });

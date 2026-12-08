@@ -53,3 +53,5 @@
 | TKT-027 | ticket | Restructure triage around question, bug and capability signals | FEAT-012 | done | — | P0 |
 | FEAT-013 | feature | Re-measure the spec lane on real requests | EPIC-004 | done | approved | P0 |
 | TKT-028 | ticket | Re-run real requests with the plain-ask arm | FEAT-013 | done | — | P0 |
+| TKT-029 | ticket | Spec reminder for shell edits wrapped in other commands | FEAT-013 | done | — | P0 |
+| TKT-030 | ticket | Route questions that look like requests to the answer lane | FEAT-012 | done | — | P0 |

@@ -10,7 +10,7 @@ import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runHook, scriptWriteTargets, inPlaceEditTargets } from '../dist/hooks/index.js';
+import { runHook, scriptWriteTargets, inPlaceEditTargets, likelyShellWriteTargets } from '../dist/hooks/index.js';
 import { resolveSessionTask, proposeTask, observeUserPrompt, confirmationChallenge, promptSupportedKind } from '../dist/aidlc/task-contract.js';
 import { createConsolidatedRegistry } from '../dist/mcp/consolidated.js';
 
@@ -167,6 +167,18 @@ test('heredoc scripts expose only literal write targets', () => {
   assert.equal(scriptWriteTargets("python3 - <<'EOF'\nimport os\nos.remove('a')\nEOF"), undefined, 'deletes are not edits');
   assert.equal(scriptWriteTargets("python3 - <<'EOF'\nimport sys\nopen(sys.argv[1],'w').write('x')\nEOF"), undefined, 'dynamic paths are unknown');
   assert.equal(scriptWriteTargets("node <<'EOF'\nrequire('child_process').execSync('rm -rf x')\nEOF"), undefined);
+});
+
+test('the spec reminder reads edits wrapped in other commands (likelyShellWriteTargets)', () => {
+  // Both shapes come from round 6 of the spec benchmark (s7): the strict detectors see neither.
+  const wrappedPython = "python3 - <<'EOF'\np='src/config/index.ts'\ns=open(p).read()\nopen(p,'w').write(s)\nEOF\ncat package.json | grep build; ls test | head -3";
+  const wrappedCat = "head -12 test/a.test.mjs; cat > test/b.test.mjs <<'EOF'\nimport test from 'node:test';\nEOF\nnpm run build 2>&1 | tail -5 && node --test test/b.test.mjs 2>&1 | tail -15";
+  assert.equal(scriptWriteTargets(wrappedPython), undefined, 'the gate stays strict');
+  assert.deepEqual(likelyShellWriteTargets(wrappedPython), ['src/config/index.ts']);
+  assert.deepEqual(likelyShellWriteTargets(wrappedCat), ['test/b.test.mjs']);
+  assert.deepEqual(likelyShellWriteTargets("sed -i 's/a/b/;s/c/d/' src/x.ts && npm test"), ['src/x.ts']);
+  assert.deepEqual(likelyShellWriteTargets('echo hi >> src/a.ts; printf x | tee -a src/b.ts'), ['src/a.ts', 'src/b.ts']);
+  for (const quiet of ['echo "a > b" | grep x', 'npm run build 2>&1 | tail -5', 'node --test t.mjs > /dev/null 2>&1', 'grep -n foo src/a.ts | head']) assert.deepEqual(likelyShellWriteTargets(quiet), [], quiet);
 });
 
 test('a bug-fix request lets a python heredoc edit through with a scoped contract', async t => {

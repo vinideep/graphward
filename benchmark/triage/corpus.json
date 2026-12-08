@@ -29,7 +29,8 @@
    "prettier-20439",
    "bat-4080",
    "bat-4013",
-   "vite-24330"
+   "vite-24330",
+   "excalidraw-9371"
   ]
  },
  "items": [
@@ -2582,6 +2583,620 @@
    "source": "https://github.com/vitejs/vite/issues/24326",
    "lane": "direct",
    "prompt": "experimental.bundledDev: server.watcher excludes root, leaving non-module root assets undocumented/unwatched\n\nIn Vite `8.4.1`, when `experimental.bundledDev: true` is enabled, `createServer` excludes `root` from `server.watcher`: In standard dev mode, plugins and downstream frameworks (e.g., static asset copy plugins, template compilers, or mini-program frameworks) often rely on `server.watcher` to detect…",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23271",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "`tool.uv.environments` also acts as `required-environments`\n\nHi! I wanted to enforce some environments to always be satisfied for my project and initially I've added them to `required-environments environments`. And then I've noticed that removing `required-environments` still keeps environments required. Steps to reproduce: 1. `uv init .` 2. `uv add",
+   "source": "https://github.com/astral-sh/uv/issues/23271",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23268",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "uv pip compile --no-deps does not warn about invalid extras\n\nWhen using `uv pip compile` with `--no-deps`, uv does not emit a warning if a requested extra does not exist. I would expect uv to validate requested extras regardless of whether dependency resolution is disabled. **Without `--no-deps`:** **With `--no-deps`:** As shown above, the warning is missing",
+   "source": "https://github.com/astral-sh/uv/issues/23268",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23128",
+   "lane": "answer",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Strict `fork-strategy=fewest` - resolve to a single version for each package\n\nHi! Is there a way to configure `uv` to make `fork-strategy=fewest fewest` doesn't guarantee this by default. As a workaround I was using this to check for packages appearing multiple times `grep \"^name =\" uv.lock | sort | uniq -d` and `grep \"^name =\" uv.lock | sort | uniq -d | (! grep .)` when",
+   "source": "https://github.com/astral-sh/uv/issues/23128",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23105",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Shell script wrapping uv run?\n\nWhat's the correct solution if I want to be able to execute a command provided by a uv project from anywhere in the system? (without having to execute `uv run command` from within the project) For now I'm using a bash wrapper in my `~/bin` that just executes: `uv run --project",
+   "source": "https://github.com/astral-sh/uv/issues/23105",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23102",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Documentation: uv sync, editor-project?\n\nAt: Shouldn't `editor` be replaced with `project`? I can't see the connection between dependencies installed in the project environment and my editor Any Any _No response_",
+   "source": "https://github.com/astral-sh/uv/issues/23102",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23065",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Remove misleading note from uv documentation\n\nProbably the note in the uv documentation saying that a distroless image with an empty entrypoint works on Gitlab should be removed. As per Gitlab's documentation and issue #9361 a Docker image needs a shell. _No response_ _No response_",
+   "source": "https://github.com/astral-sh/uv/issues/23065",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23053",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "No paging in uv help?\n\nHi, I've noticed I get automatic paging with `uv help `, but no paging with `uv help`. Bug or feature? (or something wrong on my system? uv 0.13.6 on debian 13, $PAGER=less, paging works fine in other programs) Debian 13 (stable) 0.13.6",
+   "source": "https://github.com/astral-sh/uv/issues/23053",
+   "split": "tune"
+  },
+  {
+   "id": "uv-22957",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Does uv git dependencies support shadow fetch --depth=1\n\nThis is to avoid lengthy download for a big repo. macos uv 0.13.5",
+   "source": "https://github.com/astral-sh/uv/issues/22957",
+   "split": "tune"
+  },
+  {
+   "id": "uv-22913",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Is there a way to exclude musl support?\n\nMy `pyproject.toml` says: I want to say something like `platform_libc == 'glibc'`, to exclude `musl musl` (and I don't think `uv` can build them from source, because they are actually `go` binaries being distributed via PyPI, not Python projects) But does the feature I'm looking for actually exist?",
+   "source": "https://github.com/astral-sh/uv/issues/22913",
+   "split": "tune"
+  },
+  {
+   "id": "uv-22845",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Python 3.14 NLTK Installation Error on Windows 11\n\nHello uv Support Team, I am using Windows 11 and Python 3.14 in Visual Studio Code. When I try to install NLTK using pip, I get this error: error: externally-managed-environment The error says that my Python installation is managed by uv and should not be modified. Also, when I run my Python file, I",
+   "source": "https://github.com/astral-sh/uv/issues/22845",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3363",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "slop website (https://ripgrep.org) alert\n\nHi. You should be aware, there is a slopped-out website impersonating the project: I Googled \"ripgrep\" today and this was the third result. I would suggest filing a complaint with Google, Porkbun (the registrar), and Cloudflare (who appears to be hosting the site). The Helix editor is currently",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3363",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3323",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "please remove the \"$\" signs from README's code blocks\n\nHi, it would be nice to be able to actually use the \"copy code\" button provided by Github and just paste the installation commands on the terminal, but since you added an obsolete `$` sign before every command, it makes it useless, since it will copy everything and also put it in one line, making it",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3323",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3277",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Ripgrep config file doesn't work\n\nripgrep 15.1.0 Homebrew macOS 15.7.4 I've created a config file in `~/.ripgrep/rc` with the option `--smart-case` and I've set `$RIPGREP_CONFIG_PATH` to that path, but ripgrep is not picking it up. The `--smart-case` option is not being respected. Using the `--smart-case` option directly (`rg",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3277",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3120",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Empty matches are reported as occurring inside UTF-8 characters\n\n`zypper in rg`. (the same issue also occurs when manually building from the master branch). openSUSE Tumbleweed Basically empty regex's will match inside UTF-8 sequences, used together with the `--replace` option, you can then output invalid UTF-8, despite none of the input being invalid. This issue",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3120",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3030",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "--ignore-file fails to follow symlinks\n\nripgrep 14.1.1 features:+pcre2 simd(compile):+NEON simd(runtime):+NEON brew macos It seems that `--ignore-file=valid-symlink-to-file` generates a runtime error instead of loading the symlinked file: This is problematic for users trying to use dotfiles with something like stow which uses symlinks to",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3030",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-2958",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "ripgrep echos unescaped input to terminal, for filenames and regexes\n\n13.0.0 apt-get Debian ripgrep echos unescaped input to terminal, for filenames and regexes red=$'\\x1b[31m RED \\x1b[0;0m' rg pat \"$red\" # filename rg \"$red' # pattern I see red text It should probably be escaped, at least in the filename case I noticed this when testing a bunch of programs, as",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/2958",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-2935",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "surprising behavior of replacement using number capture groups when combined with multiple search patterns\n\nhomebrew macOS 14.7 ripgrep behavior when combining multiple patterns and replacement strings using numbered capture groups is very surprising. Run `rg -e '(foo)' -e '(bar)' -r '$1' -o` in a directory with files containing strings `foo` and `bar` Lines that contain `foo` get printed as `foo`, as",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/2935",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-2925",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Default thread heuristic no longer a good choice in Mac OSX Sequoia\n\nx86_64 ripgrep 14.1.1 Homebrew macOS 15.1 I upgraded from macOS 14.7 to 15.1 last night. Since then, I noticed ripgrep on my repo regressed from ~2s a search to ~10s From empirically testing, it appears that `--threads 3` provides the ideal behavior (my CPU has 14 cores) It looks like the current",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/2925",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-2915",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "faster exact path match\n\nHello, I'm developing a vscode extension and one of my user started to complain that in case of a large projects the loading takes a long time. `rg.exe` was mentioned so I started digging. The flow: - My extension looking for test executables files based on a pattern using the vscode API",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/2915",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-2911",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "ripgrep matching on and printing part of the URL in osc8 hyperlinked text\n\n; rg --version ripgrep 14.1.1 features:+pcre2 simd(compile):+NEON simd(runtime):+NEON PCRE2 10.43 is available (JIT is available) Homebrew macos When using ripgrep on text with osc8-style hyperlinks, rg seems to match on the URL itself and include the matched part of the URL in the outputted text.",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/2911",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-2819",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "ripgrep is slower than LTREP matching `[A-Z][A-Z]+`\n\nFrom source. NixOS 23.05 x86_64 ripgrep is slower than LTREP (a wrapper around my toy regex engine LTRE) when matching for `[A-Z][A-Z]+ [A-J][A-J]+` (takes 0.6s against enwik9) but becomes slower from `[A-K][A-K]+` onwards (takes 1.5s against enwik9). Download then unzip enwik9 from < ripgrep is",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/2819",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-2742",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Include regex syntax in man page\n\nRipgrep's manpage does not document its default regex syntax, instead redirecting to the regex crate's documentation. This makes offline use with non-trivial regexes impractical, as end-users do not necessarily have a local copy of the crate's doc.",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/2742",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-17572",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Node API SCSS support\n\n**Environments:** - Prettier Version: 3.5.3 - Running Prettier via: Node.js API - Runtime: Node.js v22.11.0 - Operating System: macOS - Prettier plugins (if any): none **Steps to reproduce:** formatting .scss files works fine via the CLI, like so: but attempting to do the same thing via node API",
+   "source": "https://github.com/prettier/prettier/issues/17572",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-17279",
+   "lane": "spec",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Can printWidth be enabled and disabled?\n\nCan printWidth be enabled and disabled? For example, enabledPrintWidth, I enable it when I want to use printWidth, and I disable it when I don't want to use printWidth. For more information about why you don't want to use printWidth, please refer to it - - The reasons are pretty much the same",
+   "source": "https://github.com/prettier/prettier/issues/17279",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-16573",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Incorrect formatting of bracketed properties in TypeScript classes with `--no-semi`\n\n**Prettier 3.3.3** Playground link **Input:** **Output:** **Expected output:** **Why?** Otherwise, the code will output a class lacking the `[dependencies]` and `[nodeStatus]` properties, and the `[dependents]` property will be set to `'ok'`. Which is clearly not the intent of the code.",
+   "source": "https://github.com/prettier/prettier/issues/16573",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-16506",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "\"?.\" formatting breaks JS code\n\n**Environments:** - Prettier Version: 3.3.3 - Running Prettier via: - Runtime: - Operating System: - Prettier plugins (if any): **Steps to reproduce:** **Expected behavior:** (stays the same) **Actual behavior:** This breaks the code!!! I've experienced this issue for 2 years already.",
+   "source": "https://github.com/prettier/prettier/issues/16506",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-16431",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "No way to use markdown in HTML files without prettier mangling it\n\n**Prettier 3.3.2** Playground link **Input:** **Output:** **Expected output:** **Why?** Because white space matters in markdown. Plugs in like can be used to create blocks of markdown inside one's templates. Ideally one could specify that it should not format text within ` ... ` tags at all, but",
+   "source": "https://github.com/prettier/prettier/issues/16431",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-16428",
+   "lane": "spec",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Format files with a plug-in using configuration only\n\n**Context** When we install a plugin, we'd like to be able to configure the plugin and launch the CLI without having to specify the plugin again. In the documentation, it seems that this is exclusive. - - **Environments:** - Prettier Version: 3.3.2 - Running Prettier via: CLI, CLI through npm",
+   "source": "https://github.com/prettier/prettier/issues/16428",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-15697",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Experimental ternaries enabled by default\n\n**Environments:** - Prettier Version: 3.1.0 - Running Prettier via: CLI - Runtime: Node v18.18.2 - Operating System: MacOS 14.1 (23B74) - Prettier plugins (if any): none **Steps to reproduce:** In project dir with v3.1.0 installed: with config (inside `package.json`): **Expected behavior:** No",
+   "source": "https://github.com/prettier/prettier/issues/15697",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-15669",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "\"Integrating with Linters\" documentation. Do these recommendations apply to VS Code?\n\nThis is a question about the Integrating with Linters article, in particular, the advice in the Notes section: Ever since I've read this, I've tried my best to follow the advice therein, but I can't figure out a way to do it with Visual Studio code—not without sacrificing the behavior I want, at",
+   "source": "https://github.com/prettier/prettier/issues/15669",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-15159",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Cannot read properties of undefined (reading 'languages') at standalone.mjs:22:1\n\n**Environments:** - Prettier Version: 3.0.0 - Running Prettier via: React API/Browser via prettier/standalone - Runtime: Node v18.16.0 - Operating System: macOs - Prettier plugins (if any): parser-babel **Steps to reproduce:** (\\S*)\\s([\\s\\S]*?) ' + lang + '\\n' + formattedCode + ' **Expected",
+   "source": "https://github.com/prettier/prettier/issues/15159",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-15090",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "When Semi configuration is disabled it continues adding semicolon when saving\n\nI have tried to disabled auto semicolon using many methods but prettier continues adding it on every line on javascript",
+   "source": "https://github.com/prettier/prettier/issues/15090",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-15088",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Should there be a breaking change warning about the automatic discoverability of plugins?\n\nWe have updated `@shopify/prettier-plugin-liquid` to be compatible with `prettier@3`. While doing a sanity check on one of my repos, I noticed I had to change the .prettierrc to include the following: This wasn't required in the previous version as this was automatically discovered. I believe this",
+   "source": "https://github.com/prettier/prettier/issues/15088",
+   "split": "tune"
+  },
+  {
+   "id": "prettier-14988",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Prettier is trying to access \"node-modules\", should be accessing \"node_modules\"\n\nRunning the VS Code Prettier plugin on Windows. Versions 9.15.0 and 9.16.0 are broken. 9.14.0 is the last working version for me. I don't use format on save, i just use ctrl+shift+f. When I hit my shortcut, nothing happens. If i use ctrl+shift+p and then type \"format document with\" and then select",
+   "source": "https://github.com/prettier/prettier/issues/14988",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9602",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Not working with Vite + React tempalte\n\nHi, I just rollout an app using vite with template react router. Simple right. Now I install excalidraw package and import it and there where it start throwing error. Can someone guide me how to fight with this.",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9602",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9497",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "No shareable link / Konnte keinen teilbaren Link erstellen Error\n\nHello everyone, I have installed the latest version of Excalidraw on the latest Docker setup, managed through Portainer. I am using Nginx Proxy Manager with a valid SSL certificate and have configured DMZ for access from the internet. When accessing Excalidraw from the internet and clicking the",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9497",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9492",
+   "lane": "spec",
+   "origin": "github-question-label",
+   "prompt": "Feature request: Monospacing toggle.\n\nHello, I love to use Excalidraw for anything and everything. One thing that I would love to be a feature which would be really nice when for example writing up binary is to be able to toggle monospacing for the text, just so it looks neat. While it is not the end of the world, it does look slightly",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9492",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9491",
+   "lane": "answer",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Using URL to store image instead of base64 encoding\n\nI use the excalidraw package inside of a Next-App and have implemented collaboration using Yjs. At the moment if my understanding is right when I send an image to excalidraw it stores it as a \"File\" and create an image element that have a FileId to the said \"File\". I'm afraid if I have too many",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9491",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9485",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Imported file size error \"File is too large. The maximum permitted size is 3MB.\"\n\n- Added several images and notes - On mac I screenshot+copy and image and paste into excalidraw - After that I keep getting this error pop-up (even after I deleted the file that's too large)",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9485",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9474",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Importing appState fails due to invalid JSON structure\n\nWhen trying to get a JSON into Excalidraw, the `appState` field is unexpectedly treated as a character array instead of a valid JSON object. This behavior causes the import process to fail or results in unexpected application behavior. exempla console.log",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9474",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9381",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "problem show library next 15\n\nwhen i use library my screen i like this. and i read other library issues and see must add style and when i add style nothing show on my screen. import \"@excalidraw/excalidraw/index.css\" @Mrazator",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9381",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9344",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Load initial drawing\n\nHello friends, I'm new to excalidraw and I'm trying to load a json that I got from a drawing, but I'm having difficulties, here's my code if anyone can help I appreciate it I can only load using update-scene ?> Excalidraw in browser window.EXCALIDRAW_ASSET_PATH = \" { \"imports\": { \"react\": \"",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9344",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9336",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Jitsi Meet, Excalidraw and Dark Mode\n\nI have integrated excalidraw with Jitsi and it works very well. Is it possible to set the dark mode? If so, I would like to understand how to have it by default",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9336",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9320",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "problem upgrade to 18 version and react 19\n\ni am migrating to excalidraw 18 and react 19 with next js 15 but library not load correctly and all style mixed up and not work. Is there any sample code or project doing this can introduce to me? i use 0.17.6 version with next 14 and react 18 before and work well in my project.",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9320",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9307",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "[BUG] Arrow Line editor not available\n\nHi everyone, I was trying to remove control points from one of my arrows. According to an issue this is possible using ctrl+ double click the arrow and/ or line. Upon investigation this is possible using a line. When I try this procedure on an arrow I am not able to enter the arrow edit interface",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9307",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-39737",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Cannot clone through SSH due to invalid .gitea_cron_health file\n\n28.1.0 Everytime I try to clone a repository, I'm getting the following: I tried deleting the file, but it is recreated with the same error. I checked the file with `bash -n` and `sh -n` and both reports an error on that file. I did manage to push & pull from the repository, this only occurs with",
+   "source": "https://github.com/go-gitea/gitea/issues/39737",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-38879",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Clarification re: GHSA-2wm4-vwp6-v7xc / CVE-2026-34966 / CVE-2026-59765\n\nn/a Apologies for misusing the Bug Report template here, unfortunately no Documentation Issue template or similar exists. CVE-2026-34966 is a CVE assigned by VulnCheck for go-gitea/gitea. It references GHSA-2wm4-vwp6-v7xc. This in turn only names CVE-2026-59765 as the CVE ID. CVE-2026-59765 does not",
+   "source": "https://github.com/go-gitea/gitea/issues/38879",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-37361",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "gogit\n\nhi, what is `gogit` in `gitea-1.26.0-gogit-windows-4.0-amd64.exe` or, to ask it another way, what is the difference between `gitea-1.26.0-gogit-windows-4.0-amd64.exe` and `gitea-1.26.0-windows-4.0-amd64.exe` ? regards, lacsaP. 1.26.0 Yes _No response_ _No response_ _No response_ _No response_ I",
+   "source": "https://github.com/go-gitea/gitea/issues/37361",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-37009",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "can't change cron config\n\nI use gitea for myself and deploy it on my laptop. I found gitea use cpu up to 200% every few minutes. I found \"Start actions schedule tasks\" was scheduled every minutes and \"Stop actions zombie tasks\" was scheduled every 5 minutes. I want to change this setting. I searched the document but can't",
+   "source": "https://github.com/go-gitea/gitea/issues/37009",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-37007",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Do labels `[.....]` in `app.ini` matter?\n\n1. Above came from gemini 2. Normally I prefer to keep custom changes at the bottom of the file 3. Does `[session]` matter? Or can I just add all these at the bottom of `app.ini`? 1.25.4 Yes _No response_ _No response_ _No response_ _No response_ docker None",
+   "source": "https://github.com/go-gitea/gitea/issues/37007",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-36326",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Unable to build gitea 1.25.3 to create Mageia packages\n\nHello, I'm trying to create a gitea Mageia package ( During the build process I get this: ` + cd gitea-1.25.3 + '[' 1 -eq 1 ']' + '[' 1 -eq 1 ']' + export 'TAGS=bindata pam sqlite sqlite_unlock_notify' + TAGS='bindata pam sqlite sqlite_unlock_notify' + export 'LDFLAGS=-X",
+   "source": "https://github.com/go-gitea/gitea/issues/36326",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-36146",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Shouldn't the source code of Gitea be hosted on a Gitea instance instead of Github?\n\nAs an alternative to Github, I understand that Gitea tries to provide similar services. Why its source code is not hosted on a Gitea instance and instead hosted on Github? _No response_",
+   "source": "https://github.com/go-gitea/gitea/issues/36146",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-36145",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Gitea Cloud/Interprise vs. Open source\n\nHi, is there any features in the Gitea Cloud/Interprise that is not included in the current open source implementation? _No response_",
+   "source": "https://github.com/go-gitea/gitea/issues/36145",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-35710",
+   "lane": "spec",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Prevent logging of IP addresses\n\nHey, I stumbled over the _fact_, that it seems not possible to prevent logging of full IP addresses in the logs. This an example log clip (w/ some redactions): … with this config: **Question**/_Request_: Is it possible _(= may it become possible)_ to prevent logging of full IP addresses? (Reason:",
+   "source": "https://github.com/go-gitea/gitea/issues/35710",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-35646",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "How to set up a GitHub mirror using an HTTP or SOCKS proxy\n\nHow to set up a GitHub mirror using an HTTP or SOCKS proxy? I made the following configuration in app.ini, but it doesn't seem to be working. [server] PROXY_ENABLE = true PROXY_URL = socks://192.168.1.1:1080 PROXY_HOSTS = *.github.com _No response_",
+   "source": "https://github.com/go-gitea/gitea/issues/35646",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-34567",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "pre-receive hook declined when pushing to a protected branch from actions\n\nI have my master branch protected, allowing to push a created user gitea-bot. When i do the push manually from terminal, it works perfectly. Also if i remove the branch protection, it works. But when the push is done in the actions, i receive this error: ! [remote rejected] master -> master",
+   "source": "https://github.com/go-gitea/gitea/issues/34567",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-34519",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Update from 1.22 to 1.23.7 in Synology Docker DSM6 - error \"...line 38...\"\n\nHow it looklike shown on But thread is closed without answer on \"How change entrypoint or cmd parameters?\" I have old (but working) DSM6 and Docker inside it. SSH access. But not clear how I can change CMD line and change And what I should do? Any real suggestion are welcome. 1.22 Yes _No response_",
+   "source": "https://github.com/go-gitea/gitea/issues/34519",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3268",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "How do I build man page from source?\n\nSo, I cloned `bat .assests/manual/bat.1.in` but the build process does not create `bat.1` man page? How do I build the man page? I looked at `.github/workflows/CICD.yml` and it looks like the following command: was supposed to do it, however, when I run this bat.1 is still missing.",
+   "source": "https://github.com/sharkdp/bat/issues/3268",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3228",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-question-label",
+   "prompt": "List of potential styles?\n\nThe documentation has many examples of style options, but theres no list. It would be nice if the documentation had a list to know what styles are available to enable or disable.",
+   "source": "https://github.com/sharkdp/bat/issues/3228",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3210",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Use Bat as pager for MySQL\n\nHi guys! I want to use Bat as a pager for mysql console. I specify the SQL language, and it kidna works, but it's not accurate. For example, if a cell in a query has a quote character (for example, a name D'Argtanan) it brokes up because there is no closing quote. Is there any language that works",
+   "source": "https://github.com/sharkdp/bat/issues/3210",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3109",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "How to use as a module ?\n\nHow can we use `bat` as a module and use it for colourful logging and terminal outputs from rust programs?",
+   "source": "https://github.com/sharkdp/bat/issues/3109",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3088",
+   "lane": "plan",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "Release Engineering\n\nAccording to stats, the last release of `bat` was downloaded over 300,000 times! :tada: Releases have been spaced out for a year, though. Can we create plan of action on this? Some projects do major version upgrades every 12 months, and very rapid updates for minor / patch upgrades. Can we commit to",
+   "source": "https://github.com/sharkdp/bat/issues/3088",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3065",
+   "lane": "answer",
+   "origin": "github-question-label",
+   "prompt": "Is there a way to run bat with -f  (similar to tail -f) to follow a file ?\n\nIs there a way to run bat with -f (similar to tail -f) to follow a file ?",
+   "source": "https://github.com/sharkdp/bat/issues/3065",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3053",
+   "lane": "direct",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-question-label",
+   "prompt": "bat as manpager\n\nThis is on Linux Mint Willma, with bat installed through homebrew. When I use the: MANPAGER=\"sh -c 'col -b | bat -p -l man'\" option as described in readme i get weird color codes like: 1mSYNOPSIS0m, but when I simply use MANPAGER=\"bat -p -l man\" everything works fine.",
+   "source": "https://github.com/sharkdp/bat/issues/3053",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3051",
+   "lane": "answer",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-question-label",
+   "prompt": "why bat can not enter edit mode?\n\nwhen I use sudo bat a.sh then enter v, I can not enter edit mode as help document described. my env variable is echo $VISUAL nano -m -$ echo $EDITOR nano -m -$ the status bar show the message as following: can not edit standard input (press enter) please help to see this problem, thanks a lot",
+   "source": "https://github.com/sharkdp/bat/issues/3051",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3013",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "bat (and less) output containing \"^G\" after clickable texts (ArchLinux-Alacritty)\n\nWhen I try to use `bat` or `less --raw-control-chars` flag of `less` but this brought another problem , in which some lines of the displayed file simply disappear, and when I scroll down and then up, these lines start to appear, but in place of others (it's difficult to explain, but it's like that)",
+   "source": "https://github.com/sharkdp/bat/issues/3013",
+   "split": "tune"
+  },
+  {
+   "id": "bat-2965",
+   "lane": "direct",
+   "origin": "github-question-label",
+   "prompt": "Using `batcat --pager \"less -R\" </path_to_file>` doesen't convert ANSI characters in Kali \n\n**What steps will reproduce the bug?** I'm executing the command: `batcat --pager \"less -R\" ` The output looks like this: I'm also tried to use \"less -R\" and the outputi is this: **How did you install bat?** `sudo apt install bat` **Operating system** **batcat version** `bat 0.24.0` **Evironment",
+   "source": "https://github.com/sharkdp/bat/issues/2965",
    "split": "tune"
   }
  ]

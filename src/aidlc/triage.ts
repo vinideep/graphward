@@ -86,8 +86,27 @@ function behaviourDetail(text: string): number {
 /** Asks how to do something, or whether today's behaviour is intended: an answer, not a change. */
 const ASKS_HOW_OR_WHY = /\bhow (?:do|can|could|should|would) (?:i|we|one)\b|\blet (?:me|us) know\b|\b(?:want|like|need|nice|good|great|helpful|useful) to (?:know|understand|learn|find out|see why|hear)\b|\byour (?:opinion|thoughts|view)\b|\bany (?:docs|documentation|examples?|guidance|pointers)\b|\bis (?:this|that|it) (?:by design|intended|intentional|expected|a bug|normal)\b|\bam i (?:missing|doing)\b|\bwhat(?:'s| is) the (?:best|right|recommended) way\b/i;
 
+/**
+ * Asks for help or information in ways that also look like a request: "Is there a way to…?",
+ * "This is a question about…", "Clarification on…", a sentence that starts with "why", "any sample
+ * code", "can someone help", "suggestions are welcome", "if my understanding is right". These count
+ * only without an explicit ask (EXPLICIT_ASK) or a strong defect, which win over them.
+ */
+const OPEN_QUESTION = new RegExp([
+  /\bis there (?:a|an|any) (?:\w+ )?(?:way|option|setting|flag|config\w*|method|command|equivalent)\b/.source,
+  /\b(?:this is|i have|quick|just) (?:a )?question\b|^question\b|\bquestions? (?:about|regarding|on|to)\b/.source,
+  /^clarification\b|\bclarif(?:y|ication) (?:re|on|about|regarding|of)\b/.source,
+  /(?:^|[.?!]\s+)why (?:is|are|does|do|did|isn'?t|aren'?t|doesn'?t|don'?t|its|it'?s|not)\b/.source,
+  /\bany (?:sample|example) (?:code|projects?|repos?|setups?)\b|\b(?:can|could) (?:someone|anyone|you) (?:please )?(?:guide|help|explain|point)\b|\bplease help\b/.source,
+  /\b(?:any )?(?:\w+ )?suggestions? (?:are|is) welcome\b|\bwhat (?:should|can) (?:i|we) do\b|\bwhat (?:i|we) should do\b|\bnot clear how\b/.source,
+  /\bif my understanding is (?:right|correct)\b|\bis my understanding\b/.source,
+].join("|"), "i");
+
+/** Asks outright for a change; wins over OPEN_QUESTION ("Is there a way to…? If not, please add one"). */
+const EXPLICIT_ASK = /\bfeature (?:request|suggestion)\b|\bplease (?:add|support|consider|allow|provide|implement)\b|\b(?:would|'d|will)(?: also| really)? be (?:so |very |really )?(?:nice|great|useful|helpful|handy)\b|\b(?:i|we)(?: would|'d) (?:love|like) (?:to (?:have|see)|it if|an?|support)\b/i;
+
 /** A change asked for as a question: "Can we get…?", "Is it possible to have…?", "Could you add…?". */
-const REQUEST_AS_QUESTION = /^(?:so,?\s+)?(?:can|could|would|will) (?:we|you|it|ripgrep|this|there be)\s+(?:please\s+)?(?:get|have|add|support|make|create|implement|provide|include|allow|let|offer|expose|show|be made)\b|^(?:is|would) it (?:be )?possible (?:to|for)\b|^(?:any chance|how about|what about) (?:of |to |adding |supporting |having )/i;
+const REQUEST_AS_QUESTION = /^(?:so,?\s+)?(?:can|could|would|will) (?:we|you|it|this|there be)\s+(?:please\s+)?(?:get|have|add|support|make|create|implement|provide|include|allow|let|offer|expose|show|be made)\b|^(?:is|would) it (?:be )?possible (?:to|for)\b|^(?:any chance|how about|what about) (?:of |to |adding |supporting |having )/i;
 
 /**
  * A request for a capability that does not exist yet, in the forms issue titles and chat requests
@@ -133,7 +152,7 @@ export interface RequestSignals {
 /** Reads the request signals from the user's words (the first sentence of a title weighs like the rest). */
 export function requestSignals(prompt: string): RequestSignals {
   const text = prompt.trim();
-  const asksHowOrWhy = ASKS_HOW_OR_WHY.test(text);
+  const asksHowOrWhy = ASKS_HOW_OR_WHY.test(text) || (OPEN_QUESTION.test(text) && !EXPLICIT_ASK.test(text) && !STRONG_DEFECT.test(text));
   // Issue titles often start with an area ("API: Expose…", "Actions: optional priority…"); the request follows it.
   const unprefixed = text.replace(/^[\w./@-]{1,25}(?: [\w./@-]{1,25})?:\s+/, "");
   const capability = !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));

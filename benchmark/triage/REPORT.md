@@ -81,4 +81,41 @@ Held-out misses (31): 22 are bug reports sent to the answer lane. Those are low 
 - 1 spec → direct: "Remove installation page", which is read as a removal chore.
 - 2 question → edit: "Consider honoring XDG_CONFIG_HOME…?" and "Adding non-builtin support for a new language". These are the whole question-target miss. With 7 held-out questions, a single miss is already 14%, so the corpus needs more questions before that target means much.
 
-Next: add question-shaped prompts and leading-verb feature titles to the **tune** half (not held-out), then re-measure. TKT-028 re-runs the real spec requests with this routing.
+Next: add question-shaped prompts and leading-verb feature titles to the **tune** half (not held-out), then re-measure. TKT-028 re-runs the real spec requests with this routing. (Questions: done in TKT-030 below.)
+
+## TKT-030: questions that look like requests (2026-12-08)
+
+The corpus had 13 questions, so one miss moved question → edit by 14 points. 67 question-labelled issues were added to the tune half (see README); 31 of them are questions.
+
+Changes in `src/aidlc/triage.ts`:
+- **`OPEN_QUESTION`:** phrasings that ask for help or information but also look like a request:
+  - "is there a way/option…";
+  - "this is a question about…", "clarification on…";
+  - a sentence that starts with "why is/does/its…";
+  - "any sample code", "can someone help", "suggestions are welcome", "what should I do";
+  - "if my understanding is right".
+
+  They count as a question only when the request has no explicit ask ("please add", "would be nice", "feature request") and no strong defect.
+- **`REQUEST_AS_QUESTION`:** it contained the literal word `ripgrep`, a corpus project, from TKT-027. It was removed. Held-out numbers are the same without it, and no rule names a project now.
+
+| Split | n | Accuracy | Spec recall | Fix → spec | Question → edit |
+|---|---|---|---|---|---|
+| tune, before (TKT-027 rules, with the new items) | 215 | 79% | 92% | 2% | 27% (10 of 37) |
+| **tune, TKT-030** | 215 | **81%** | 92% | 2% | **14% (5 of 37)** |
+| held-out, TKT-027 | 152 | 80% | 85% | 2% | 29% (2 of 7) |
+| held-out, TKT-030 | 152 | 80% | 85% | 2% | 29% (2 of 7) |
+
+All 11 spec-benchmark prompts still route to spec.
+
+The held-out half was measured once, after the change. As noted under TKT-027, its misses were seen before, so this is its second look after a change.
+
+**The question target (≤ 5%) is still missed on held-out.** Its two misses read as proposals: "Consider honoring XDG_CONFIG_HOME…" and "Is it possible to add support for a new language…". No new phrasing targets that shape, and held-out labels are not changed to move a number.
+
+Remaining tune misses:
+- two titles that start with a command verb ("Using…", "Update from 1.22…"), where a direct instruction keeps priority;
+- one issue that mentions the "Bug Report" template, which counts as a strong defect;
+- "can't change cron config", which has no general question wording;
+- an offer of a service.
+
+With 7 held-out questions, the target cannot be measured finely. A second frozen held-out set of questions, drawn from other repositories, would make it meaningful.
+

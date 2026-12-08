@@ -172,6 +172,10 @@ test('hooks record the user words and remind the first edit once when the questi
   await runHook('user-prompt-submit', root, { session_id: 's10', prompt: 'Add a `gw claims remove` command so I can delete claims I added by mistake.', cwd: root }, 'claude-code');
   const shell = await runHook('pre-tool-use', root, { session_id: 's10', tool_name: 'Bash', tool_input: { command: "python3 - <<'EOF'\np='src/claims.ts'\ns=open(p).read()\nopen(p,'w').write(s + '//')\nEOF" }, cwd: root }, 'claude-code');
   assert.match(shell.stdout, /no spec_session has been started/);
+  // Spec benchmark round 6 (s7): the same edit followed by read-only commands got no reminder.
+  await runHook('user-prompt-submit', root, { session_id: 's11', prompt: 'Add a `gw claims remove` command so I can delete claims I added by mistake.', cwd: root }, 'claude-code');
+  const wrapped = await runHook('pre-tool-use', root, { session_id: 's11', tool_name: 'Bash', tool_input: { command: "python3 - <<'EOF'\np='src/claims.ts'\ns=open(p).read()\nopen(p,'w').write(s + '//')\nEOF\ncat package.json | grep build; ls src" }, cwd: root }, 'claude-code');
+  assert.match(wrapped.stdout, /no spec_session has been started/);
 });
 
 test('asking without a spec session is sent back once, and the spec note carries the contract questions', async t => {

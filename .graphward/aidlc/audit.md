@@ -111,3 +111,10 @@ The maintainer asked to commit and run, which approves FEAT-013 and the 15-run s
 ## 2026-12-07 · TKT-028 done, FEAT-013 done
 
 Round 6 of the spec benchmark: s7–s11, one run per cell, on `55c4fd0`. Hidden tests passed: plain 38%, plain told to ask first 96% ($0.41, 7.4 min), GraphWard 96% ($0.32, 2.4 min). The s8 hidden test passed an extra folder argument that no requirement mentions. It was fixed, and the three s8 runs were re-graded from their kept folders. The harness can now prepare a checkout with no local `.claude/` when `AB_REINSTALL=1` is set.
+
+## 2026-12-08 · TKT-029 and TKT-030 done
+
+The maintainer asked to start both.
+- **TKT-029:** the spec reminder now reads shell edits wrapped in other commands, the s7 skip in round 6.
+- **TKT-030:** 67 question-labelled issues were added to the tune half. A new question signal took tune question → edit from 27% to 14%. Held-out is unchanged at 2 of 7, so that EPIC-004 target is still missed.
+- The project name `ripgrep` was removed from a TKT-027 rule.

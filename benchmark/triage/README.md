@@ -14,10 +14,11 @@ Triage runs with the options the prompt hook uses when the task gate is off, the
 
 ## Corpus
 
-`corpus.json` holds 300 labelled prompts:
+`corpus.json` holds 367 labelled prompts:
 
 - **264 real issues**, the 40 most recent per repository on 2026-12-07 from astral-sh/uv, BurntSushi/ripgrep, prettier/prettier, vitejs/vite, excalidraw/excalidraw, go-gitea/gitea and sharkdp/bat. Each prompt is the issue title plus up to about 300 characters of its body, with templates, code blocks and links stripped. `source` links each prompt to its issue. 16 issues were excluded (spam, duplicates, non-English, a release checklist); their IDs are listed under `excluded`.
 - **36 probe prompts** (`probe-*`), written on 2026-12-07 in common GitHub-issue phrasings using GraphWard's own vocabulary.
+- **67 question-labelled issues** (`origin: github-question-label`), added on 2026-12-08 to the **tune half only**, because the corpus had 13 questions. Each is one of the 12 most recent issues with a question or support label in six of the repositories above (vite has no such label), cleaned the same way. They were labelled before triage was run on them; 31 are questions and the rest are defects, requests or a plan, by the guide below. One non-English issue was excluded.
 
 None of these repositories or prompts was used to tune triage before the baseline. jrnl and GitHub CLI were left out because spec-benchmark scenarios s7–s11 came from them.
 
