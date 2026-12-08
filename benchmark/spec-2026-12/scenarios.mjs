@@ -893,7 +893,12 @@ const visualize = (root, env = {}) => {
   const base = { ...process.env, PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH };
   delete base.BROWSER; delete base.GW_BROWSER;
   const r = spawnSync(process.execPath, [CLI, 'visualize', '--open', root], { encoding: 'utf8', timeout: 60_000, env: { ...base, ...env } });
-  const opened = existsSync(path.join(root, 'opened.txt')) ? readFileSync(path.join(root, 'opened.txt'), 'utf8').trim() : '';
+  // A browser may be launched detached, so the recorder can finish after the CLI exits: wait up to 5s.
+  const file = path.join(root, 'opened.txt');
+  const until = Date.now() + 5000;
+  while (!existsSync(file) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  const opened = existsSync(file) ? readFileSync(file, 'utf8').trim() : '';
   return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), opened };
 };
 const dashboard = (root) => path.join(root, '.graphward', 'dashboard.html');

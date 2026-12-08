@@ -118,3 +118,12 @@ The maintainer asked to start both.
 - **TKT-029:** the spec reminder now reads shell edits wrapped in other commands, the s7 skip in round 6.
 - **TKT-030:** 67 question-labelled issues were added to the tune half. A new question signal took tune question → edit from 27% to 14%. Held-out is unchanged at 2 of 7, so that EPIC-004 target is still missed.
 - The project name `ripgrep` was removed from a TKT-027 rule.
+
+## 2026-12-08 · FEAT-014 approved, TKT-031 done
+
+The maintainer asked to start the grounded questions work, which approves FEAT-014.
+- Added `behaviourQuestions` to `src/spec/grounding.ts` (`86ab408`).
+- Spec round 7 ran on three fresh real requests (s12–s14), one run per cell. Hidden tests: plain + ask 100% ($0.33, 3.5 min), GraphWard 75% ($0.25, 1.6 min).
+- No measurable gain from the new questions: plain + ask asked equally grounded ones.
+- GraphWard missed s12 because triage routed it to the answer lane.
+- The s14 hidden test raced with detached browser launches. It was fixed and all six runs were re-graded.

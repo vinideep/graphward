@@ -47,7 +47,7 @@ Labels were set before triage was run on any of these prompts. Each item has one
 - Spec recall ≥ 85%: under-specified feature requests reach the spec lane.
 - Fix→spec ≤ 5%: defects and pinned-down changes are not told "do not edit files yet".
 - Question→edit ≤ 5%: questions are not sent to an edit lane.
-- All 11 spec-benchmark prompts (`benchmark/spec-2026-12/scenarios.mjs`) still route to spec.
+- The spec-benchmark prompts (`benchmark/spec-2026-12/scenarios.mjs`) route to spec. s12, added in spec round 7 as a held-out request, does not: it goes to the answer lane, a known miss to fix on the tune half.
 
 ## Limits
 

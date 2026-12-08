@@ -2,8 +2,8 @@
 
 ## Counters
 - next-epic: 5
-- next-feature: 14
-- next-ticket: 29
+- next-feature: 15
+- next-ticket: 32
 
 ## Status Rollup
 | ID | Type | Title | Parent | Status | Approval | Priority |
@@ -55,3 +55,5 @@
 | TKT-028 | ticket | Re-run real requests with the plain-ask arm | FEAT-013 | done | — | P0 |
 | TKT-029 | ticket | Spec reminder for shell edits wrapped in other commands | FEAT-013 | done | — | P0 |
 | TKT-030 | ticket | Route questions that look like requests to the answer lane | FEAT-012 | done | — | P0 |
+| FEAT-014 | feature | Grounded behaviour questions | EPIC-004 | done | approved | P1 |
+| TKT-031 | ticket | Behaviour questions and held-out round 7 | FEAT-014 | done | — | P1 |

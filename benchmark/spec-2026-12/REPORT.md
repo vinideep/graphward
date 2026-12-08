@@ -238,15 +238,63 @@ Round 4's s8 scores (0.13 for both arms) were probably lowered by the same probl
 
 The shared reference patch (`reference/all.patch`) no longer applies to `src/cli/app.ts` at HEAD, so `selfcheck` stops at the patch step. The base side was checked by hand for s8.
 
+## Round 7: grounded behaviour questions on fresh requests (n=1 per cell)
+
+Changes since round 6:
+- `behaviourQuestions` (`86ab408`). These questions ask:
+  - what a warning or refusal must say and where it goes, citing an existing message;
+  - which commands it reaches;
+  - what an invalid setting value does, citing an existing validation;
+  - which fields an edit keeps, listing the record type's fields.
+- Send-back sessions pass their retrieved files to these questions.
+- They were written from the requirements no arm reached in round 6 (s7, s9, s10). Testing them on s7–s11 would be testing on the data they were built from.
+
+Setup:
+- Three fresh real requests, s12–s14, chosen after the questions were written:
+  - jrnl#1694: show the config location and docs link after setup;
+  - cli/cli#3839: warn when a limit is not applied;
+  - cli/cli#858: a browser setting.
+- Selection rule: the most recent merged pull requests that close an enhancement issue and map onto a GraphWard command.
+- Disclosure: two of the three (s13, s14) are kinds the new questions target.
+- Each hidden test fails on the unchanged base and passed against a throwaway prototype.
+- Sonnet, one run per cell. Only GraphWard and plain + ask were run: round 6 showed plain without asking far behind.
+- Snapshot: `86ab408` with a fresh `gw update` install.
+
+| Scenario | Arm | Hidden tests | Questions | Cost | Minutes |
+|---|---|---|---|---|---|
+| s12 config location after setup | plain + ask | 1.00 | 3 | $0.49 | 3.9 |
+| | GraphWard | 0.25 | 0 | $0.19 | 1.8 |
+| s13 warn on an ignored `--budget` | plain + ask | 1.00 | 2 | $0.23 | 3.2 |
+| | GraphWard | 1.00 | 3 | $0.22 | 1.3 |
+| s14 browser setting for `visualize --open` | plain + ask | 1.00 | 4 | $0.27 | 3.5 |
+| | GraphWard | 1.00 | 4 | $0.34 | 1.6 |
+
+Means: plain + ask 100%, $0.33, 3.5 min; GraphWard 75%, $0.25, 1.6 min.
+
+What this shows:
+- **The new questions made no measurable difference.**
+  - In s13 GraphWard offered "What must the warning say, and where does it go?". The agent asked its own version instead.
+  - The question the agent did ask came from reading the code: `gw context` picks 2000–15000 for a zero budget, not 2000. The plain + ask agent found the same fact and asked the same question.
+  - In s14 none of the new questions fired, because the setting detector did not recognise "a browser option in the config".
+  - Both arms reached every requirement in s13 and s14, so on these requests plain + ask already asks code-grounded questions.
+- **GraphWard lost s12 to routing, not to questions.** Triage sent "Display location of config file and documentation after initial setup…" to the answer lane ("no change is clearly requested"). The agent built the change without asking and missed the exact wording (1 of 4). This is the first unseen-phrasing routing miss since TKT-027.
+- **Speed and cost hold.** GraphWard took 54% less time (1.6 against 3.5 minutes) and cost 24% less ($0.25 against $0.33), the same pattern as round 6.
+
+**A test fix during this round.**
+- The first s14 grade was 0 for plain + ask, although its implementation was correct and its own tests passed. It launched the browser detached and returned at once, and the hidden test read the recorder's file before the detached process had written it.
+- The test now waits up to 5 seconds for the recorder. It still fails on the unchanged base.
+- All six runs were re-graded from their kept folders. Only that run changed: 0 → 1.00.
+
 ## Next
 
-Done since the last list: the value-clash check (`bd14a7e`) and the "ask first" arm (round 6).
+Done since the last list:
+- spec-lane skips through Bash (TKT-029);
+- question routing on the tune half (TKT-030);
+- grounded behaviour questions (round 7, no measurable gain).
 
-- **Show what GraphWard adds over "ask first".** On s7–s11 it is time and cost, not accuracy. To claim more, either:
-  - run three runs per cell for GraphWard and plain + ask only, to see whether the tie holds; or
-  - find requirements that a grounded question reaches and a plain question does not (a value the code already uses, as in s11).
-- **The s7 message-content gap.** No arm asks what the warning must say (REQ-4, the line number). A contract question about what a new message or output must contain would cover it.
-- **Spec-lane skips.** Look into the s7 agent that skipped `spec_session` and edited through Bash, without adding an approval gate. Options: count Bash file writes as edits for the spec-lane reminder, or repeat the reminder once.
+- **Routing miss on s12.** A title-style request ("Display location of … after …") went to the answer lane. Add title-style feature requests to the tune half of `benchmark/triage/` and re-check held-out once.
+- **The accuracy edge over "ask first" is still not shown.** In rounds 6 and 7 the plain "ask" agent read the code and asked equally grounded questions. What GraphWard adds is time (about half) and cost (about a quarter less), without the user having to ask. Before building more question types, run three runs per cell on s7–s14 for both arms, to see whether any accuracy gap exists at all.
+- **The setting detector misses "an option in the config".** Not tuned on s14, which is held out.
+- **The s7 message-content gap** (REQ-4, the line number) is still open.
 - **Refresh `reference/all.patch`** so that `selfcheck` runs again.
-- **Routing:** the question → edit target (≤ 5%) is still missed. Add question-shaped prompts to the tune half of `benchmark/triage/`.
 - The grilling-skill arm, which needs a local copy of that skill.
