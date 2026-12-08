@@ -3,7 +3,7 @@
 ## Counters
 - next-epic: 5
 - next-feature: 15
-- next-ticket: 33
+- next-ticket: 34
 
 ## Status Rollup
 | ID | Type | Title | Parent | Status | Approval | Priority |
@@ -58,3 +58,4 @@
 | FEAT-014 | feature | Grounded behaviour questions | EPIC-004 | done | approved | P1 |
 | TKT-031 | ticket | Behaviour questions and held-out round 7 | FEAT-014 | done | — | P1 |
 | TKT-032 | ticket | Route issue titles that state the change | FEAT-012 | done | — | P0 |
+| TKT-033 | ticket | Three runs per cell on s7–s14 (spec round 8) | FEAT-014 | done | — | P1 |

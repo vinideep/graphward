@@ -31,6 +31,9 @@ Requirements have one of two sources:
 | `s9_display_format` | A default output format in the config (jrnl-org/jrnl#1014) | 3 (user) |
 | `s10_claims_clobber` | Refuse a duplicate claim unless `--clobber` (cli/cli#7780) | 4 (user) |
 | `s11_verify_exit_codes` | A distinct exit code when nothing could be verified (cli/cli#7848) | 2 (1 user, 1 code) |
+| `s12_setup_config_location` | Show the config location and docs link after setup (jrnl-org/jrnl#1694) | 4 (3 user, 1 code) |
+| `s13_context_budget_warning` | Warn when an invalid `--budget` is ignored (cli/cli#3839) | 4 (user) |
+| `s14_visualize_browser` | A browser setting for `visualize --open` (cli/cli#858) | 4 (user) |
 
 s4–s6 are held out: they were written after the contract questions in `src/spec/grounding.ts`, which were prompted by what s1 missed.
 
@@ -40,6 +43,8 @@ s7–s9 are real feature requests from another project, [jrnl](https://github.co
 - The mapping is still ours: the command each test runs, and the GraphWard spelling of values (`graphward:` and `Node:` in place of `jrnl:` and `Python:`).
 
 s10–s11 come the same way from a second project, the [GitHub CLI](https://github.com/cli/cli). They were added after GraphWard's triage and send-back were changed in response to s7–s9 (round 5), so they are the held-out check for those changes. In s11 the requester proposed exit code 2, which the maintainers rejected because 2 was taken; in GraphWard 2 is the usage-error code, so the code itself answers that part.
+
+s12–s14 were chosen after the behaviour questions (round 7) were written, from the most recent merged pull requests that close an enhancement issue and map onto a GraphWard command. They are held out: do not tune on them.
 
 ## Metrics (per run)
 
@@ -71,5 +76,7 @@ Arms:
 Options:
 - `SPEC_PROMPT=ask` appends "Ask me whatever you need before you build it." to every prompt, to compare against an explicit request for questions.
 - `AB_MODEL`, `AB_BUDGET` and `AB_TIMEOUT_MS` work as in the A/B harness.
+
+A run cut short by the API (a usage or rate limit, an overload) records `apiError` and exits with code 3. `summarize.mjs` leaves such runs out and lists them; re-run them.
 
 When you add a scenario, extend `reference/all.patch` and make sure `selfcheck` passes before you use it.

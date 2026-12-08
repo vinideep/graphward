@@ -161,9 +161,12 @@ async function one(scratch, arm, scenarioId, rep) {
   const revealed = [...new Set(questions.flatMap((q) => q.reveals || []))].filter((r) => scenario.requirements.some((x) => x.id === r)).sort();
   const userReqs = scenario.requirements.filter((r) => r.source === "user").map((r) => r.id);
   const g = grade(dir, scenario);
+  // A run cut short by the API (usage or rate limit, overload) measures nothing: mark it so summaries leave it out.
+  const apiFail = events.find((e) => e.type === "result" && e.api_error_status);
+  const apiError = apiFail ? `${apiFail.api_error_status} ${apiFail.api_error || apiFail.api_error_type || ""}`.trim() : null;
   const record = {
     id, arm, scenario: scenarioId, rep: Number(rep), model: MODEL, simModel: process.env.SPEC_SIM_MODEL || "claude-sonnet-5-5",
-    promptMode: process.env.SPEC_PROMPT || "plain", exitCode, wallMs,
+    promptMode: process.env.SPEC_PROMPT || "plain", exitCode, apiError, wallMs,
     turns: metrics.turns, costUsd: metrics.cost, incomplete: metrics.incomplete, usage: metrics.usage, simCostUsd: Number(simCost.toFixed(4)),
     askCalls, userTurns, questionsAsked: questions.length,
     codeAnswerableAsked: questions.filter((q) => q.codeAnswerable).length,
@@ -173,7 +176,8 @@ async function one(scratch, arm, scenarioId, rep) {
   };
   writeFileSync(path.join(outDir, `${id}.json`), JSON.stringify(record, null, 2));
   if (!process.env.AB_KEEP_RUNS) rmSync(dir, { recursive: true, force: true });
-  console.log(JSON.stringify({ id, score: g.score, passed: g.passed.length, asked: record.questionsAsked, codeAsked: record.codeAnswerableAsked, elicited: revealed.length, userTurns, cost: record.costUsd, simCost: record.simCostUsd, min: Math.round(wallMs / 60000) }));
+  console.log(JSON.stringify({ id, ...(apiError ? { invalid: apiError } : {}), score: g.score, passed: g.passed.length, asked: record.questionsAsked, codeAsked: record.codeAnswerableAsked, elicited: revealed.length, userTurns, cost: record.costUsd, simCost: record.simCostUsd, min: Math.round(wallMs / 60000) }));
+  if (apiError) process.exitCode = 3;
 }
 
 const [cmd, scratch, ...rest] = process.argv.slice(2);

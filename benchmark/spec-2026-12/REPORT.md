@@ -285,16 +285,62 @@ What this shows:
 - The test now waits up to 5 seconds for the recorder. It still fails on the unchanged base.
 - All six runs were re-graded from their kept folders. Only that run changed: 0 → 1.00.
 
+## Round 8: three runs per cell on s7–s14 (GraphWard against plain + ask)
+
+The question: is there any accuracy gap between GraphWard and plain Claude Code told "Ask me whatever you need before you build it", once each cell has three runs?
+
+Setup:
+- s7–s14, two arms, three runs per cell: 48 runs, Sonnet, simulated user on Sonnet.
+- Snapshot: `263f47c` (after TKT-032), fresh `gw update` install.
+- Reused first runs:
+  - plain + ask r1 for all eight scenarios, from rounds 6 and 7. Plain + ask does not depend on GraphWard's code; s14 r1 carries its round-7 re-grade.
+  - GraphWard r1 for s13 and s14, from round 7. Both routed to spec then and now.
+- New runs:
+  - GraphWard r1 was re-run for s7–s12, because its code changed since those runs (TKT-029 to TKT-032, behaviour questions).
+  - Runs r2 and r3 are new for every cell. Each scenario's new runs went five at a time, both arms in the same batch.
+- The first attempt hit the account's weekly usage limit partway through s9. The 28 runs it cut short were set aside and re-run after the reset.
+- The harness now flags such runs: `apiError` is recorded, the exit code is 3, and `summarize.mjs` leaves them out and lists them. Before, they were graded 0 and counted as failures.
+
+| Scenario | plain + ask: tests (r1, r2, r3) | GraphWard: tests (r1, r2, r3) | plain + ask: min, cost | GraphWard: min, cost |
+|---|---|---|---|---|
+| s7 duplicate config keys | 0.80, 1.00, 0.80 | 1.00, 1.00, 1.00 | 10.0, $0.48 | 5.9, $0.39 |
+| s8 diagnostic dump | 1.00, 1.00, 1.00 | 1.00, 1.00, 1.00 | 1.1, $0.24 | 2.0, $0.27 |
+| s9 default display format | 1.00, 1.00, 1.00 | 1.00, 1.00, 1.00 | 13.7, $0.55 | 3.5, $0.54 |
+| s10 refuse duplicate claim unless `--clobber` | 1.00, 0.75, 0.75 | 1.00, 1.00, 1.00 | 4.5, $0.27 | 2.6, $0.32 |
+| s11 exit code when nothing verified | 1.00, 1.00, 1.00 | 1.00, 1.00, 1.00 | 5.1, $0.30 | 2.8, $0.34 |
+| s12 config location after setup (held out) | 1.00, 1.00, 1.00 | 1.00, 1.00, 0.25 | 5.8, $0.39 | 2.9, $0.33 |
+| s13 warn on an ignored `--budget` (held out) | 1.00, 1.00, 1.00 | 1.00, 1.00, 1.00 | 3.3, $0.22 | 1.6, $0.23 |
+| s14 browser setting (held out) | 1.00, 1.00, 1.00 | 1.00, 1.00, 1.00 | 5.3, $0.30 | 2.2, $0.34 |
+
+| Arm | Runs | Hidden tests (mean) | Perfect runs | Questions | Cost | Minutes (mean) | Output tokens |
+|---|---|---|---|---|---|---|---|
+| plain + ask | 24 | 96.3% | 20 | 3.3 | $0.343 | 6.1 | 7,013 |
+| GraphWard | 24 | 96.9% | 23 | 4.0 | $0.346 | 2.9 | 8,241 |
+
+What this shows:
+- **There is no accuracy gap.** 96.3% against 96.9%, and both arms pass every test in most runs.
+- **Every miss in both arms is exact output wording.**
+  - Plain + ask missed the line number in the s7 warning (2 of 3 runs) and the `Changed CLM-0001` line in s10 (2 of 3 runs).
+  - GraphWard missed the wording of both s12 messages in one run (1 of 4 tests). It asked four questions, about which commands, the docs link and `--json`, but not what the messages should say. It then printed `Config <path>` and `Docs <url>`.
+- **GraphWard's two wins are on its own training data.** s7 and s10 are where the behaviour questions came from (round 7). On the held-out s12–s14, plain + ask was perfect in 9 of 9 runs and GraphWard in 8 of 9.
+- **GraphWard is about twice as fast: 2.9 against 6.1 minutes (52% less).**
+  - Model time is about one minute in both arms, so the gap is in tool time.
+  - Plain + ask ran the whole test suite in about 60% of its new runs. GraphWard never did, because its Stop hook runs only the affected tests.
+  - Caveat: the new runs went five at a time, which slows test runs for both arms alike.
+- **Cost is the same: $0.346 against $0.343.** The "about a quarter cheaper" figure from rounds 6–7 (n=1) does not hold at n=3. GraphWard asks more questions and writes about 18% more output tokens, which uses up what it saves on tools.
+
 ## Next
 
 Done since the last list:
-- spec-lane skips through Bash (TKT-029);
-- question routing on the tune half (TKT-030);
-- grounded behaviour questions (round 7, no measurable gain).
+- the s12 routing miss (TKT-032);
+- three runs per cell on s7–s14 (round 8): no accuracy gap with plain + ask.
 
-- ~~Routing miss on s12~~: fixed in TKT-032 (`benchmark/triage/REPORT.md`); s12 now routes to spec. Its round-7 GraphWard score was not re-run.
-- **The accuracy edge over "ask first" is still not shown.** In rounds 6 and 7 the plain "ask" agent read the code and asked equally grounded questions. What GraphWard adds is time (about half) and cost (about a quarter less), without the user having to ask. Before building more question types, run three runs per cell on s7–s14 for both arms, to see whether any accuracy gap exists at all.
+- **GraphWard's measured edge is time, not accuracy or cost.**
+  - 52% less time meets the ≥30% target.
+  - Cost is level with plain + ask. To beat it on cost too, trim what the spec lane adds: the extra questions and about 18% more output tokens.
+- **Exact output wording is the one requirement both arms miss.**
+  - A question like "what exactly should the new message say?", whenever a change adds user-visible output, could give a real accuracy edge.
+  - It must be judged on fresh, wording-heavy requests. s7 and s10 trained the behaviour questions, and s12–s14 have now been seen.
 - **The setting detector misses "an option in the config".** Not tuned on s14, which is held out.
-- **The s7 message-content gap** (REQ-4, the line number) is still open.
 - **Refresh `reference/all.patch`** so that `selfcheck` runs again.
 - The grilling-skill arm, which needs a local copy of that skill.

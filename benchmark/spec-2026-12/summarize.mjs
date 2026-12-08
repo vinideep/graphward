@@ -4,7 +4,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const dir = path.join(process.argv[2] || ".", "results");
-const runs = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(path.join(dir, f), "utf8")));
+const all = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(path.join(dir, f), "utf8")));
+// Runs the API cut short (usage or rate limit) measure nothing; leave them out and say so.
+const invalid = all.filter((r) => r.apiError);
+const runs = all.filter((r) => !r.apiError);
+if (invalid.length) console.log(`left out ${invalid.length} run(s) cut short by an API error: ${invalid.map((r) => `${r.id} (${r.apiError})`).join(", ")}\n`);
 // An "ask" run (SPEC_PROMPT=ask) is its own arm: plain Claude Code told to ask first.
 for (const r of runs) if (r.promptMode && r.promptMode !== "plain") r.arm = `${r.arm}+${r.promptMode}`;
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);

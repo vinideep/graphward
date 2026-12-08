@@ -136,3 +136,10 @@ The maintainer asked to fix the s12 routing miss from round 7.
 - Held-out: accuracy 80% → 81%, spec recall 85% → 88%, fix→spec 2%, no new misses. All 14 spec-benchmark prompts route to spec.
 - Tests: 126 pass across the 11 triage and routing test files.
 - `npm run build` updated `dist/`, which ~/personal/AI/algo-trading's hooks load directly.
+
+## 2026-12-09 · TKT-033 done
+
+The maintainer asked for three runs per cell on s7–s14 (GraphWard against plain + ask), resumed after the weekly usage limit reset.
+- Hidden tests: plain + ask 96.3%, GraphWard 96.9%. No accuracy gap; every miss is exact output wording.
+- GraphWard took 52% less time (2.9 against 6.1 minutes); cost is level ($0.346 against $0.343).
+- The harness now flags runs cut short by an API error (`apiError`, exit 3) and the summary leaves them out.
