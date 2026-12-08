@@ -3,7 +3,7 @@
 ## Counters
 - next-epic: 5
 - next-feature: 15
-- next-ticket: 32
+- next-ticket: 33
 
 ## Status Rollup
 | ID | Type | Title | Parent | Status | Approval | Priority |
@@ -57,3 +57,4 @@
 | TKT-030 | ticket | Route questions that look like requests to the answer lane | FEAT-012 | done | — | P0 |
 | FEAT-014 | feature | Grounded behaviour questions | EPIC-004 | done | approved | P1 |
 | TKT-031 | ticket | Behaviour questions and held-out round 7 | FEAT-014 | done | — | P1 |
+| TKT-032 | ticket | Route issue titles that state the change | FEAT-012 | done | — | P0 |

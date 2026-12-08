@@ -119,3 +119,31 @@ Remaining tune misses:
 
 With 7 held-out questions, the target cannot be measured finely. A second frozen held-out set of questions, drawn from other repositories, would make it meaningful.
 
+
+## TKT-032: issue titles that state the change (2026-12-08)
+
+Spec benchmark round 7 found a routing miss on a held-out request: "Display location of config file and documentation after initial setup… It would help new users if setup said…" (s12, jrnl#1694) went to the answer lane, so GraphWard built it without asking. Four held-out misses had the same shape: a title that opens with a plain verb ("Offer…", "Show…", "Parallelise…", "Resolve…"). The tune half had none, so 68 enhancement-labelled issues were added to it (see README). 26 of them were misrouted, 14 of those to the answer lane.
+
+Changes in `CAPABILITY_REQUEST` (`src/aidlc/triage.ts`):
+- **More change verbs** that open a request: scrub, strip, redact, mask, highlight, offer, auto-detect, preserve, reuse, treat, persist, hide. Read verbs (show, list, display, print) stay out, and so do include, limit, detect, follow, remember and share. In chat these ask to see something or set terms for the answer ("Include the test files in your answer").
+- **"<thing> should <do>" in the opening clause** of the title, unless:
+  - the line is a question;
+  - it starts with a question word;
+  - the verb is work, crash, fail, panic, error, throw or happen (defect phrasings).
+- **A named new option:** "A `--x` option/flag/setting/command to…".
+- **"would help"** as a wish, unless it is "would help (me) to know/understand/see/find…", which asks for information.
+- The wish pattern "show/tell me…" no longer fires before who/what/where/which/how/why/all/the. Before this, "Show me who calls loadGwConfig" went to the spec lane (a pre-existing miss, found while probing).
+
+| Split | n | Accuracy | Spec recall | Fix → spec | Question → edit |
+|---|---|---|---|---|---|
+| tune, before (TKT-030 rules, with the new items) | 283 | 76% | 72% | 3% | 14% |
+| **tune, TKT-032** | 283 | **78%** | **78%** | 3% | 14% |
+| held-out, TKT-030 | 152 | 80% | 85% | 2% | 29% |
+| **held-out, TKT-032** | 152 | **81%** | **88%** | 2% | 29% |
+
+- Tune: 6 misses fixed, none new.
+- Held-out: 2 misses fixed ("Offer ML-DSA when registering passkeys", "Extensionless `README` should not be inferred as Markdown"), none new.
+- All 14 spec-benchmark prompts route to spec, s12 included.
+- `run.mjs` prints the held-out row on every run, so held-out was seen again after a last narrowing step. That step only moved the "should" clause so it cannot cross a comma or semicolon, to keep a defect test passing. Its numbers did not change.
+
+Remaining new-batch misses on the tune half are mostly noun-phrase titles with no verb ("Css font imports in manifest.json", "Rich text paste into markdown", "AI code review feature"). Reading those as requests would also catch statements and questions, so they were left.

@@ -292,7 +292,7 @@ Done since the last list:
 - question routing on the tune half (TKT-030);
 - grounded behaviour questions (round 7, no measurable gain).
 
-- **Routing miss on s12.** A title-style request ("Display location of … after …") went to the answer lane. Add title-style feature requests to the tune half of `benchmark/triage/` and re-check held-out once.
+- ~~Routing miss on s12~~: fixed in TKT-032 (`benchmark/triage/REPORT.md`); s12 now routes to spec. Its round-7 GraphWard score was not re-run.
 - **The accuracy edge over "ask first" is still not shown.** In rounds 6 and 7 the plain "ask" agent read the code and asked equally grounded questions. What GraphWard adds is time (about half) and cost (about a quarter less), without the user having to ask. Before building more question types, run three runs per cell on s7–s14 for both arms, to see whether any accuracy gap exists at all.
 - **The setting detector misses "an option in the config".** Not tuned on s14, which is held out.
 - **The s7 message-content gap** (REQ-4, the line number) is still open.

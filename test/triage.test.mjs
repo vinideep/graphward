@@ -214,3 +214,21 @@ test('questions that look like requests stay answers unless they also ask for th
   assert.equal(crash.asksHowOrWhy, false);
   assert.equal(crash.defect, 'strong');
 });
+
+test('issue titles that state the change reach the spec lane; chat reads and questions do not (TKT-032)', () => {
+  const lane = prompt => triageRequest(prompt, [], { autoApproveConcrete: true, autoApproveAll: true, gateOff: true }).lane;
+  for (const request of [
+    // Spec benchmark s12 (jrnl#1694): a title plus "it would help…".
+    'Display location of config file and documentation after initial setup. When I first ran `graphward setup` it created a configuration file, but nothing told me where it was. It would help new users if setup said where the configuration was created.',
+    'Scrub home directory paths from gw context output',
+    'The stale-graph warning should name the files that changed',
+    'A `--since` option to limit gw verify to recent commits',
+  ]) assert.equal(lane(request), 'spec', request);
+  for (const read of [
+    'What should the default budget be?',
+    'Show me who calls loadGwConfig',
+    'Include the test files in your answer',
+    'Detect which tests cover src/cli/app.ts',
+    'It would help to know which file defines triageRequest',
+  ]) assert.equal(lane(read), 'answer', read);
+});

@@ -117,7 +117,7 @@ const REQUEST_AS_QUESTION = /^(?:so,?\s+)?(?:can|could|would|will) (?:we|you|it|
 const CAPABILITY_REQUEST = new RegExp([
   /^\[?(?:feature(?: request| suggestion)?|proposal|request|rfc|enhancement|idea|feat)\]?\s*[:\-–]/.source,
   /^(?:please\s+)?(?:add|create|build|implement|introduce|write|generate|support|allow|let|enable|expose|extend|provide|configure|parallel[iz]e|honou?r|respect|warn|notify|send|reload|indicate|manage|align|accept|avoid|prevent)\s/.source,
-  /(?:^|[.!?;]\s+)(?:please\s+)?(?:warn|notify|tell|let|allow|show|ask|prompt)\s+(?:me|us|users?|the user|people)\b(?! know\b)/.source,
+  /(?:^|[.!?;]\s+)(?:please\s+)?(?:warn|notify|tell|let|allow|show|ask|prompt)\s+(?:me|us|users?|the user|people)\b(?! know\b)(?!\s+(?:who|what|where|which|how|why|all|the|a list|everything)\b)/.source,
   /^make\b[^.?!]{1,60}\b(?:configurable|optional|customi[sz]able|possible|available|work with)\b/.source,
   /^(?:an? )?(?:option|ability|way|setting|flag|mode|support) (?:to|for)\b/.source,
   /\b(?:would|'d|will)(?: also| really| definitely)? be (?:so |very |really )?(?:nice|great|good|useful|helpful|handy|cool)\b|\bwould be (?:more |much more )?(?:logical|preferable|consistent|intuitive|convenient)\b|\b(?:i|we)(?: would|'d) love\b/.source,
@@ -126,6 +126,13 @@ const CAPABILITY_REQUEST = new RegExp([
   /\b(?:there is|there's|has|have) no (?:way|option|setting|support|ability)\b|\bno way to\b|\b(?:does ?n[o']t|do not|don'?t|cannot|can'?t) (?:yet )?support\b|\bnot (?:yet )?supported\b|\b(?:can ?not|can'?t) be (?:configured|disabled|changed|customi[sz]ed|turned off)\b/.source,
   /\b(?:should|could|would) (?:also |optionally |now )?(?:support|allow|offer|provide|accept|warn|notify|let|be able to|have an? (?:option|way|setting|flag)|return|print|default to|include|check|detect|validate)\b/.source,
   /\b(?:a|an|the) (?:way|option|ability|setting) to\b|\bsupport for\b|\badd(?:ing)? support\b|\bmake (?:it|this|them) (?:configurable|optional|possible)\b|\bconfigurable\b/.source,
+  // Issue titles that state the change (TKT-032): more change verbs ("Scrub…", "Highlight…", "Auto-detect…"),
+  // "<thing> should <do>" in the title line, and a named new option ("A `--x` option to…"). Read verbs
+  // (show, list, display, print) stay out: in chat they ask to see something.
+  /^(?:please\s+)?(?:scrub|strip|redact|mask|highlight|offer|auto-?detect|preserve|reuse|treat|persist|hide)\s/.source,
+  /^(?![^\n]*\?)(?!(?:what|where|when|which|who|whom|why|how|should|shall|is|are|can|could|do|does|did|would|will)\b)[^.?!;,\n]{2,80}?\bshould (?:not |only |just |also |always |never )?(?:be )?(?!work\b|working\b|crash|fail|panic|error|throw|happen)[a-z]{3,}/.source,
+  /^(?:an? |the )?(?:[^\s.?!]+ ){1,3}(?:option|flag|setting|mode|subcommand|command) (?:to|for|that)\b/.source,
+  /\bwould (?:really |greatly |also |definitely )?help\b(?! (?:me |us )?(?:to )?(?:know|understand|see|find|figure|learn|decide)\b)/.source,
   /^(?:when|whenever|if|once|after|before)\b[^,.;]{3,},\s*(?:please\s+)?(?:warn|add|show|print|log|let|allow|support|send|notify|ask|prompt|skip|use|create|make|display|offer|fail|exit|refuse|stop|return|emit|raise|report|keep|retry|include|offer)\b/.source,
 ].join("|"), "i");
 

@@ -127,3 +127,12 @@ The maintainer asked to start the grounded questions work, which approves FEAT-0
 - No measurable gain from the new questions: plain + ask asked equally grounded ones.
 - GraphWard missed s12 because triage routed it to the answer lane.
 - The s14 hidden test raced with detached browser launches. It was fixed and all six runs were re-graded.
+
+## 2026-12-08 · TKT-032 done
+
+The maintainer asked to fix the s12 routing miss from round 7.
+- 68 enhancement-labelled issues were added to the triage tune half.
+- `CAPABILITY_REQUEST` now reads more change verbs, "<thing> should <do>" titles, named new options and "would help". Chat reads and questions are guarded.
+- Held-out: accuracy 80% → 81%, spec recall 85% → 88%, fix→spec 2%, no new misses. All 14 spec-benchmark prompts route to spec.
+- Tests: 126 pass across the 11 triage and routing test files.
+- `npm run build` updated `dist/`, which ~/personal/AI/algo-trading's hooks load directly.
