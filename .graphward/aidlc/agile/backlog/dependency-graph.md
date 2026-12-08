@@ -20,3 +20,22 @@ Initial immutable snapshot and pre-edit verification precede all product edits. 
 ## FEAT-007 confirmed Phase 2
 
 FEAT-006 local measurement foundation -> source-verified knowledge repair and baseline verification -> TKT-014/TKT-015 -> TKT-016 final integration, independent review and deterministic validation. TKT-014 renderer work has disjoint ownership from core routing/hooks; the named graphward agent owns integration. Phase 3 and later units are outside this confirmed task.
+
+## EPIC-003 sequential handoff correctness
+
+```text
+FEAT-008 → FEAT-009 → FEAT-010 → FEAT-011
+TKT-017 → TKT-018 → TKT-019 → TKT-020 → (TKT-021, TKT-022) → TKT-023 → TKT-024
+```
+
+Parked 2026-12-07. Only TKT-025 (FEAT-009, portable handoff packet) stays open, with no dependencies.
+
+## EPIC-004 route real requests
+
+```text
+FEAT-012 → FEAT-013
+TKT-026 → TKT-027 → TKT-028
+TKT-025 (independent)
+```
+
+The held-out corpus (TKT-026) is frozen before any triage change. TKT-028 spends tokens, so it runs only after the routing change is built.

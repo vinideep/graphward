@@ -1,9 +1,9 @@
 # Backlog Index
 
 ## Counters
-- next-epic: 3
-- next-feature: 8
-- next-ticket: 17
+- next-epic: 5
+- next-feature: 14
+- next-ticket: 29
 
 ## Status Rollup
 | ID | Type | Title | Parent | Status | Approval | Priority |
@@ -33,3 +33,25 @@
 | TKT-014 | ticket | Concise mode, intent and rendering | FEAT-007 | done | — | P0 |
 | TKT-015 | ticket | Authority boundaries and session hooks | FEAT-007 | done | — | P0 |
 | TKT-016 | ticket | Integrated validation and scoped sync | FEAT-007 | done | — | P0 |
+| EPIC-003 | epic | Sequential handoff correctness | — | parked | — | P3 |
+| FEAT-008 | feature | Measure sequential handoff correctness | EPIC-003 | parked | — | P0 |
+| TKT-017 | ticket | Freeze the handoff protocol and scoring | FEAT-008 | parked | — | P0 |
+| TKT-018 | ticket | Run and diagnose the baseline | FEAT-008 | parked | — | P0 |
+| FEAT-009 | feature | Carry decisions and verification across clones | EPIC-003 | proposed | pending | P2 |
+| TKT-019 | ticket | Design the handoff record and compatibility rules | FEAT-009 | parked | — | P0 |
+| TKT-020 | ticket | Verify portable handoffs across clones | FEAT-009 | parked | — | P0 |
+| TKT-025 | ticket | Make the session handoff travel with the branch | FEAT-009 | todo | — | P2 |
+| FEAT-010 | feature | Compare specialist tools and qualify the pilot hosts | EPIC-003 | parked | — | P1 |
+| TKT-021 | ticket | Measure discovery precision and context cost | FEAT-010 | parked | — | P1 |
+| TKT-022 | ticket | Verify installed pilot workflows | FEAT-010 | parked | — | P1 |
+| FEAT-011 | feature | Independently reproduce the handoff result | EPIC-003 | parked | — | P1 |
+| TKT-023 | ticket | Prepare the independent reproduction package | FEAT-011 | parked | — | P1 |
+| TKT-024 | ticket | Score and report the independent study | FEAT-011 | parked | — | P1 |
+| EPIC-004 | epic | Route real requests to the right lane | — | in-progress | — | P0 |
+| FEAT-012 | feature | Routing that holds on unseen phrasings | EPIC-004 | done | approved | P0 |
+| TKT-026 | ticket | Build the labelled routing corpus and check | FEAT-012 | done | — | P0 |
+| TKT-027 | ticket | Restructure triage around question, bug and capability signals | FEAT-012 | done | — | P0 |
+| FEAT-013 | feature | Re-measure the spec lane on real requests | EPIC-004 | done | approved | P0 |
+| TKT-028 | ticket | Re-run real requests with the plain-ask arm | FEAT-013 | done | — | P0 |
+| TKT-029 | ticket | Spec reminder for shell edits wrapped in other commands | FEAT-013 | done | — | P0 |
+| TKT-030 | ticket | Route questions that look like requests to the answer lane | FEAT-012 | done | — | P0 |

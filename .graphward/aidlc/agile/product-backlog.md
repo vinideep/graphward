@@ -51,3 +51,11 @@ All F01-F45 in reports/ai-ide-audit-2026-10-26/findings.json are requested and a
 All45audited corrections applied as81owned product paths after frozen candidate validation. Candidate and original-root full suites658/658; integration16/16; replay36/36; deterministic validation and Construction exit pass.37affected canonical artifacts synchronized,152citations and603claims verified, freshness Proceed. Exact evidence/limits: `.graphward/reports/repairs-2026-10-26/DELIVERY.md`. Existing installedmanifest1.3.1/1.3.3drift and desktop MCP reconnect remain activation work; no native/remote/outcome claim.
 
 AI-DLC: Construction -> Local repairs verified and synchronized -> Complete locally
+
+## EPIC-003 · Sequential handoff correctness
+
+Parked 2026-12-07. The baseline is already known (the handoff packet is gitignored), most tickets need participants who do not exist, and the epic does not move the product goal. Only TKT-025 (portable handoff packet, FEAT-009, P2) stays open.
+
+## EPIC-004 · Route real requests to the right lane
+
+P0 and first in line. Triage routed 17 of 36 unseen phrasings as expected. 15 of 24 under-specified feature requests never reached the spec lane, and 3 of 6 fixes or chores were told not to edit yet. FEAT-012 builds a held-out corpus and restructures triage. FEAT-013 re-measures the spec lane on real requests with a plain-ask arm.

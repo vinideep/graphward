@@ -104,3 +104,11 @@ User approved all45 findings under native task e5ad3bc6-7e7f-4a7e-96ff-3ba5d95dd
 All45audited corrections applied as81owned product paths after frozen candidate validation. Candidate and original-root full suites658/658; integration16/16; replay36/36; deterministic validation and Construction exit pass.37affected canonical artifacts synchronized,152citations and603claims verified, freshness Proceed. Exact evidence/limits: `.graphward/reports/repairs-2026-10-26/DELIVERY.md`. Existing installedmanifest1.3.1/1.3.3drift and desktop MCP reconnect remain activation work; no native/remote/outcome claim.
 
 AI-DLC: Construction -> Local repairs verified and synchronized -> Complete locally
+
+## EPIC-003 · Sequential handoff correctness
+
+Parked 2026-12-07. Only TKT-025 under FEAT-009 remains, as a P2 standalone change.
+
+## EPIC-004 · Route real requests to the right lane
+
+TKT-026 builds a labelled corpus, freezes its held-out half and records the current triage baseline with no tokens spent. TKT-027 restructures triage against that corpus. TKT-028 then re-runs the real spec requests s7–s11 with a plain-ask arm (15 runs).

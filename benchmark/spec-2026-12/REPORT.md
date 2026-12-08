@@ -185,9 +185,68 @@ s10–s11 are real requests from [GitHub CLI](https://github.com/cli/cli), unsee
 - **s10:** the send-back worked as intended. The agent's first AskUserQuestion was turned into a session, the user's answers named `--clobber`, the refusal text and the `Changed <id>` line, and every hidden test passed. Plain Claude Code asked nothing, built a `--yes` flag, and passed one test of four.
 - **s11:** the request proposed exit code 2. The GraphWard agent said the request was clear and used 2, which this CLI already uses for usage errors, so both tests failed. Plain Claude Code happened to ask a question, and the answer revealed the required code (8). GraphWard's contract questions do not yet check a value the request proposes against the codes and names the code already uses.
 
+## Round 6: new routing and a plain "ask first" arm (n=1 per cell)
+
+Changes since round 5:
+- The routing restructure (TKT-027, `55c4fd0`).
+- The value-clash check (`bd14a7e`).
+- A third arm: plain Claude Code with "Ask me whatever you need before you build it." added to the request (`SPEC_PROMPT=ask`). It separates "asks at all" from "asks the right questions".
+
+Setup:
+- Sonnet, one run per cell, on s7–s11. The snapshot is built from `55c4fd0` with a fresh `gw update` install (`AB_REINSTALL=1`), task gate off.
+- Triage sends all five requests to the spec lane, which round 4 missed for s8 and s9.
+
+| Scenario | Arm | Hidden tests | Questions | `spec_session` calls | Cost | Minutes |
+|---|---|---|---|---|---|---|
+| s7 warn about duplicate config keys | plain | 0.80 | 0 | — | $0.13 | 0.7 |
+| | plain + ask | 0.80 | 3 | — | $0.74 | 13.8 |
+| | GraphWard | 0.80 | 0 | 0 | $0.14 | 1.7 |
+| s8 `--diagnostic` dump | plain | 0.20 | 0 | — | $0.32 | 1.5 |
+| | plain + ask | 1.00 | 4 | — | $0.24 | 1.0 |
+| | GraphWard | 1.00 | 5 | 4 | $0.26 | 1.6 |
+| s9 default output format in the config | plain | 0.67 | 0 | — | $0.42 | 7.8 |
+| | plain + ask | 1.00 | 3 | — | $0.50 | 13.8 |
+| | GraphWard | 1.00 | 3 | 4 | $0.55 | 3.9 |
+| s10 `claims add` overwrite with `--clobber` | plain | 0.25 | 0 | — | $0.25 | 0.8 |
+| | plain + ask | 1.00 | 4 | — | $0.26 | 1.0 |
+| | GraphWard | 1.00 | 4 | 4 | $0.31 | 2.5 |
+| s11 distinct exit code when nothing was verified | plain | 0.00 | 0 | — | $0.31 | 7.6 |
+| | plain + ask | 1.00 | 2 | — | $0.30 | 7.6 |
+| | GraphWard | 1.00 | 4 | 4 | $0.34 | 2.4 |
+
+Means over the five requests (cost is the agent's own and excludes the simulated user):
+
+| Arm | Hidden tests | Questions | Cost | Output tokens | Minutes |
+|---|---|---|---|---|---|
+| plain | 38% | 0.0 | $0.29 | 5,468 | 3.7 |
+| plain + ask | **96%** | 3.2 | $0.41 | 6,295 | 7.4 |
+| GraphWard | **96%** | 3.2 | $0.32 | 7,131 | 2.4 |
+
+What this shows:
+- **Asking is what moves accuracy on these requests, and a one-line prompt gets it.** Both asking arms passed 96% of hidden tests against plain's 38%. GraphWard did not ask better questions than plain Claude Code told to ask: the two arms tie on every scenario. With one run per cell, a gap smaller than one requirement could not show.
+- **GraphWard got there without the user asking for it, at lower cost and in less time.** It cost 22% less than the "ask" arm ($0.32 against $0.41) and finished in a third of the time (2.4 against 7.4 minutes). Plain runs ran the whole test suite in s9 and s11, which the GraphWard runs did not. Wall time is noisy: three sessions ran at once, and the n is one.
+- **Round 5's s11 miss is fixed.** GraphWard asked about the proposed exit code, and the answer gave the required code (8) instead of the proposed 2, which the CLI already uses for usage errors. The plain "ask" arm also got there. Plain without asking used 2 and failed both tests, as in round 5.
+- **The spec lane is advisory, and one agent skipped it.** In s7, the GraphWard agent was routed to the spec lane and loaded `spec_session`. It then decided the change was "small, well-defined", skipped the session, and edited files through a Python script run from Bash. It said so in its reply.
+- **One requirement no arm reaches.** s7 REQ-4 (the warning gives the line number of the repeated key) was missed by all three arms here, and in 5 of 6 round-4 runs. The "ask" agent asked three questions, none about the message's content.
+
+**A test fix during this round.** The first s8 grade was 0 for both asking arms, although each built exactly the three-line output the user had asked for. The hidden test ran `graphward --diagnostic <folder>`, because the shared helper appends the project root to every call. No requirement says the flag takes a folder, and the CLI rejects the extra argument. The test now runs `graphward --diagnostic` from the folder with no other argument. It still fails on the unchanged base (0 of 5). All three s8 runs were re-graded from their kept folders, with no new sessions:
+- plain + ask: 0 → 1.00;
+- GraphWard: 0 → 1.00;
+- plain: 0.20, unchanged.
+
+Round 4's s8 scores (0.13 for both arms) were probably lowered by the same problem. They were not re-graded, because those run folders were not kept.
+
+The shared reference patch (`reference/all.patch`) no longer applies to `src/cli/app.ts` at HEAD, so `selfcheck` stops at the patch step. The base side was checked by hand for s8.
+
 ## Next
 
-- Grounding: flag a value the request proposes (an exit code, a flag or key name) when the code already uses it for something else (s11).
-- More runs only where a change needs them; s10–s11 have one run per cell.
-- Plain Claude Code told to ask first ("Ask me whatever you need", `SPEC_PROMPT=ask`), to separate "asks at all" from "asks the right questions".
+Done since the last list: the value-clash check (`bd14a7e`) and the "ask first" arm (round 6).
+
+- **Show what GraphWard adds over "ask first".** On s7–s11 it is time and cost, not accuracy. To claim more, either:
+  - run three runs per cell for GraphWard and plain + ask only, to see whether the tie holds; or
+  - find requirements that a grounded question reaches and a plain question does not (a value the code already uses, as in s11).
+- **The s7 message-content gap.** No arm asks what the warning must say (REQ-4, the line number). A contract question about what a new message or output must contain would cover it.
+- **Spec-lane skips.** Look into the s7 agent that skipped `spec_session` and edited through Bash, without adding an approval gate. Options: count Bash file writes as edits for the spec-lane reminder, or repeat the reminder once.
+- **Refresh `reference/all.patch`** so that `selfcheck` runs again.
+- **Routing:** the question → edit target (≤ 5%) is still missed. Add question-shaped prompts to the tune half of `benchmark/triage/`.
 - The grilling-skill arm, which needs a local copy of that skill.

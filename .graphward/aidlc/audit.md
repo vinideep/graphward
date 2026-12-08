@@ -83,3 +83,38 @@ AI-DLC: Construction -> Validated -> Complete (Phase2 local unit).
 All45audited corrections applied as81owned product paths after frozen candidate validation. Candidate and original-root full suites658/658; integration16/16; replay36/36; deterministic validation and Construction exit pass.37affected canonical artifacts synchronized,152citations and603claims verified, freshness Proceed. Exact evidence/limits: `.graphward/reports/repairs-2026-10-26/DELIVERY.md`. Existing installedmanifest1.3.1/1.3.3drift and desktop MCP reconnect remain activation work; no native/remote/outcome claim.
 
 AI-DLC: Construction -> Local repairs verified and synchronized -> Complete locally
+
+## 2026-12-07 · EPIC-003 decomposition
+
+The user accepted the strategic brief and requested implementation. The brief specifies fresh-clone sequential handoffs, scoring after implementation and review, and independent reproduction before a public claim. FEAT-008 through FEAT-011 were decomposed with pending approvals. The portable handoff is downstream of the current baseline.
+
+## 2026-12-07 · EPIC-003 parked, EPIC-004 proposed
+
+The maintainer reviewed EPIC-003 and parked it. The handoff packet lives in gitignored `.graphward/flight/`, so the fresh-clone baseline is already known. Six of eight tickets need participants or an independent team, and the epic does not serve the product goal. TKT-025 (portable handoff packet) stays open under a rescoped FEAT-009. A model-free probe found triage routes 17 of 36 unseen phrasings as expected, so EPIC-004 (FEAT-012, FEAT-013, TKT-026–028) was proposed with FEAT-012 awaiting approval. The value-clash check, the plain-ask benchmark arm and the comment-only Stop skip were found already implemented.
+
+## 2026-12-07 · FEAT-012 approved
+
+The maintainer approved FEAT-012 and asked to start TKT-026.
+
+## 2026-12-07 · TKT-026 done
+
+Added `benchmark/triage/` (corpus.json, lib.mjs, run.mjs, README.md, REPORT.md) and the `npm run benchmark:triage` script. The corpus has 300 prompts: 264 real GitHub issues from uv, ripgrep, prettier, vite, excalidraw, gitea and bat, plus 36 probe prompts. All were labelled before triage was run on them. A hash-based split put 152 in a frozen held-out half (sha256 1a2f66a6…). Baseline on held-out: accuracy 28%, spec recall 35%, fix→spec 21%, question→edit 29%. All 11 spec-benchmark prompts still route to spec. No product source changed. TKT-027 is ready.
+
+## 2026-12-07 · TKT-027 done
+
+Added `requestSignals` to `src/aidlc/triage.ts`, which reads question, capability, defect and chore signals, and rerouted triage with them. Added a conditional line for statements that name no request. `src/routing/catalog.ts` no longer reads a leading `verb.`/`verb(` identifier as a request. Rules were tuned on the tune half; held-out was measured once: accuracy 28%→80%, spec recall 35%→85%, fix→spec 21%→2%, question→edit unchanged at 2 of 7 (target ≤5% missed). All 11 spec-benchmark prompts still route to spec. Tests: 66 pass in triage, task-gate-auto, spec-session, stop-loop, lean-defaults and workflow-mode, and 259 pass in the 18 routing and context test files. `npm run build` updated `dist/`, which ~/personal/AI/algo-trading's hooks load directly.
+
+## 2026-12-07 · FEAT-013 approved
+
+The maintainer asked to commit and run, which approves FEAT-013 and the 15-run spend for TKT-028.
+
+## 2026-12-07 · TKT-028 done, FEAT-013 done
+
+Round 6 of the spec benchmark: s7–s11, one run per cell, on `55c4fd0`. Hidden tests passed: plain 38%, plain told to ask first 96% ($0.41, 7.4 min), GraphWard 96% ($0.32, 2.4 min). The s8 hidden test passed an extra folder argument that no requirement mentions. It was fixed, and the three s8 runs were re-graded from their kept folders. The harness can now prepare a checkout with no local `.claude/` when `AB_REINSTALL=1` is set.
+
+## 2026-12-08 · TKT-029 and TKT-030 done
+
+The maintainer asked to start both.
+- **TKT-029:** the spec reminder now reads shell edits wrapped in other commands, the s7 skip in round 6.
+- **TKT-030:** 67 question-labelled issues were added to the tune half. A new question signal took tune question → edit from 27% to 14%. Held-out is unchanged at 2 of 7, so that EPIC-004 target is still missed.
+- The project name `ripgrep` was removed from a TKT-027 rule.

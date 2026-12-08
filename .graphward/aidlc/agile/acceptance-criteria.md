@@ -73,3 +73,11 @@ Confirmed revision2 contract is authoritative. Cover every F01-F45; preserve unr
 All45audited corrections applied as81owned product paths after frozen candidate validation. Candidate and original-root full suites658/658; integration16/16; replay36/36; deterministic validation and Construction exit pass.37affected canonical artifacts synchronized,152citations and603claims verified, freshness Proceed. Exact evidence/limits: `.graphward/reports/repairs-2026-10-26/DELIVERY.md`. Existing installedmanifest1.3.1/1.3.3drift and desktop MCP reconnect remain activation work; no native/remote/outcome claim.
 
 AI-DLC: Construction -> Local repairs verified and synchronized -> Complete locally
+
+## EPIC-003 · Pilot and claim criteria (parked 2026-12-07)
+
+Score post-review correctness on the final commit across all assigned tickets. Keep failures and unknown evidence visible. Claim better handoff correctness only after independent reproduction on separate unseen work. The feature files define each delivery gate.
+
+## EPIC-004 · Routing criteria
+
+Judge routing only on the frozen held-out half of the TKT-026 corpus: spec recall ≥ 85%, fixes and chores sent to spec ≤ 5%, questions sent to an edit lane ≤ 5%, no model call and no added hook latency. The 11 spec-benchmark prompts must still route as today.

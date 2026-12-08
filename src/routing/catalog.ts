@@ -111,7 +111,8 @@ export function requestIntent(prompt: string): RequestIntent {
   // argument?" (jrnl#727). A wish or a "can you add…" sentence anywhere counts.
   if ((LATER_WISH.test(raw) || ASKS_TO_MAKE.test(raw)) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(raw)) return asksForPlan(raw) ? "plan" : "mutate";
   const text = prompt.trim().replace(/^(?:please\s+|(?:can|could|would) you\s+|help me\s+|i (?:want|need) (?:you )?to\s+|we need to\s+|let'?s\s+)+/i, "");
-  const mutation = /^(?:implement|fix|add|build|create|change|modify|edit|update|upgrade|refactor|remove|delete|rename|rotate|migrate|patch|replace|deploy|deliver|scaffold)\b/i;
+  // A verb followed by "." or "(" names code ("build.cache: …", "update() drops…"), not a request.
+  const mutation = /^(?:implement|fix|add|build|create|change|modify|edit|update|upgrade|refactor|remove|delete|rename|rotate|migrate|patch|replace|deploy|deliver|scaffold)\b(?![.(]\w|\()/i;
   const coordinatedMutation = /(?:\band\b|\bthen\b|\balso\b|[;.!?])\s*(?:please\s+)?(?:implement|fix|add|build|create|change|modify|edit|update|refactor|remove|delete|rotate|migrate|patch|deploy)\b/i.test(text);
   const forbidsEdits = /\b(do not (?:edit|modify|change) (?:anything|any files|files)|no changes(?!\s+(?:to|outside|in|within|beyond)\b)|analysis only|review only)\b/i.test(text);
   // A request for a plan anywhere in the prompt ("…so first build a proper plan and let me know
