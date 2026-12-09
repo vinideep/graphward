@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { parseCceSearchOutput, runCceIndex, searchCodeContext } from "../dist/providers/cce.js";
+import { computeProviderSourceSnapshot } from "../dist/providers/workspace.js";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -29,12 +30,14 @@ async function indexedFixture() {
   await mkdir(path.join(provider, "cce", "project", "storage"), { recursive: true });
   await writeFile(path.join(root, "src", "auth.ts"), content);
   await writeFile(path.join(provider, "cce", "project", "workspace", "src", "auth.ts"), content);
+  const sourceSnapshot = await computeProviderSourceSnapshot(root);
   await writeFile(path.join(provider, "cce", "run.json"), JSON.stringify({
     schemaVersion: 1,
+    projectRoot: await import("../dist/providers/workspace.js").then(m=>m.toCanonicalPath(root)),
     provider: "cce",
     providerVersion: "0.4.25",
     generatedAt: new Date().toISOString(),
-    workspaceHash: digest(`src/auth.ts:${digest(content)}`),
+    workspaceHash: sourceSnapshot.workspaceHash,
     sourceHashes: { "src/auth.ts": digest(content) },
     indexedPath: path.join(provider, "cce", "project", "workspace"),
     storagePath: path.join(provider, "cce", "project", "storage"),
@@ -42,12 +45,12 @@ async function indexedFixture() {
   return { root, provider, content };
 }
 
-test("CCE retrieval overfetches but returns only current EI-approved source spans", async () => {
+test("CCE retrieval overfetches but returns only current GraphWard-approved source spans", async () => {
   const fx = await indexedFixture();
   const calls = [];
   const runner = async (request) => {
     calls.push(request);
-    if (request.args?.[0] === "--version") return { command: request.command, args: request.args, exitCode: 0, stdout: "cce 0.4.25", stderr: "", timedOut: false };
+    if (request.args?.[0] === "--version") { await mkdir(path.dirname(request.command),{recursive:true}); await writeFile(request.command,"pinned cce test binary"); return { command: request.command, args: request.args, exitCode: 0, stdout: "cce 0.4.25", stderr: "", timedOut: false }; }
     if (request.args?.[0] === "search") {
       return { command: request.command, args: request.args, exitCode: 0, stdout: "1. src/auth.ts:1-3\n2. ../../../../outside.ts:1-5\n", stderr: "", timedOut: false };
     }
@@ -60,7 +63,7 @@ test("CCE retrieval overfetches but returns only current EI-approved source span
   assert.equal(result.chunks[0].path, "src/auth.ts");
   assert.equal(result.chunks[0].content, fx.content.trimEnd());
   assert.ok(result.scopeRejected > 0);
-  assert.ok(calls.find((call) => call.args?.[0] === "search").args.includes("20"), "small requests should overfetch for scope filtering");
+  assert.ok(calls.find((call) => call.args?.[0] === "search").args.includes("40"), "small requests should overfetch for scope filtering");
 });
 
 test("stale CCE hits are rejected and native scoped retrieval takes over", async () => {
@@ -90,7 +93,7 @@ test("CCE initialization occurs only in the provider sandbox, never in the sourc
   const result = await runCceIndex(root, { runner, providerHome: path.join(root, "provider-home") });
   assert.equal(result.ok, true);
   const index = calls.find((call) => call.args?.[0] === "index");
-  assert.equal(calls.some((call) => call.args?.[0] === "init"), false, "EI must not let CCE install competing hooks/MCP instructions");
+  assert.equal(calls.some((call) => call.args?.[0] === "init"), false, "GraphWard must not let CCE install competing hooks/MCP instructions");
   assert.notEqual(path.resolve(index.cwd), path.resolve(root));
   assert.match(index.cwd, /\.graphward[\\/]providers[\\/]cce[\\/]project$/);
   assert.equal(index.env.CCE_EMBED_BACKEND, "fastembed");
@@ -104,4 +107,26 @@ test("CCE initialization occurs only in the provider sandbox, never in the sourc
   const manifest = JSON.parse(await readFile(path.join(root, ".graphward", "providers", "cce", "run.json"), "utf8"));
   assert.equal(manifest.sourceHashes["src/main.ts"], digest("export const main = true;\n"));
   assert.match(manifest.storagePath, /\.graphward[\\/]providers[\\/]cce[\\/]project[\\/]storage$/);
+});
+
+test("the CCE mirror's source copies are removed after indexing and restored for the next index", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const root = await mkdtemp(path.join(os.tmpdir(), "ei-cce-prune-"));
+  await mkdir(path.join(root, "src"), { recursive: true });
+  await writeFile(path.join(root, "src", "main.ts"), "export const main = true;\n");
+  await writeFile(path.join(root, "src", "main.test.ts"), "import { main } from './main';\n");
+  const workspace = path.join(root, ".graphward", "providers", "cce", "project", "workspace");
+  const seen = [];
+  const runner = async (request) => {
+    if (request.args?.[0] === "index") seen.push((await readdir(path.join(workspace, "src"))).sort());
+    if (request.args?.[0] === "--version") return { command: request.command, args: request.args, exitCode: 0, stdout: "cce 0.4.25", stderr: "", timedOut: false };
+    return { command: request.command, args: request.args ?? [], exitCode: 0, stdout: "ok", stderr: "", timedOut: false };
+  };
+  assert.equal((await runCceIndex(root, { runner, providerHome: path.join(root, "provider-home") })).ok, true);
+  // Test runners (vitest, jest) and `**/*.ts` tsconfigs do not skip .graphward/: no copies may remain.
+  assert.deepEqual(await readdir(workspace), [".gw-source-manifest.json"]);
+  await writeFile(path.join(root, "src", "main.ts"), "export const main = false;\n");
+  assert.equal((await runCceIndex(root, { runner, providerHome: path.join(root, "provider-home"), force: true })).ok, true);
+  assert.deepEqual(seen, [["main.test.ts", "main.ts"], ["main.test.ts", "main.ts"]], "every index sees the whole source, unchanged files included");
+  assert.deepEqual(await readdir(workspace), [".gw-source-manifest.json"]);
 });

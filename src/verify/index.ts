@@ -20,15 +20,23 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
+import { lstat, mkdir, readFile, writeFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { runProcess } from "../process/index.js";
+import { parseGitStatusPaths } from "./git-paths.js";
+import { resolveRuntimeInvocation } from "../runtime/invocation.js";
+import { narrowableCommand, scriptTemplate, type NarrowableCommand } from "./test-commands.js";
+import { clearProgress, markRunning, passedChecks, savePassedCheck } from "./progress.js";
+export { runningVerification } from "./progress.js";
 
-export const RECEIPT_SCHEMA_VERSION = 1;
+export const RECEIPT_SCHEMA_VERSION = 3;
+const MISSING_FILE_HASH = "missing";
 const RECEIPT_DIR = ".graphward/.verify";
 const RECORD_FILE = "verification-records.json";
 const LEGACY_RECEIPT_FILE = "receipts.json";
 const MAX_RECEIPTS = 20;
+/** Set for check commands: the project whose verification they are part of. */
+export const VERIFYING_ENV = "GRAPHWARD_VERIFYING";
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
 export interface CommandRun {
@@ -37,6 +45,12 @@ export interface CommandRun {
   durationMs: number;
   /** Tail of combined output, for the failure message. Truncated. */
   outputTail?: string;
+  timedOut?: boolean;
+  error?: string;
+  executable?: string;
+  args?: string[];
+  /** Set when this pass was reused from an interrupted run on identical bytes, configuration and runtime. */
+  passedAt?: string;
 }
 
 export interface VerificationRecord {
@@ -49,14 +63,37 @@ export interface VerificationRecord {
   files: Record<string, { hash: string; provenance?: 'human' | 'agent' | 'unknown' } | string>; // updated in task 5 later, keep compat string
   /**
    * False when git could not enumerate the change set, so `files` is not a
-   * complete record of what was verified. Coverage then degrades to an mtime
-   * comparison — weaker than hashing, and labelled as such rather than pretending.
+   * Git change set. Non-Git projects bind receipts to enumerated product files.
    */
   gitAvailable: boolean;
   verdict: "pass" | "fail";
   verificationHash?: string;
   provenance?: 'human' | 'agent' | 'unknown';
+  provenanceAssurance?: "declared";
+  mode?: "baseline" | "impact";
+  plannedCommands?: string[];
+  skippedCommands?: string[];
+  selectionReason?: string;
+  changedDuringChecks?: string[];
+  projectRoot?: string;
+  checkSpecificationHash?: string;
+  runtimeGeneration?: string;
+  requiredCommands?: string[];
+  requiredChecksSatisfied?: boolean;
+  executionSpecification?: { plannedCommands: string[]; timeoutMs: number; mode: "baseline" | "impact"; selectedArgs?: string[]; affectedTests?: string[]; affectedDepth?: number };
+  /** Present when an affected-scope selection replaced the full test command. */
+  affectedSelection?: { tests: string[]; perFile: Record<string, string[]>; maxDepth: number; testCommand: string; excluded?: string[];
+    /** Required test command -> the narrowed command that stood in for it, or null when it has no affected test. */
+    replacements?: Record<string, string | null>;
+    /** Outside Git: the passing record this change was measured against, so the chain covers every file. */
+    baseline?: string };
+  executionSpecificationHash?: string;
+  /** "background": the wider affected run the Stop hook started after the direct tests passed. */
+  origin?: "background";
 }
+
+/** Set on the detached `gw verify` the Stop hook starts for the wider affected tests. */
+export const VERIFY_ORIGIN_ENV = "GRAPHWARD_VERIFY_ORIGIN";
 
 /** @deprecated Use VerificationRecord instead */
 export type Receipt = VerificationRecord;
@@ -65,9 +102,28 @@ export interface VerifyOptions {
   /** Explicit commands to run. Overrides detection. */
   commands?: string[];
   timeoutMs?: number;
+  mode?: "baseline" | "impact";
   impactOnly?: boolean;
+  /**
+   * hooks.verifyScope = "affected": replace the project test command with only the graph-selected
+   * tests when the selection provably covers every changed source file; otherwise run the full
+   * baseline. Unlike explicit `mode: "impact"`, an incomplete selection never fails or skips.
+   */
+  affected?: boolean;
+  /** With `affected`: refuse (throw) instead of falling back to the full baseline. Used inside hooks. */
+  affectedOnly?: boolean;
   changedFiles?: string[];
   provenance?: 'human' | 'agent' | 'unknown';
+  /** Total time for all commands together; `timeoutMs` still bounds each one. */
+  budgetMs?: number;
+  /** Reuse checks an interrupted run already passed on identical inputs (default true). */
+  resume?: boolean;
+  /** Stops the running check and its child processes. */
+  signal?: AbortSignal;
+  onProgress?: (message: string) => void;
+  /** With `affected`: import depth for test selection (default hooks.affectedTestDepth, else 2). */
+  affectedDepth?: number;
+  origin?: "background";
 }
 
 // ---------------------------------------------------------------------------
@@ -80,51 +136,39 @@ export function hashContent(content: string | Buffer): string {
 
 async function hashFile(root: string, relPath: string): Promise<string | null> {
   try {
-    return hashContent(await readFile(path.join(root, relPath)));
-  } catch {
-    return null; // deleted between detection and hashing
-  }
-}
-
-async function fileMtime(root: string, relPath: string): Promise<number | null> {
-  try {
-    const { stat } = await import("node:fs/promises");
-    return (await stat(path.join(root, relPath))).mtimeMs;
-  } catch {
-    return null;
+    const canonicalRoot = await realpath(root);
+    const target = await realpath(path.resolve(root, relPath));
+    const relative = path.relative(canonicalRoot, target);
+    if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) throw new Error(`Verification file resolves outside the project: ${relPath}`);
+    return hashContent(await readFile(target));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
 }
 
 async function git(root: string, args: string[]): Promise<string | null> {
   const result = await runProcess({ command: "git", args, cwd: root, maxBuffer: 10 * 1024 * 1024 });
-  return result.exitCode === 0 ? result.stdout.trim() : null;
+  return result.exitCode === 0 ? result.stdout : null;
 }
 
 /**
- * Files modified relative to HEAD, including untracked. Porcelain v1 format:
- * `XY path` (rename entries carry ` -> `, where the post-rename path is what exists).
+ * Files modified relative to HEAD, including untracked. NUL porcelain preserves
+ * literal path bytes and includes both names in a rename.
  *
  * `-uall` is essential: the default collapses an untracked directory to a single
  * `src/` entry, so a brand-new source file would never be seen — and the gate
  * would pass a change it never verified.
  */
+/** True when `root` is inside a Git work tree, so an empty change set means "clean", not "unknown". */
+export async function isGitWorkTree(root: string): Promise<boolean> {
+  return (await git(root, ["rev-parse", "--is-inside-work-tree"]))?.trim() === "true";
+}
+
 export async function changedFiles(root: string): Promise<string[]> {
-  const out = await git(root, ["status", "--porcelain", "-uall"]);
-  if (out === null) return [];
-  const files: string[] = [];
-  for (const line of out.split("\n")) {
-    if (!line.trim()) continue;
-    let p = line.slice(3).trim();
-    const arrow = p.indexOf(" -> ");
-    if (arrow >= 0) p = p.slice(arrow + 4);
-    if (p.startsWith('"') && p.endsWith('"')) {
-      try { p = JSON.parse(p) as string; } catch { /* keep raw */ }
-    }
-    // Never record our own state in a receipt — it would invalidate itself.
-    if (p.startsWith(".graphward/")) continue;
-    files.push(p);
-  }
-  return files;
+  const porcelain = await git(root, ["status", "--porcelain=v1", "-z", "-uall"]);
+  if (porcelain === null) return [];
+  return parseGitStatusPaths(porcelain).filter((file) => file !== ".graphward" && !file.startsWith(".graphward/"));
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +206,43 @@ export async function detectCheckCommands(root: string): Promise<string[]> {
   return [];
 }
 
+/**
+ * A `{files}` command template that runs only the given test files, from configuration
+ * (`hooks.affectedTestCommand`) or a recognised single-runner `test` script. Undefined means
+ * affected-scope verification is unavailable and the full baseline runs.
+ */
+export async function affectedTestCommand(root: string): Promise<string | undefined> {
+  try {
+    const { loadGwConfig } = await import("../config/index.js");
+    const configured = (await loadGwConfig(root)).hooks?.affectedTestCommand;
+    if (typeof configured === "string" && configured.includes("{files}")) return configured;
+  } catch { /* fall through to detection */ }
+  try {
+    const script = (JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as { scripts?: Record<string, string> }).scripts?.test ?? "";
+    return scriptTemplate(script);
+  } catch { /* not a node project */ }
+  return undefined;
+}
+
+/** Includes every auto-detection input and configured checks, even when commands were explicit. */
+export async function checkSpecificationHash(root: string): Promise<string> {
+  const inputs: Record<string, string> = {};
+  for (const file of ["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", ".graphward/gw.config.json", "pyproject.toml", "setup.cfg", "tox.ini", "Cargo.toml", "Cargo.lock", "go.mod", "go.sum", "Gemfile", "Gemfile.lock"]) inputs[file] = (await hashFile(root, file)) ?? MISSING_FILE_HASH;
+  return hashContent(JSON.stringify({ inputs, detectedCommands: await detectCheckCommands(root), runtimeGeneration: resolveRuntimeInvocation().generation }));
+}
+
+export async function requiredCheckCommands(root: string): Promise<string[]> {
+  const { loadGwConfig } = await import("../config/index.js");
+  const configured = (await loadGwConfig(root)).hooks?.verifyCommands;
+  return Array.isArray(configured) && configured.length && configured.every(command => typeof command === "string") ? configured as string[] : detectCheckCommands(root);
+}
+
+export async function verificationScopeIdentity(root: string, files: string[]): Promise<string> {
+  const hashes: Record<string, string> = {};
+  for (const file of [...new Set(files)].sort()) hashes[file] = (await hashFile(root, file)) ?? MISSING_FILE_HASH;
+  return hashContent(JSON.stringify({projectRoot:await realpath(root),head:(await git(root,["rev-parse","HEAD"]))?.trim() ?? null,files:hashes,checkSpecificationHash:await checkSpecificationHash(root)}));
+}
+
 // ---------------------------------------------------------------------------
 // Receipt storage
 // ---------------------------------------------------------------------------
@@ -174,14 +255,32 @@ function legacyReceiptPath(root: string): string {
   return path.join(root, RECEIPT_DIR, LEGACY_RECEIPT_FILE);
 }
 
+function validRecord(value: unknown): value is VerificationRecord {
+  if (!value || typeof value !== "object") return false;
+  const record = value as VerificationRecord;
+  if (record.schemaVersion === 2 || record.schemaVersion === RECEIPT_SCHEMA_VERSION) {
+    const { verificationHash, ...payload } = record;
+    if (typeof verificationHash !== "string" || verificationHash !== hashContent(JSON.stringify(payload))) return false;
+    if (typeof record.projectRoot !== "string") return false;
+    if (record.schemaVersion === RECEIPT_SCHEMA_VERSION && (typeof record.checkSpecificationHash !== "string" || typeof record.runtimeGeneration !== "string")) return false;
+    if (record.schemaVersion === RECEIPT_SCHEMA_VERSION && (!Array.isArray(record.requiredCommands) || typeof record.requiredChecksSatisfied !== "boolean" || !record.executionSpecification || record.executionSpecificationHash !== hashContent(JSON.stringify(record.executionSpecification)))) return false;
+  }
+  return ([1, 2, RECEIPT_SCHEMA_VERSION].includes(record.schemaVersion))
+    && (record.verdict === "pass" || record.verdict === "fail")
+    && typeof record.createdAt === "string" && Number.isFinite(Date.parse(record.createdAt))
+    && record.files !== null && typeof record.files === "object" && !Array.isArray(record.files)
+    && Array.isArray(record.commands) && record.commands.every((run) => run && typeof run.command === "string" && Number.isInteger(run.exitCode))
+    && (record.verdict !== "pass" || (record.commands.length > 0 && record.commands.every((run) => run.exitCode === 0 && !run.timedOut && !run.error)));
+}
+
 export async function readRecords(root: string): Promise<VerificationRecord[]> {
   try {
     const parsed = JSON.parse(await readFile(recordPath(root), "utf8")) as unknown;
-    return Array.isArray(parsed) ? (parsed as VerificationRecord[]) : [];
+    return Array.isArray(parsed) ? parsed.filter(validRecord) : [];
   } catch {
     try {
       const parsed = JSON.parse(await readFile(legacyReceiptPath(root), "utf8")) as unknown;
-      return Array.isArray(parsed) ? (parsed as VerificationRecord[]) : [];
+      return Array.isArray(parsed) ? parsed.filter(validRecord) : [];
     } catch {
       return [];
     }
@@ -233,82 +332,31 @@ export interface CoverageResult {
  */
 export async function coverageFor(root: string, files: string[]): Promise<CoverageResult> {
   if (files.length === 0) return { covered: true, uncovered: [] };
-
   const current = new Map<string, string>();
-  for (const f of files) {
-    const h = await hashFile(root, f);
-    if (h) current.set(f, h);
-  }
-  if (current.size === 0) return { covered: true, uncovered: [] };
-
+  for (const file of files) current.set(file, (await hashFile(root, file)) ?? MISSING_FILE_HASH);
   const records = await readRecords(root);
-  for (const record of records) {
-    if (record.verdict !== "pass") continue;
-
-    if (record.gitAvailable === false) {
-      const verifiedAt = Date.parse(record.createdAt);
-      const mtimes = await Promise.all(files.map((f) => fileMtime(root, f)));
-      if (Number.isFinite(verifiedAt) && mtimes.every((m) => m !== null && m <= verifiedAt)) {
-        let agentOnly = false;
-        if (record.provenance === "agent") {
-          agentOnly = true;
-          for (const other of records) {
-            if (other !== record && other.verdict === "pass" && other.provenance === "human" && other.gitAvailable === false) {
-              const otherVerifiedAt = Date.parse(other.createdAt);
-              if (Number.isFinite(otherVerifiedAt) && mtimes.every((m) => m !== null && m <= otherVerifiedAt)) {
-                agentOnly = false;
-                break;
-              }
-            }
-          }
-        }
-        return { covered: true, uncovered: [], agentOnly, record, receipt: record };
-      }
-      continue;
-    }
-
-    const missing = [...current.entries()].filter(([f, h]) => {
-      const fData = record.files[f];
-      const hData = typeof fData === 'string' ? fData : fData?.hash;
-      return hData !== h;
-    }).map(([f]) => f);
-    
-    if (missing.length === 0) {
-      let agentOnly = false;
-      if (record.provenance === "agent") {
-        agentOnly = true;
-        for (const other of records) {
-          if (other !== record && other.verdict === "pass" && other.provenance === "human") {
-            let otherMissing = false;
-            for (const [f, h] of current.entries()) {
-              const fData = other.files[f];
-              const hData = typeof fData === 'string' ? fData : fData?.hash;
-              if (hData !== h) {
-                otherMissing = true;
-                break;
-              }
-            }
-            if (!otherMissing) {
-              agentOnly = false;
-              break;
-            }
-          }
-        }
-      }
-      return { covered: true, uncovered: [], agentOnly, record, receipt: record };
-    }
+  const canonicalRoot = await realpath(root);
+  const currentHead = (await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null;
+  const specification = await checkSpecificationHash(root);
+  const runtimeGeneration = resolveRuntimeInvocation().generation;
+  const matches = (record: VerificationRecord) => record.verdict === "pass"
+    && record.schemaVersion === RECEIPT_SCHEMA_VERSION && record.projectRoot === canonicalRoot && record.head === currentHead
+    && record.requiredChecksSatisfied === true
+    && record.checkSpecificationHash === specification && record.runtimeGeneration === runtimeGeneration
+    && [...current].every(([file, hash]) => {
+    const value = record.files[file];
+    return (typeof value === "string" ? value : value?.hash) === hash;
+  });
+  const covering = records.filter(matches);
+  if (covering.length) {
+    const record = covering[0];
+    return { covered: true, uncovered: [], agentOnly: !covering.some((r) => r.provenance === "human"), record, receipt: record };
   }
-
-  // Report against the most recent passing receipt for a useful message.
-  const latestPass = (await readRecords(root)).find((r) => r.verdict === "pass");
-  const uncovered = [...current.entries()]
-    .filter(([f, h]) => {
-      if (!latestPass) return true;
-      const fData = latestPass.files[f];
-      const hData = typeof fData === 'string' ? fData : fData?.hash;
-      return hData !== h;
-    })
-    .map(([f]) => f);
+  const latest = records.find((record) => record.verdict === "pass");
+  const uncovered = [...current].filter(([file, hash]) => {
+    const value = latest?.files[file];
+    return (typeof value === "string" ? value : value?.hash) !== hash;
+  }).map(([file]) => file);
   return { covered: false, uncovered };
 }
 
@@ -316,7 +364,7 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
 // Running verification
 // ---------------------------------------------------------------------------
 
-async function runOne(root: string, command: string, timeoutMs: number): Promise<CommandRun> {
+async function runOne(root: string, command: string, timeoutMs: number, args?: string[], signal?: AbortSignal): Promise<CommandRun> {
   const started = Date.now();
   // Verification commands are explicitly configured project commands. Invoke
   // the platform shell as an argument-array process so all subprocesses still
@@ -324,13 +372,45 @@ async function runOne(root: string, command: string, timeoutMs: number): Promise
   const shell = process.platform === "win32"
     ? { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", command], windowsVerbatimArguments: true }
     : { command: "/bin/sh", args: ["-c", command] };
-  const result = await runProcess({ ...shell, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024 });
+  const request = args ? { command: process.execPath, args } : shell;
+  // A verification launched from inside a Node test process inherits NODE_TEST_CONTEXT, and a
+  // nested `node --test` then skips every file and exits 0: a "pass" that ran nothing.
+  const { NODE_TEST_CONTEXT: _nestedTestContext, ...env } = process.env;
+  // A check that itself verifies this project must not wait for the run it belongs to.
+  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env: { ...env, [VERIFYING_ENV]: await realpath(root) }, signal });
   return {
     command,
     exitCode: result.exitCode,
+    timedOut: result.timedOut,
+    error: result.error,
+    executable: result.command,
+    args: result.args,
     durationMs: Date.now() - started,
-    outputTail: `${result.stdout}${result.stderr}`.slice(-800) || undefined,
+    outputTail: outputTail(`${result.stdout}${result.stderr}`, result.exitCode),
   };
+}
+
+/**
+ * The end of a command's output, followed by the names of any failing tests. Reports show only
+ * the last lines, and for a long run that is the summary ("# fail 1"), not which test failed, so a
+ * flaky failure could not be identified afterwards.
+ */
+export function outputTail(output: string, exitCode: number): string | undefined {
+  const tail = output.slice(-800);
+  if (exitCode === 0) return tail || undefined;
+  const lines = output.split("\n");
+  const failing: string[] = [];
+  for (let index = 0; index < lines.length && failing.length < 5; index += 1) {
+    const line = lines[index];
+    // node --test (TAP), vitest/jest, pytest.
+    const name = /^\s*not ok \d+ - (.+)$/.exec(line)?.[1] ?? /^\s*(?:FAIL|✕|×)\s+(.+)$/.exec(line)?.[1] ?? /^FAILED\s+(.+)$/.exec(line)?.[1];
+    if (!name || /^test\/.*\.test\.\w+$/.test(name.trim()) && failing.length) continue;
+    const error = lines.slice(index + 1, index + 12).find(item => /^\s*(?:error|Error|AssertionError|expected|Expected)\b/.test(item.trim()));
+    failing.push(`- ${name.trim().slice(0, 160)}${error ? `\n    ${error.trim().slice(0, 200)}` : ""}`);
+  }
+  if (!failing.length) return tail || undefined;
+  const summary = `Failing tests:\n${[...new Set(failing)].join("\n")}`;
+  return `${tail.trimEnd()}\n${summary}`;
 }
 
 export interface VerifyResult {
@@ -341,132 +421,342 @@ export interface VerifyResult {
   noCommands: boolean;
 }
 
+// Directory names never walked outside Git: dependencies, build output and caches.
+const NON_GIT_IGNORED_DIRS = new Set([".git", ".graphward", "node_modules", "dist", "build", "coverage", ".venv", "__pycache__", ".next"]);
+
+/** True for a directory holding its own Git repository (`.git` dir, or a `.git` file for worktrees/submodules). */
+async function hasOwnGit(dir: string): Promise<boolean> {
+  try { await lstat(path.join(dir, ".git")); return true; } catch { return false; }
+}
+
+/**
+ * Files Git considers part of a nested repository: tracked (including deleted
+ * from the worktree) plus untracked-but-not-ignored, so that repo's own
+ * .gitignore applies. Null when Git cannot enumerate it.
+ */
+async function nestedRepoFiles(root: string, relative: string): Promise<string[] | null> {
+  const result = await runProcess({
+    command: "git", args: ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    cwd: path.join(root, relative), maxBuffer: 64 * 1024 * 1024,
+  });
+  if (result.exitCode !== 0) return null;
+  const out: string[] = [];
+  for (const file of new Set(result.stdout.split("\0").filter(Boolean))) {
+    const rel = `${relative}/${file}`;
+    try {
+      // Regular files only: symlinks may resolve outside the project and gitlinks are directories.
+      if (!(await lstat(path.join(root, rel))).isFile()) continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // Tracked but deleted: keep it so the deletion is bound as "missing".
+    }
+    out.push(rel);
+  }
+  return out;
+}
+
+async function walkNonGitFiles(root: string, relative: string, out: string[]): Promise<void> {
+  for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) {
+    const rel = relative ? `${relative}/${entry.name}` : entry.name;
+    // Dirents come from lstat, so symlinks are neither files nor directories here.
+    if (entry.isDirectory() && !NON_GIT_IGNORED_DIRS.has(entry.name)) {
+      const nested = await hasOwnGit(path.join(root, rel)) ? await nestedRepoFiles(root, rel) : null;
+      if (nested) out.push(...nested);
+      else await walkNonGitFiles(root, rel, out);
+    } else if (entry.isFile()) out.push(rel);
+  }
+}
+
+/**
+ * The file universe a receipt binds when `root` is not a Git work tree: every
+ * regular file outside ignored directories, except that each nested Git
+ * repository contributes `git ls-files` output so its .gitignore is honoured
+ * (otherwise build output such as `.next/` rewritten by the checks themselves
+ * would fail every run).
+ */
+export async function nonGitProjectFiles(root: string): Promise<string[]> {
+  const out: string[] = [];
+  await walkNonGitFiles(root, "", out);
+  return out;
+}
+
+/**
+ * Restrict hook-tracked paths to the files a non-Git receipt can bind, so the
+ * Stop gate never demands coverage for a file `runVerification` excludes.
+ */
+export async function withinNonGitScope(root: string, files: string[]): Promise<string[]> {
+  const universe = new Set(await nonGitProjectFiles(root));
+  return files.filter((file) => universe.has(file));
+}
+
+export type AffectedRunPlan =
+  | { ok: true; commands: string[]; selection: NonNullable<VerificationRecord["affectedSelection"]>; reason: string }
+  | { ok: false; reason: string };
+
+/**
+ * The narrowed command for each required test command. Every selected test must belong to one of
+ * them; a test command none of the selected tests belongs to maps to null (nothing to run).
+ */
+/** A leading build step in an affected-test template (`npm run build && node --test {files}`). */
+const LEADING_BUILD = /^\s*(?:npm run build|pnpm(?: run)? build|yarn(?: run)? build|npx tsc|tsc)(?:\s+[^&|;]*)?\s*&&\s*/;
+/** Files a TypeScript build compiles; tests in .mjs/.js/.py read the existing output. */
+const COMPILED_SOURCE = /\.(?:ts|tsx|mts|cts)$/;
+/**
+ * Drops a template's leading build step when no changed file is compiled source: rebuilding for a
+ * test-only or docs-only change cost minutes per Stop. Assumes the build output matches HEAD's
+ * sources, as it does after any earlier build in the same checkout.
+ */
+export function skipBuildWhenUnneeded(template: string, changed: string[] | undefined): string {
+  if (!changed?.length || changed.some(file => COMPILED_SOURCE.test(file) && !file.endsWith(".d.ts"))) return template;
+  return template.replace(LEADING_BUILD, "");
+}
+
+async function narrowCommands(root: string, commands: string[], tests: string[], changed?: string[]): Promise<Record<string, string | null>> {
+  const found = await affectedTestCommand(root);
+  const configured = found === undefined ? undefined : skipBuildWhenUnneeded(found, changed);
+  const rootTest = commands.find(command => /^(?:npm test|npm run test|pnpm test|pnpm run test|yarn test|yarn run test)$/.test(command));
+  if (configured && rootTest) return { [rootTest]: configured.replace("{files}", () => tests.map(file => `'${file}'`).join(" ")) };
+  const narrowable: Array<{ command: string; runner: NarrowableCommand }> = [];
+  for (const command of commands) { const runner = await narrowableCommand(root, command); if (runner) narrowable.push({ command, runner }); }
+  if (!narrowable.length) throw new Error(configured ? `required checks have no test command to narrow (${commands.join(", ") || "none"})` : "no affected-test command; set hooks.affectedTestCommand, e.g. \"npm run build && node --test {files}\"");
+  const assigned = new Map(narrowable.map(item => [item.command, [] as string[]]));
+  for (const test of tests) {
+    const accepting = narrowable.filter(item => item.runner.accepts(test));
+    if (!accepting.length) throw new Error(`no required test command can run ${test} on its own`);
+    // The most specific folder owns the test; two runners of one folder both get it.
+    const depth = Math.max(...accepting.map(item => item.runner.dir.length));
+    for (const item of accepting) if (item.runner.dir.length === depth) assigned.get(item.command)!.push(test);
+  }
+  return Object.fromEntries(narrowable.map(({ command, runner }) => [command, assigned.get(command)!.length ? runner.narrow(assigned.get(command)!) : null]));
+}
+
+/**
+ * Outside Git (an umbrella folder of repositories) there is no HEAD to diff against, so the change
+ * set is every file that differs from the latest passing run of the same required checks. An
+ * affected-scope pass counts only when it was itself measured against such a run.
+ */
+export async function changedSinceBaseline(root: string): Promise<{ files: string[]; baseline: string } | undefined> {
+  const required = JSON.stringify(await requiredCheckCommands(root));
+  const canonicalRoot = await realpath(root);
+  const base = (await readRecords(root)).find(record => record.verdict === "pass" && record.requiredChecksSatisfied === true && !record.gitAvailable && record.projectRoot === canonicalRoot
+    && JSON.stringify(record.requiredCommands) === required && (record.mode === "baseline" || !!record.affectedSelection?.baseline));
+  if (!base) return undefined;
+  const files = new Set<string>();
+  for (const file of new Set([...Object.keys(base.files), ...await nonGitProjectFiles(root)])) {
+    const value = base.files[file];
+    if ((typeof value === "string" ? value : value?.hash) !== ((await hashFile(root, file)) ?? MISSING_FILE_HASH)) files.add(file);
+  }
+  return { files: [...files].sort(), baseline: base.createdAt };
+}
+
+/** How long the required checks took the last time they all ran, in ms. */
+export async function expectedDurationMs(root: string): Promise<number | undefined> {
+  const required = await requiredCheckCommands(root);
+  const key = JSON.stringify(required);
+  const record = (await readRecords(root)).find(item => item.mode === "baseline" && JSON.stringify(item.requiredCommands) === key && item.commands.length === required.length);
+  return record?.commands.reduce((total, run) => total + run.durationMs, 0);
+}
+
+/** Current content hash of each file ("missing" when deleted). */
+export async function hashFiles(root: string, files: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const file of [...files].sort()) out[file] = (await hashFile(root, file)) ?? MISSING_FILE_HASH;
+  return out;
+}
+
+/** Files among `files` whose current bytes differ from `hashes`. */
+export async function differingFiles(root: string, files: string[], hashes: Record<string, string>): Promise<string[]> {
+  const out: string[] = [];
+  for (const file of files) if (hashes[file] !== ((await hashFile(root, file)) ?? MISSING_FILE_HASH)) out.push(file);
+  return out;
+}
+
+/**
+ * Whether `changed` can be verified by graph-selected tests alone, and the commands that would
+ * do it. Never runs anything: the Stop hook uses this to decide whether it may verify in-hook.
+ */
+/** Style/lint checks: whole-project, produce no build output, and often fail on pre-existing code. */
+export function isLintCommand(command: string): boolean {
+  return /(?:^|[\s:/])(?:lint|eslint|prettier|stylelint|biome|format(?::check)?)(?:$|[\s:])/.test(command);
+}
+
+export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number): Promise<AffectedRunPlan> {
+  try {
+    const { loadGwConfig } = await import("../config/index.js");
+    const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
+    const graphPath = path.join(root, ".graphward/graph/dependency-graph.json");
+    let graph = JSON.parse(await readFile(graphPath, "utf8"));
+    const { selectAffectedTests } = await import("./impact.js");
+    // Files the project's own policy (.gwignore, generated paths) keeps out of GraphWard are
+    // never graph-mapped; they are reported instead of forcing the whole suite.
+    const { ProjectFilePolicy } = await import("../project-files/index.js");
+    const policy = await ProjectFilePolicy.load(root);
+    const excludedByPolicy = new Set<string>();
+    for (const file of changed) { try { const decision = await policy.explainExisting(file); if (decision && !decision.included) excludedByPolicy.add(file); } catch { /* deleted or unreadable: stays mappable */ } }
+    const select = () => selectAffectedTests(changed, graph, { maxDepth: depth ?? (typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2), isExcluded: file => excludedByPolicy.has(file) });
+    let selection = select();
+    // A graph written by another GraphWard build (an older runtime, or a project's own tests
+    // regenerating it) can lack test->source edges. Rebuild once with this runtime before
+    // concluding a change is unmapped and paying for the full suite. A graph that predates Python
+    // import resolution would silently select too few tests, so it is never used as it is.
+    const { buildGraph, graphNeedsRebuild } = await import("../graph/index.js");
+    if (selection.unmapped.length || graphNeedsRebuild(graph)) {
+      await buildGraph(root, { write: true });
+      graph = JSON.parse(await readFile(graphPath, "utf8"));
+      selection = select();
+    }
+    if (selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
+    if (selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
+    if (!selection.tests.length) throw new Error("no changed source file needs tests");
+    for (const file of selection.tests) {
+      if (!/^[A-Za-z0-9_.@+/-]+$/.test(file) || file.startsWith("-") || file.split("/").includes("..") || !(await hashFile(root, file))) throw new Error(`unsafe or missing selected test path: ${file}`);
+    }
+    const replacements = await narrowCommands(root, commands, selection.tests, changed);
+    const narrowed = Object.entries(replacements);
+    const planned = commands.flatMap(command => command in replacements ? replacements[command] ?? [] : [command]);
+    return {
+      ok: true,
+      // Whole-project lint runs after the affected tests: it produces nothing the tests need, and
+      // running it first meant one pre-existing lint error hid every test result.
+      commands: [...planned.filter(command => !isLintCommand(command)), ...planned.filter(isLintCommand)],
+      selection: { tests: selection.tests, perFile: selection.perFile, maxDepth: selection.maxDepth, testCommand: narrowed[0][0], replacements, ...(selection.excluded.length ? { excluded: selection.excluded } : {}) },
+      reason: `Affected scope: ${selection.tests.length} test file(s) selected through runtime imports (depth ${selection.maxDepth}) for ${Object.keys(selection.perFile).length} changed source file(s)${selection.excluded.length ? `; ${selection.excluded.length} changed file(s) outside GraphWard's project policy are not test-mapped (${selection.excluded.slice(0, 3).join(", ")}${selection.excluded.length > 3 ? ", …" : ""})` : ""}; full suite left to \`gw verify --full\`/CI`,
+    };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /**
  * Execute the project's checks and write a receipt binding the outcome to the
  * exact bytes verified. Hashes are captured AFTER the commands run, so a receipt
  * always describes the tree the checks actually saw.
  */
 export async function runVerification(root: string, options: VerifyOptions = {}): Promise<VerifyResult> {
-  let commands = options.commands?.length ? options.commands : await detectCheckCommands(root);
-  const originalCommandsLength = commands.length;
+  const specificationBefore = await checkSpecificationHash(root);
+  const runtimeGeneration = resolveRuntimeInvocation().generation;
+  const requiredCommands = await requiredCheckCommands(root);
+  const plannedCommands = options.commands ?? requiredCommands;
+  let commands = [...plannedCommands];
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const impactOnly = options.impactOnly ?? true;
-
-  if (impactOnly && options.changedFiles) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Verification timeout must be positive and finite.");
+  let mode = options.mode ?? (options.impactOnly === true ? "impact" : "baseline");
+  if (mode !== "baseline" && mode !== "impact") throw new Error("Verification mode must be baseline or impact.");
+  const skippedCommands: string[] = [];
+  let selectedArgs: string[] | undefined;
+  let selectionReason = mode === "baseline" ? "Full configured baseline" : "Explicit impact selection";
+  if (mode === "impact") {
     try {
-      const graphData = await readFile(path.join(root, ".graphward", "graph", "dependency-graph.json"), "utf8");
-      const graph = JSON.parse(graphData);
+      const graph = JSON.parse(await readFile(path.join(root, ".graphward/graph/dependency-graph.json"), "utf8"));
+      const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+      // Only the known Node test runner safely accepts graph-selected paths.
+      if (!options.changedFiles || !/^node --test(?:\s|$)/.test(pkg.scripts?.test ?? "") || /[;&|]/.test(pkg.scripts.test)) throw new Error("No supported impact test adapter");
       const { computeTestImpact } = await import("./impact.js");
-      const impact = computeTestImpact(options.changedFiles, graph);
-      if (impact.affectedTests.length > 0) {
-        // Replace npm test with direct node --test invocation using only
-        // affected files. npm test in many projects hardcodes a file list
-        // that can't be overridden via --, so we bypass it entirely.
-        commands = commands.map(cmd => {
-          if (cmd === "npm test" || cmd.startsWith("npm test ")) {
-            return `node --test ${impact.affectedTests.join(" ")}`;
-          }
-          return cmd;
-        });
-      } else {
-        commands = commands.filter(cmd => cmd !== "npm test");
+      const tests = computeTestImpact(options.changedFiles, graph).affectedTests;
+      if (tests.some((file) => path.isAbsolute(file) || file.startsWith("-") || path.relative(root, path.resolve(root, file)).startsWith("..") || !/\.(?:[cm]?js)$/.test(file))) throw new Error("Unsupported or unsafe selected test path");
+      if (commands.includes("npm test")) {
+        if (tests.length) selectedArgs = ["--test", ...tests];
+        else { commands = commands.filter((command) => command !== "npm test"); skippedCommands.push("npm test"); }
       }
-    } catch {
-      // ignore graph load failures
+      selectionReason = tests.length ? `Graph selected ${tests.length} Node test file(s)` : "Graph selected no tests; npm test skipped (no execution is not a pass)";
+    } catch (error) {
+      mode = "baseline";
+      selectionReason = `Impact selection unavailable; full baseline retained: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
-
-  const runs: CommandRun[] = [];
-  for (const command of commands) {
-    const run = await runOne(root, command, timeoutMs);
-    runs.push(run);
-    if (run.exitCode !== 0) break; // stop at first failure — the tree is not verified
+  const inGitRepo = (await git(root, ["rev-parse", "--is-inside-work-tree"]))?.trim() === "true";
+  let affectedSelection: VerificationRecord["affectedSelection"];
+  if (options.affected && mode === "baseline" && (!options.commands || JSON.stringify(options.commands) === JSON.stringify(requiredCommands))) {
+    const sinceBaseline = inGitRepo ? undefined : await changedSinceBaseline(root);
+    const changed = new Set([...(options.changedFiles ?? (inGitRepo ? await changedFiles(root) : [])), ...(sinceBaseline?.files ?? [])]);
+    const plan = await planAffectedRun(root, commands, [...changed], options.affectedDepth);
+    if (plan.ok) {
+      commands = plan.commands; affectedSelection = { ...plan.selection, ...(sinceBaseline ? { baseline: sinceBaseline.baseline } : {}) }; mode = "impact"; selectionReason = plan.reason;
+    } else if (options.affectedOnly) throw new Error(`Affected-test selection unavailable: ${plan.reason}`);
+    else selectionReason = `Affected-test selection unavailable, so the full baseline ran: ${plan.reason}`;
   }
-
-  const inGitRepo = (await git(root, ["rev-parse", "--is-inside-work-tree"])) === "true";
-  const files: Record<string, string> = {};
-  for (const rel of await changedFiles(root)) {
-    const h = await hashFile(root, rel);
-    if (h) files[rel] = h;
-  }
-
-  const head = await git(root, ["rev-parse", "HEAD"]);
-  
-  try {
-    const graphData = await readFile(path.join(root, ".graphward", "graph", "dependency-graph.json"), "utf8");
-    const graph = JSON.parse(graphData);
-    const { detectCoverageGaps, generateCharacterizationTests } = await import("../coverage-gap/index.js");
-    const changedFileList = Object.keys(files);
-    const gaps = detectCoverageGaps(changedFileList, graph);
-    if (gaps.length > 0) {
-      console.warn(`[Coverage Gap] Found ${gaps.length} uncovered exported symbols in verified files.`);
-      const tests = generateCharacterizationTests(gaps, root);
-      for (const test of tests) {
-        if (!process.env.TEST_ENV) {
-          try {
-             await readFile(path.join(root, test.testFile), "utf8");
-          } catch {
-             const { writeProtectedFile } = await import("../manifest/lock.js");
-             await writeProtectedFile(root, path.join(root, test.testFile), test.content);
-             console.warn(`[Coverage Gap] Generated characterization test: ${test.testFile}`);
-          }
-        }
-      }
+  const scope = new Set([...(options.changedFiles ?? []), ...(inGitRepo ? await changedFiles(root) : await nonGitProjectFiles(root))]);
+  const snapshot = async (files: Iterable<string>) => {
+    const hashes: Record<string, string> = {};
+    for (const file of files) {
+      const target = path.resolve(root, file);
+      const relative = path.relative(root, target);
+      if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`) || relative === ".graphward" || relative.startsWith(`.graphward${path.sep}`)) throw new Error(`Verification file escapes product scope: ${file}`);
+      hashes[file] = (await hashFile(root, file)) ?? MISSING_FILE_HASH;
     }
-  } catch {
-    // ignore
-  }
-
-  const verificationHash = hashContent(JSON.stringify({
-    commands: runs.map(r => ({command: r.command, exitCode: r.exitCode})),
-    head
-  }));
-
-  let verdict: "pass" | "fail" = (originalCommandsLength > 0 && runs.every((r) => r.exitCode === 0)) ? "pass" : "fail";
-
-  if (verdict === "pass" && (options.provenance === "agent" || options.provenance == null)) {
-    const currentFiles = Object.keys(files);
-    if (currentFiles.length > 0) {
-      let isAgentOnly = true;
-      const records = await readRecords(root);
-      for (const other of records) {
-        if (other.verdict === "pass" && other.provenance === "human") {
-          let otherMissing = false;
-          for (const [f, h] of Object.entries(files)) {
-            const fData = other.files[f];
-            const hData = typeof fData === 'string' ? fData : fData?.hash;
-            if (hData !== h) {
-              otherMissing = true;
-              break;
-            }
-          }
-          if (!otherMissing) {
-            isAgentOnly = false;
-            break;
-          }
-        }
-      }
-      if (isAgentOnly) {
-        verdict = "fail";
-        runs.push({ command: "agent-provenance", exitCode: 1, durationMs: 0, outputTail: "GraphWard: The verification record was generated solely by an agent (agentOnly). Agent-generated checks require human review/verification before proceeding." });
-      }
-    }
-  }
-
-  const record: VerificationRecord = {
-    schemaVersion: RECEIPT_SCHEMA_VERSION,
-    createdAt: new Date().toISOString(),
-    head,
-    commands: runs,
-    files,
-    gitAvailable: inGitRepo,
-    verdict,
-    verificationHash,
-    provenance: options.provenance ?? "agent"
+    return hashes;
   };
-
+  const before = await snapshot(scope);
+  const head = (await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null;
+  const runs: CommandRun[] = [];
+  const resumable = options.resume !== false && !selectedArgs;
+  const progressKey = hashContent(JSON.stringify({ root: await realpath(root), head, specificationBefore, runtimeGeneration, requiredCommands, before }));
+  const passed = resumable ? await passedChecks(root, progressKey) : {};
+  const deadline = options.budgetMs ? Date.now() + options.budgetMs : undefined;
+  await ensureGitignored(root).catch(() => {});
+  const nested = process.env[VERIFYING_ENV] === await realpath(root);
+  const marker = nested ? { update: async () => {}, clear: async () => {} } : await markRunning(root, plannedCommands, before);
+  try {
+    for (const command of commands) {
+      const args = command === "npm test" ? selectedArgs : undefined;
+      const actualCommand = args ? `${process.execPath} ${args.map((arg) => JSON.stringify(arg)).join(" ")}` : command;
+      const earlier = passed[actualCommand];
+      if (earlier) {
+        options.onProgress?.(`REUSED  ${actualCommand}  (passed ${earlier.passedAt} on the same content)`);
+        runs.push(earlier);
+        continue;
+      }
+      await marker.update(actualCommand);
+      options.onProgress?.(`RUNNING  ${actualCommand}`);
+      const limit = deadline ? Math.max(1_000, Math.min(timeoutMs, deadline - Date.now())) : timeoutMs;
+      const run = await runOne(root, actualCommand, limit, args, options.signal);
+      if (options.signal?.aborted) throw new Error("Verification was interrupted.");
+      runs.push(run);
+      options.onProgress?.(`${run.exitCode === 0 ? "PASS" : "FAIL"}  ${actualCommand}  (${run.durationMs}ms)`);
+      if (run.exitCode !== 0 || run.timedOut || run.error) break;
+      // A pass may only be resumed for the bytes it ran on, so anything edited meanwhile discards it.
+      if (resumable && !(await differingFiles(root, Object.keys(before), before)).length) await savePassedCheck(root, progressKey, run);
+    }
+  } finally {
+    await marker.clear();
+  }
+  const afterScope = inGitRepo ? await changedFiles(root) : await nonGitProjectFiles(root);
+  const files = await snapshot(new Set([...scope, ...afterScope]));
+  const changedDuringChecks = Object.keys(files).filter((file) => before[file] !== files[file]);
+  const headAfter = (await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null;
+  let runtimeAfter: string | undefined;
+  try { runtimeAfter = resolveRuntimeInvocation().generation; } catch { /* Invalid or replaced runtime cannot validate this execution. */ }
+  const verdict = runs.length > 0 && runs.length === commands.length && runs.every((run) => run.exitCode === 0 && !run.timedOut && !run.error) && changedDuringChecks.length === 0 && headAfter === head && runtimeAfter === runtimeGeneration && specificationBefore === await checkSpecificationHash(root) ? "pass" : "fail";
+  const executionSpecification = {plannedCommands,timeoutMs,mode,...(selectedArgs ? {selectedArgs} : {}),...(affectedSelection ? {affectedTests:affectedSelection.tests,affectedDepth:affectedSelection.maxDepth} : {})};
+  const ranAndPassed = (command: string) => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error);
+  // An affected-scope run satisfies the requirement only through a complete selection: every
+  // non-test required command still ran, and the narrowed test command stands in for the suite.
+  const requiredChecksSatisfied = verdict === "pass" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
+    mode === "baseline" ? requiredCommands.every(ranAndPassed)
+    : !!affectedSelection && Object.values(affectedSelection.replacements ?? {}).some(Boolean) && requiredCommands.every(command => {
+      const replacements = affectedSelection!.replacements ?? {};
+      if (!(command in replacements)) return ranAndPassed(command);
+      const narrowed = replacements[command];
+      return narrowed === null || ranAndPassed(narrowed);
+    }));
+  // Outside Git an affected run with no baseline to measure against tested only the files it was
+  // told about, so it must not vouch for the rest of the folder.
+  const boundFiles = affectedSelection && !inGitRepo && !affectedSelection.baseline
+    ? Object.fromEntries(Object.entries(files).filter(([file]) => options.changedFiles?.includes(file))) : files;
+  const record: VerificationRecord = {
+    schemaVersion: RECEIPT_SCHEMA_VERSION, createdAt: new Date().toISOString(), head, projectRoot: await realpath(root),
+    commands: runs, plannedCommands, skippedCommands, files: boundFiles, gitAvailable: inGitRepo, verdict,
+    mode, selectionReason, changedDuringChecks,
+    provenance: options.provenance ?? "unknown", provenanceAssurance: "declared",
+    checkSpecificationHash: specificationBefore, runtimeGeneration,
+    requiredCommands, requiredChecksSatisfied, executionSpecification, executionSpecificationHash:hashContent(JSON.stringify(executionSpecification)),
+    ...(affectedSelection ? { affectedSelection } : {}),
+    ...(options.origin ? { origin: options.origin } : {}),
+  };
+  record.verificationHash = hashContent(JSON.stringify(record));
   await writeRecord(root, record);
-  return { record, receipt: record, noCommands: originalCommandsLength === 0 };
+  if (verdict === "pass") await clearProgress(root);
+  return { record, receipt: record, noCommands: runs.length === 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -478,6 +768,25 @@ export interface KnowledgeVerificationReport {
   referencesChecked: number;
   drift: number;
   details: Array<{ file: string; reference: string; exists: boolean }>;
+}
+
+/**
+ * Directories a reference may be relative to: the project root, then each top-level child
+ * directory. A parent folder holding several repositories (backend/, frontend/) documents
+ * `app/x.py` relative to the child repo it lives in, not to the parent.
+ */
+async function referenceBases(root: string): Promise<string[]> {
+  const bases = [root];
+  try {
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules") bases.push(path.join(root, entry.name));
+    }
+  } catch { /* unreadable root: root itself only */ }
+  return bases;
+}
+
+async function isFile(target: string): Promise<boolean> {
+  try { return (await stat(target)).isFile(); } catch { return false; }
 }
 
 export async function verifyKnowledge(root: string): Promise<KnowledgeVerificationReport> {
@@ -495,6 +804,7 @@ export async function verifyKnowledge(root: string): Promise<KnowledgeVerificati
   let drift = 0;
   const details: Array<{ file: string; reference: string; exists: boolean }> = [];
   const checkedRefs = new Set<string>();
+  const bases = await referenceBases(root);
 
   for (const f of files) {
     try {
@@ -506,13 +816,9 @@ export async function verifyKnowledge(root: string): Promise<KnowledgeVerificati
         if (checkedRefs.has(refPath)) continue;
         checkedRefs.add(refPath);
         referencesChecked++;
-        const targetPath = path.resolve(root, refPath);
         let exists = false;
-        try {
-          await readFile(targetPath);
-          exists = true;
-        } catch {
-          exists = false;
+        for (const base of bases) {
+          if (await isFile(path.resolve(base, refPath))) { exists = true; break; }
         }
         if (!exists) {
           drift++;

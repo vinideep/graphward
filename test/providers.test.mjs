@@ -121,7 +121,7 @@ test("managed provider activation rejects path escape and executable fingerprint
   await writeFile(currentPath, JSON.stringify({ executable: "/tmp/not-owned-by-ei", fingerprint: "bad" }));
   let status = await providerStatus("graphify", { providerHome: home, runner: fail });
   assert.equal(status.health, "error");
-  assert.match(status.message, /outside EI/);
+  assert.match(status.message, /outside GraphWard/);
 
   const executable = path.join(home, "graphify", "0.9.29", "darwin-arm64", "releases", "abc", "bin", "graphify");
   await mkdir(path.dirname(executable), { recursive: true });
@@ -137,19 +137,19 @@ test("project provider run status detects current and stale source snapshots", a
   const provider = path.join(root, ".graphward", "providers");
   const source = "export const ready = true;\n";
   const sourceHash = digest(source);
-  const workspaceHash = digest(`src/main.ts:${sourceHash}`);
   await mkdir(path.join(root, "src"), { recursive: true });
   await mkdir(path.join(provider, "graphify"), { recursive: true });
   await mkdir(path.join(provider, "cce", "project", "workspace"), { recursive: true });
   await mkdir(path.join(provider, "cce", "project", "storage"), { recursive: true });
   await writeFile(path.join(root, "src", "main.ts"), source);
+  const {workspaceHash} = await import("../dist/providers/workspace.js").then(m=>m.computeProviderSourceSnapshot(root));
   await writeFile(path.join(provider, "graphify", "graph.json"), JSON.stringify({ nodes: [], edges: [] }));
   await writeFile(path.join(provider, "graphify", "run.json"), JSON.stringify({
-    schemaVersion: 1, provider: "graphify", providerVersion: "0.9.29", generatedAt: new Date().toISOString(),
+    schemaVersion: 1, projectRoot: await import("../dist/providers/workspace.js").then(m=>m.toCanonicalPath(root)), graphHash: digest(JSON.stringify({ nodes: [], edges: [] })), provider: "graphify", providerVersion: "0.9.29", generatedAt: new Date().toISOString(),
     workspaceHash, sourceHashes: { "src/main.ts": sourceHash }, command: [], graphPath: ".graphward/providers/graphify/graph.json",
   }));
   await writeFile(path.join(provider, "cce", "run.json"), JSON.stringify({
-    schemaVersion: 1, provider: "cce", providerVersion: "0.4.25", generatedAt: new Date().toISOString(),
+    schemaVersion: 1, projectRoot: await import("../dist/providers/workspace.js").then(m=>m.toCanonicalPath(root)), provider: "cce", providerVersion: "0.4.25", generatedAt: new Date().toISOString(),
     workspaceHash, sourceHashes: { "src/main.ts": sourceHash },
     indexedPath: path.join(provider, "cce", "project", "workspace"), storagePath: path.join(provider, "cce", "project", "storage"),
   }));

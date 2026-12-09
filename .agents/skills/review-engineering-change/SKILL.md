@@ -36,3 +36,6 @@ Use `change-detection-engine` and `engineering-change-review`.
 - Include positive observations alongside issues
 - Flag unrun validation honestly
 - Call `validate_change` and include its deterministic verdict without auto-fixing findings
+
+
+Read the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in .graphward/engines. Preserve configured model and reasoning settings.

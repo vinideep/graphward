@@ -1,8 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { CCE_RUN_PATH, type CceRunManifest } from "./cce.js";
+import { CCE_RUN_PATH, resolveCceIndex, type CceRunManifest } from "./cce.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
-import { GRAPHIFY_GRAPH_PATH, GRAPHIFY_RUN_PATH, type GraphifyRunManifest } from "./graphify.js";
+import { GRAPHIFY_GRAPH_PATH, GRAPHIFY_RUN_PATH, graphifyContentHash, type GraphifyRunManifest } from "./graphify.js";
 import { computeProviderSourceSnapshot, PROVIDER_DIR, toCanonicalPath } from "./workspace.js";
 import type { ProviderName } from "./types.js";
 
@@ -29,46 +29,50 @@ function inside(parent: string, candidate: string): boolean {
   return t === b || t.startsWith(`${b}/`);
 }
 
-async function graphifyState(root: string, workspaceHash: string): Promise<ProjectProviderRunStatus> {
+export async function graphifyState(root: string, workspaceHash: string): Promise<ProjectProviderRunStatus> {
   const manifest = await readJson<GraphifyRunManifest>(path.join(root, GRAPHIFY_RUN_PATH));
   if (!manifest) return { name: "graphify", health: "missing", fallback: true, message: "No Graphify extraction manifest exists for this project." };
   if (manifest.schemaVersion !== 1 || manifest.provider !== "graphify" || manifest.providerVersion !== PROVIDER_COMPATIBILITY.graphify.version) {
     return { name: "graphify", health: "invalid", fallback: true, message: "Graphify extraction metadata is invalid or uses an untested version." };
   }
+  if (!manifest.projectRoot || toCanonicalPath(manifest.projectRoot) !== toCanonicalPath(root) || !manifest.graphHash) return { name: "graphify", health: "invalid", fallback: true, message: "Graphify receipt is unbound, incomplete, or belongs to another project. Prepare current task context." };
   if (manifest.workspaceHash !== workspaceHash) {
     return { name: "graphify", health: "stale", fallback: true, message: "Graphify evidence does not match the current approved source universe.", generatedAt: manifest.generatedAt, workspaceHash: manifest.workspaceHash };
   }
   const graphLocation = path.resolve(root, manifest.graphPath || GRAPHIFY_GRAPH_PATH);
   if (!inside(path.join(root, PROVIDER_DIR), graphLocation)) {
-    return { name: "graphify", health: "invalid", fallback: true, message: "Graphify output path escapes EI's provider directory." };
+    return { name: "graphify", health: "invalid", fallback: true, message: "Graphify output path escapes GraphWard's provider directory." };
   }
   const graph = await readJson<{ nodes?: unknown; edges?: unknown; links?: unknown }>(graphLocation);
+  if (graph && manifest.graphHash && manifest.graphHash !== graphifyContentHash(await readFile(graphLocation))) return { name: "graphify", health: "invalid", fallback: true, message: "Graphify output hash does not match its activated receipt." };
   if (!graph || !Array.isArray(graph.nodes) || (!Array.isArray(graph.edges) && !Array.isArray(graph.links))) {
     return { name: "graphify", health: "invalid", fallback: true, message: "Graphify output is missing or malformed." };
   }
   return { name: "graphify", health: "current", fallback: false, message: "Graphify structural evidence matches the current approved source universe.", generatedAt: manifest.generatedAt, workspaceHash };
 }
 
-async function cceState(root: string, workspaceHash: string): Promise<ProjectProviderRunStatus> {
+export async function cceState(root: string, workspaceHash: string): Promise<ProjectProviderRunStatus> {
   const manifest = await readJson<CceRunManifest>(path.join(root, CCE_RUN_PATH));
   if (!manifest) return { name: "cce", health: "missing", fallback: true, message: "No CCE index manifest exists for this project." };
   if (manifest.schemaVersion !== 1 || manifest.provider !== "cce" || manifest.providerVersion !== PROVIDER_COMPATIBILITY.cce.version) {
     return { name: "cce", health: "invalid", fallback: true, message: "CCE index metadata is invalid or uses an untested version." };
   }
+  if (!manifest.projectRoot) return { name: "cce", health: "invalid", fallback: true, message: "CCE receipt is unbound. Prepare current task context." };
+  // An index copied from another checkout (CI cache, fresh clone) is rebased onto this project;
+  // per-hit file hashes still decide which of its spans are current.
+  const resolved = resolveCceIndex(root, manifest);
+  if (!resolved) return { name: "cce", health: "invalid", fallback: true, message: "CCE index paths escape GraphWard's provider directory." };
+  const origin = resolved.relocated ? ` (index relocated from ${resolved.from})` : "";
   if (manifest.workspaceHash !== workspaceHash) {
-    return { name: "cce", health: "stale", fallback: true, message: "CCE index does not match the current approved source universe.", generatedAt: manifest.generatedAt, workspaceHash: manifest.workspaceHash };
-  }
-  const providerRoot = path.join(root, PROVIDER_DIR);
-  if (!inside(providerRoot, manifest.indexedPath) || !inside(providerRoot, manifest.storagePath)) {
-    return { name: "cce", health: "invalid", fallback: true, message: "CCE index paths escape EI's provider directory." };
+    return { name: "cce", health: "stale", fallback: true, message: `CCE index does not match the current approved source universe${origin}.`, generatedAt: manifest.generatedAt, workspaceHash: manifest.workspaceHash };
   }
   try {
-    const [indexed, storage] = await Promise.all([stat(manifest.indexedPath), stat(manifest.storagePath)]);
+    const [indexed, storage] = await Promise.all([stat(resolved.indexedPath), stat(resolved.storagePath)]);
     if (!indexed.isDirectory() || !storage.isDirectory()) throw new Error("not directories");
   } catch {
     return { name: "cce", health: "missing", fallback: true, message: "CCE index workspace or storage is missing." };
   }
-  return { name: "cce", health: "current", fallback: false, message: "CCE index matches the current approved source universe.", generatedAt: manifest.generatedAt, workspaceHash };
+  return { name: "cce", health: "current", fallback: false, message: `CCE index matches the current approved source universe${origin}.`, generatedAt: manifest.generatedAt, workspaceHash };
 }
 
 /** Read-only validation of project-local provider evidence and indexes. */

@@ -94,6 +94,39 @@ test("detectIdes finds adapters from marker directories", () => {
   }
 });
 
+test("detectIdes unions project markers with globally installed IDE configs", () => {
+  const dir = initRepo();
+  const home = mkdtempSync(path.join(os.tmpdir(), "ei-home-"));
+  try {
+    mkdirSync(path.join(home, ".claude"));
+    mkdirSync(path.join(home, ".cursor"));
+    // No project markers yet: globals carry the detection.
+    assert.deepEqual(detectIdes(dir, home), ["claude-code", "cursor"], `expected global detection, got ${detectIdes(dir, home)}`);
+    // GraphWard's own installs create project markers; they must not mask the
+    // IDE the developer actually works in.
+    mkdirSync(path.join(dir, ".agents", "agents"), { recursive: true });
+    mkdirSync(path.join(dir, ".commandcode"));
+    const ides = detectIdes(dir, home);
+    assert.deepEqual(ides, ["commandcode", "antigravity", "claude-code", "cursor"], `expected union, got ${ides}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("detectIdes returns no adapters for a bare project on a bare machine", () => {
+  const dir = initRepo();
+  const home = mkdtempSync(path.join(os.tmpdir(), "ei-home-"));
+  try {
+    assert.deepEqual(detectIdes(dir, home), []);
+    mkdirSync(path.join(dir, ".cursor"));
+    assert.deepEqual(detectIdes(dir, home), ["cursor"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("runHealth reports graph stats and an overall verdict", async () => {
   const dir = initRepo();
   try {
@@ -105,4 +138,40 @@ test("runHealth reports graph stats and an overall verdict", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('health rejects duplicate node IDs and canonical missing endpoints', async()=>{
+ const dir=initRepo();
+ try {
+  await buildGraph(dir);
+  const {readFileSync}=await import('node:fs');
+  const graphPath=path.join(dir,'.graphward/graph/dependency-graph.json');
+  const graph=JSON.parse(readFileSync(graphPath,'utf8'));
+  graph.nodes.push({...graph.nodes[0]});
+  graph.edges.push({from:graph.nodes[0].id,to:'absent-target',relation:'calls',confidence:'unknown',evidence:[],metadata:{}});
+  writeFileSync(graphPath,JSON.stringify(graph));
+  const result=await runHealth(dir);
+  assert.equal(result.ok,false);
+  assert.equal(result.json.graph.duplicateNodeIds.length,1);
+  assert.equal(result.json.graph.missingEndpoints.length,1);
+ } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test('health fails unverified material documents and reports explicit navigation-only guides',async()=>{
+ const dir=initRepo();
+ try {
+  await buildGraph(dir);
+  mkdirSync(path.join(dir,'.graphward/knowledge-base'),{recursive:true});
+  writeFileSync(path.join(dir,'.graphward/knowledge-base/valid.md'),'Alpha returns one. (evidence: src/a.js:1)\n');
+  writeFileSync(path.join(dir,'.graphward/knowledge-base/uncited.md'),'# Material behavior\nThe backend always authenticates requests.\n');
+  writeFileSync(path.join(dir,'.graphward/knowledge-base/navigation.md'),'<!-- graphward: navigation-only -->\n# Navigation\n- `src/`\n');
+  const {recordEvidenceHashes}=await import('../dist/evidence/index.js');
+  await recordEvidenceHashes(dir);
+  const result=await runHealth(dir);
+  assert.equal(result.ok,false);
+  assert.equal(result.json.evidence.unverifiedDocuments.length,1);
+  assert.match(result.json.evidence.unverifiedDocuments[0].path,/uncited/);
+  assert.equal(result.json.evidence.navigationOnlyDocuments,1);
+ } finally {rmSync(dir,{recursive:true,force:true});}
 });

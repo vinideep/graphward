@@ -1,7 +1,9 @@
+import type { TsConfigInfo } from "./typescript-compiler.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { GraphNode, GraphEdge } from "../schema.js";
 import { LITERAL_TOKEN, lineOf, literalAt, maskSource } from "./scan.js";
+import { ProjectFilePolicy, readApprovedSource } from "../../project-files/index.js";
 
 export interface ImportResult {
   nodes: GraphNode[];
@@ -38,6 +40,40 @@ async function resolveRelative(specifier: string, fromFile: string, root: string
     if (await isFile(candidate)) return path.relative(root, candidate).replace(/\\/g, "/");
   }
   return null;
+}
+
+/**
+ * Tests commonly import the compiled build (`../dist/x.js`, resolved to `dist/x.d.ts`), which
+ * project policy excludes as generated output. Treating that as an external dependency left
+ * every such test with no edge to the code it exercises, so impact analysis selected no tests.
+ * Map build output back to its source through the TypeScript `outDir` -> `rootDir` relation
+ * (falling back to `dist|build` -> `src` when no config declares an outDir). Only an existing,
+ * policy-approved source file is returned; otherwise the import stays an honest unknown.
+ */
+const BUILD_OUTPUT_SUFFIX = /(?:\.d\.(?:m|c)?ts|\.(?:m|c)?js)$/;
+const SOURCE_EXTS = [".ts", ".tsx", ".mts", ".cts"];
+async function sourceForBuildOutput(candidate: string, root: string, configs: Array<{ options?: { outDir?: string; rootDir?: string } }>, policy: ProjectFilePolicy): Promise<string | undefined> {
+  const pairs: Array<{ outDir: string; rootDirs: string[] }> = [];
+  for (const config of configs) {
+    const outDir = config.options?.outDir;
+    if (!outDir) continue;
+    pairs.push({ outDir: path.resolve(root, outDir), rootDirs: config.options?.rootDir ? [path.resolve(root, config.options.rootDir)] : [path.join(root, "src"), root] });
+  }
+  if (!pairs.length) for (const out of ["dist", "build"]) pairs.push({ outDir: path.join(root, out), rootDirs: [path.join(root, "src")] });
+  for (const { outDir, rootDirs } of pairs) {
+    const relativeToOut = path.relative(outDir, path.resolve(root, candidate));
+    if (!relativeToOut || relativeToOut.startsWith("..") || path.isAbsolute(relativeToOut) || !BUILD_OUTPUT_SUFFIX.test(relativeToOut)) continue;
+    const stem = relativeToOut.replace(BUILD_OUTPUT_SUFFIX, "");
+    for (const rootDir of rootDirs) {
+      for (const ext of SOURCE_EXTS) {
+        const source = path.join(rootDir, `${stem}${ext}`);
+        const relative = path.relative(root, source).replace(/\\/g, "/");
+        if (relative.startsWith("..") || path.isAbsolute(relative) || !(await isFile(source))) continue;
+        if ((await policy.explainExisting(relative))?.included) return relative;
+      }
+    }
+  }
+  return undefined;
 }
 
 // Resolve a JS/TS specifier to a stable node id
@@ -128,7 +164,33 @@ function collectJSMatches(source: ReturnType<typeof maskSource>): RawMatch[] {
   return out;
 }
 
-async function extractJSImports(filePath: string, root: string): Promise<ImportResult> {
+function collectASTMatches(content: string, filePath: string, ts: any): RawMatch[] {
+  const file = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true);
+  const out: RawMatch[] = [];
+  const add = (node: any, literal: any, typeOnly: boolean, kind: RawMatch["kind"]) => {
+    if (!literal || !ts.isStringLiteralLike(literal) || literal.text.startsWith("node:")) return;
+    out.push({ specifier: literal.text, typeOnly, kind, line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1 });
+  };
+  const visit = (node: any) => {
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const named = clause?.namedBindings;
+      const namedTypeOnly = !clause?.name && named && ts.isNamedImports(named) && named.elements.length > 0 && named.elements.every((item: any) => item.isTypeOnly);
+      add(node, node.moduleSpecifier, clause?.isTypeOnly === true || namedTypeOnly === true, "static");
+    } else if (ts.isExportDeclaration(node)) {
+      const clause = node.exportClause;
+      add(node, node.moduleSpecifier, node.isTypeOnly === true || clause && ts.isNamedExports(clause) && clause.elements.length > 0 && clause.elements.every((item: any) => item.isTypeOnly), "reexport");
+    } else if (ts.isCallExpression(node) && node.arguments.length === 1) {
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) add(node, node.arguments[0], false, "dynamic");
+      else if (ts.isIdentifier(node.expression) && node.expression.text === "require") add(node, node.arguments[0], false, "require");
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return out;
+}
+
+async function extractJSImports(filePath: string, root: string, existingPolicy?: ProjectFilePolicy, knownConfigs?: TsConfigInfo[]): Promise<ImportResult> {
   let content: string;
   try {
     content = await readFile(filePath, "utf8");
@@ -146,17 +208,35 @@ async function extractJSImports(filePath: string, root: string): Promise<ImportR
   // from|to|relation -> already emitted, so a type-only import is never also
   // counted as a runtime import (the old `[^'"]*` spanned `type { Foo }`).
   const seen = new Set<string>();
+  const { loadTypeScriptCompiler, discoverTsConfigs, owningConfig } = await import("./typescript-compiler.js");
+  const compiler = await loadTypeScriptCompiler(root);
+  const policy = existingPolicy ?? await ProjectFilePolicy.load(root);
+  // Discovering configs expands their include globs over the whole tree: a graph build passes
+  // them in once instead of rediscovering them for every file.
+  const configs = compiler ? knownConfigs ?? [...discoverTsConfigs(root, compiler).values()] : [];
+  const applicable = owningConfig(configs, filePath);
 
-  for (const { specifier, typeOnly, line, kind } of collectJSMatches(source)) {
+  if (!compiler) unknowns.push(`AST import analysis unavailable for ${relFile}; lexical import matches are inferred.`);
+  for (const { specifier, typeOnly, line, kind } of compiler ? collectASTMatches(content, filePath, compiler) : collectJSMatches(source)) {
     {
       const relation = typeOnly ? "imports-type" : "imports";
 
       let targetId: string;
       let targetNode: GraphNode;
 
-      if (specifier.startsWith(".")) {
-        const resolvedPath = await resolveRelative(specifier, filePath, root);
-        if (resolvedPath) {
+      const compilerResolution = compiler?.resolveModuleName(specifier, filePath, applicable?.options ?? {}, compiler.sys).resolvedModule?.resolvedFileName;
+      const compilerRelative = compilerResolution ? path.relative(root, compilerResolution).replace(/\\/g, "/") : undefined;
+      const localResolution = compilerRelative && !compilerRelative.startsWith("../") && !compilerRelative.includes("node_modules/") ? compilerRelative : undefined;
+      if (specifier.startsWith(".") || localResolution) {
+        const candidate = localResolution ?? await resolveRelative(specifier, filePath, root);
+        const decision = candidate ? await policy.explainExisting(candidate) : undefined;
+        const fromBuildOutput = candidate && decision && !decision.included ? await sourceForBuildOutput(candidate, root, configs, policy) : undefined;
+        const resolvedPath = fromBuildOutput ?? (candidate && decision?.included ? candidate : undefined);
+        if (candidate && decision && !decision.included && !fromBuildOutput) {
+          targetId = `external:${candidate}`;
+          targetNode = { id: targetId, kind: "external", label: path.basename(candidate), confidence: "unknown", metadata: { external: true, excludedPath: candidate, policySource: decision.source, policyReason: decision.reason }, evidence: [`${relFile}:${line}`] };
+          unknowns.push(`Import target excluded by project policy at ${relFile}:${line}: ${candidate} (${decision.reason})`);
+        } else if (resolvedPath) {
           const idPath = resolvedPath.replace(/\.(tsx?|jsx?|mjs|cjs|mts|cts)$/, "");
           targetId = `module:${idPath}`;
           targetNode = {
@@ -165,7 +245,7 @@ async function extractJSImports(filePath: string, root: string): Promise<ImportR
             label: path.basename(idPath),
             path: resolvedPath, // a real file — verified against disk
             confidence: "verified",
-            metadata: {},
+            metadata: { resolution: localResolution ? "typescript-compiler" : "filesystem" },
             evidence: [`${relFile}:${line}`],
           };
         } else {
@@ -209,8 +289,8 @@ async function extractJSImports(filePath: string, root: string): Promise<ImportR
         from: sourceNode.id,
         to: targetId,
         relation,
-        confidence: "verified", // the statement itself is verified; node confidence carries resolution
-        metadata: kind === "dynamic" || kind === "require" ? { [kind]: true } : {},
+        confidence: compiler ? "verified" : "inferred",
+        metadata: { extraction: compiler ? "typescript-ast" : "lexical-fallback", ...(kind === "dynamic" || kind === "require" ? { [kind]: true } : {}) },
         evidence: [`${relFile}:${line}`],
       });
     }
@@ -219,7 +299,7 @@ async function extractJSImports(filePath: string, root: string): Promise<ImportR
   return { nodes, edges, unknowns };
 }
 
-async function extractPythonImports(filePath: string, root: string): Promise<ImportResult> {
+async function extractPythonImports(filePath: string, root: string, policy?: ProjectFilePolicy): Promise<ImportResult> {
   let content: string;
   try {
     content = await readFile(filePath, "utf8");
@@ -240,56 +320,100 @@ async function extractPythonImports(filePath: string, root: string): Promise<Imp
   };
   const nodes: GraphNode[] = [sourceNode];
   const edges: GraphEdge[] = [];
-  const lines = content.split("\n");
+  const add = (id: string, kind: "module" | "package", label: string, line: number, file?: string) => {
+    if (id === sourceId) return;
+    nodes.push({ id, kind, label, ...(file ? { path: file } : {}), confidence: "verified", metadata: {}, evidence: [] });
+    edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${relWithExt}:${line}`] });
+  };
+  const unknowns: string[] = [];
+  const addFile = async (file: string, line: number) => {
+    const decision = policy ? await policy.explainExisting(path.join(root, file)) : undefined;
+    if (decision && !decision.included) { unknowns.push(`Import target excluded by project policy at ${relWithExt}:${line}: ${file}`); return; }
+    add(`module:${file.replace(/\.py$/, "")}`, "module", path.basename(file, ".py"), line, file);
+  };
+  /** Files `from <base>/<module> import <names>` loads: the module itself plus every name that is a submodule. */
+  const resolveFrom = async (base: string, module: string, names: string[]): Promise<string[]> => {
+    const target = path.join(base, ...module.split(".").filter(Boolean));
+    const found: string[] = [];
+    const own = await pythonModuleFile(target);
+    if (own) found.push(own);
+    if (await isDirectory(target)) for (const name of names) { const file = await pythonModuleFile(path.join(target, name)); if (file) found.push(file); }
+    return found.map(file => path.relative(root, file).replace(/\\/g, "/"));
+  };
+  /**
+   * Where an absolute import can start: the file's parents up to the root and their `src/`. A
+   * package is not an import root, so `import logging` beside an `app/logging.py` stays the standard
+   * library, unless it is also where the project is run from (a repository or manifest folder).
+   */
+  const bases: string[] = [];
+  for (let dir = path.dirname(path.resolve(filePath)); ; dir = path.dirname(dir)) {
+    if (dir === path.resolve(root) || !(await isFile(path.join(dir, "__init__.py"))) || await isPythonProjectRoot(dir)) bases.push(dir);
+    bases.push(path.join(dir, "src"));
+    if (dir === path.resolve(root) || path.dirname(dir) === dir) break;
+  }
+  const resolveAbsolute = async (module: string, names: string[]): Promise<string[]> => {
+    for (const base of bases) { const found = await resolveFrom(base, module, names); if (found.length) return found; }
+    return [];
+  };
 
+  const lines = content.split("\n");
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx].trim();
-    let targetName: string | null = null;
-    let internal = false;
+    const at = lineIdx + 1;
 
-    // from .foo import bar  (relative)
-    const relativeMatch = line.match(/^from\s+(\.+)([\w.]*)\s+import\s+/);
-    if (relativeMatch) {
-      const dots = relativeMatch[1];
-      const mod = relativeMatch[2];
-      // relative import — treat as internal module
-      const levels = dots.length;
-      const parts = rel.split(path.sep);
-      const base = parts.slice(0, Math.max(0, parts.length - levels)).join("/");
-      targetName = mod ? `${base}/${mod.replace(/\./g, "/")}` : base;
-      internal = true;
-    }
-
-    if (!internal) {
-      // from foo import bar
-      const fromMatch = line.match(/^from\s+([\w.]+)\s+import\s+/);
-      if (fromMatch) targetName = fromMatch[1].split(".")[0];
-    }
-
-    if (!internal) {
-      // import foo, bar
-      const importMatch = line.match(/^import\s+([\w., ]+)/);
-      if (importMatch) {
-        for (const part of importMatch[1].split(",")) {
-          const name = part.trim().split(".")[0];
-          if (name) {
-            const id = `pkg:${name}`;
-            nodes.push({ id, kind: "package", label: name, confidence: "verified", metadata: {}, evidence: [] });
-            edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${lineIdx + 1}`] });
-          }
+    const from = line.match(/^from\s+(\.*)([\w.]*)\s+import\s+(.*)$/);
+    if (from && (from[1] || from[2])) {
+      let imported = from[3];
+      // Names in parentheses or after a backslash continue on the following lines.
+      for (let next = lineIdx + 1; next < lines.length && next < lineIdx + 200 && ((imported.includes("(") && !imported.includes(")")) || /\\\s*$/.test(imported)); next++) imported = `${imported.replace(/\\\s*$/, "").replace(/#.*$/, "")} ${lines[next].replace(/#.*$/, "").trim()}`;
+      const names = imported.replace(/#.*$/, "").replace(/[()]/g, " ").split(",").map(part => part.trim().split(/\s+/)[0]).filter(name => /^\w+$/.test(name));
+      const [, dots, module] = from;
+      if (dots) {
+        let base = path.dirname(path.resolve(filePath));
+        for (let level = 1; level < dots.length; level++) base = path.dirname(base);
+        const found = await resolveFrom(base, module, names);
+        if (found.length) for (const file of found) await addFile(file, at);
+        else {
+          const target = path.relative(root, path.join(base, ...module.split(".").filter(Boolean))).replace(/\\/g, "/");
+          if (target && !target.startsWith("..")) add(`module:${target}`, "module", path.basename(target), at);
         }
-        continue;
+      } else {
+        const found = await resolveAbsolute(module, names);
+        if (found.length) for (const file of found) await addFile(file, at);
+        else add(`pkg:${module.split(".")[0]}`, "package", module.split(".")[0], at);
+      }
+      continue;
+    }
+
+    const plain = line.match(/^import\s+([\w., ]+)/);
+    if (plain) {
+      for (const part of plain[1].split(",")) {
+        const module = part.trim().split(/\s+/)[0];
+        if (!module) continue;
+        const found = await resolveAbsolute(module, []);
+        if (found.length) for (const file of found) await addFile(file, at);
+        else add(`pkg:${module.split(".")[0]}`, "package", module.split(".")[0], at);
       }
     }
-
-    if (targetName) {
-      const id = internal ? `module:${targetName}` : `pkg:${targetName}`;
-      const kind = internal ? "module" : "package";
-      nodes.push({ id, kind, label: path.basename(targetName), confidence: "verified", metadata: {}, evidence: [] });
-      edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${lineIdx + 1}`] });
-    }
   }
-  return { nodes, edges };
+  return { nodes, edges, unknowns };
+}
+
+/** The file a Python module path loads: `x.py`, or the package's `x/__init__.py`. */
+async function pythonModuleFile(target: string): Promise<string | undefined> {
+  for (const candidate of [`${target}.py`, path.join(target, "__init__.py")]) if (await isFile(candidate)) return candidate;
+  return undefined;
+}
+
+const PYTHON_ROOT_MARKERS = [".git", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "pytest.ini", "tox.ini", "manage.py", "conftest.py"];
+
+async function isPythonProjectRoot(dir: string): Promise<boolean> {
+  for (const marker of PYTHON_ROOT_MARKERS) { try { await stat(path.join(dir, marker)); return true; } catch { /* next */ } }
+  return false;
+}
+
+async function isDirectory(candidate: string): Promise<boolean> {
+  try { return (await stat(candidate)).isDirectory(); } catch { return false; }
 }
 
 async function extractGoImports(filePath: string, root: string): Promise<ImportResult> {
@@ -499,62 +623,21 @@ async function extractJavaImports(filePath: string, root: string): Promise<Impor
 
 import { parseWithTreeSitter } from "./tree-sitter.js";
 
-export async function extractImports(filePath: string, root: string): Promise<ImportResult> {
+export async function extractImports(filePath: string, root: string, policy?: ProjectFilePolicy, configs?: TsConfigInfo[]): Promise<ImportResult> {
   const ext = path.extname(filePath).toLowerCase();
   
   let content: string;
   try {
-    content = await readFile(filePath, "utf8");
+    content = (await readApprovedSource(root, filePath, policy)).content;
   } catch {
     return { nodes: [], edges: [] };
   }
 
-  const tsResult = await parseWithTreeSitter(filePath, content);
-  if (tsResult && tsResult.imports.length > 0) {
-    // Basic mapping from tree-sitter imports back to graph edges
-    const relWithExt = path.relative(root, filePath).replace(/\\/g, "/");
-    const idPath = relWithExt.replace(/\.(tsx?|jsx?|mjs|cjs|mts|cts|py|go|rs|rb|java|kt)$/, "");
-    const sourceNode: GraphNode = {
-      id: `module:${idPath}`,
-      kind: "module",
-      label: path.basename(idPath),
-      path: relWithExt,
-      confidence: "verified",
-      metadata: {},
-      evidence: [relWithExt],
-    };
-    const nodes: GraphNode[] = [sourceNode];
-    const edges: GraphEdge[] = [];
-    
-    for (const imp of tsResult.imports) {
-      const targetId = imp.source.startsWith(".") 
-        ? `module:${imp.source}` // This is a simplification; relative resolution needs full path logic. But the prompt just asks for the fallback.
-        : `pkg:${imp.source.split("/")[0]}`;
-      nodes.push({
-        id: targetId,
-        kind: imp.source.startsWith(".") ? "module" : "package",
-        label: path.basename(imp.source),
-        confidence: "verified",
-        metadata: {},
-        evidence: [`${relWithExt}`]
-      });
-      edges.push({
-        from: sourceNode.id,
-        to: targetId,
-        relation: "imports",
-        confidence: "verified",
-        metadata: {},
-        evidence: [`${relWithExt}`]
-      });
-    }
-    return { nodes, edges };
-  }
-
-  if ([".ts", ".tsx", ".js", ".mjs", ".cjs"].includes(ext)) {
-    return extractJSImports(filePath, root);
+  if ([".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"].includes(ext)) {
+    return extractJSImports(filePath, root, policy, configs);
   }
   if (ext === ".py") {
-    return extractPythonImports(filePath, root);
+    return extractPythonImports(filePath, root, policy);
   }
   if (ext === ".go") {
     return extractGoImports(filePath, root);

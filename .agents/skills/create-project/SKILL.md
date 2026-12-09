@@ -5,7 +5,7 @@ description: Create a new project from scratch with full AIDLC — from architec
 
 # Create Project
 
-Chain `greenfield-architect` → scaffold → `initialize-intelligence-skill` → `convention-detector` to produce a fully instrumented project with engineering intelligence from day one.
+Chain `greenfield-architect` → scaffold → `initialize-intelligence-skill` → `convention-detector` to produce a fully instrumented project with GraphWard intelligence from day one.
 
 ## Input
 
@@ -62,3 +62,6 @@ A complete, scaffolded project with:
 - The scaffold must be functional — buildable and testable from the start
 - Intelligence initialization must produce evidence-backed artifacts, not templates
 - This workflow creates a new project and modifies the scaffolded project code
+
+
+Read the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in .graphward/engines. Preserve configured model and reasoning settings.

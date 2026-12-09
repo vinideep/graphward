@@ -1,56 +1,52 @@
 # AI-DLC State
-<!-- freshness: last_checked=2026-09-03 -->
+<!-- freshness: last_checked=2026-11-24 -->
 
 ## Current Position
 
 | Field | Value |
 |---|---|
-| Phase | Transition |
-| Stage | Local validation complete; release matrix pending |
+| Phase | construction |
+| Stage | Lean MCP profile, faster search and background setup indexing verified |
 | Active workflow | `graphward` |
-| Active hat | Quality Agent |
-| Active unit | IMP-002 end-to-end validation and simple sync |
-| Completion status | Implementation and local qualification complete; CI matrix pending |
-
-## Workspace Classification
-
-**Brownfield.** The current package is version 4.2.0. EI's approved provider workspace contains 192 files across 59 TypeScript and 32 JavaScript source files; generated adapters, build output, caches and fixtures are excluded from production intelligence. (evidence: package.json:3, .graphward/context/initialization-evidence.json)
-
-## Reverse Engineering Outputs (this initialization)
-
-| Artifact | Status |
-|---|---|
-| `$EIknowledge-base/00-15` | Written (16 documents) |
-| `$EImemory/*.md` | Written (5 documents) |
-| `$EIcontext/*.md` | Written (6 documents) |
-| `$EIevents/*.md` | Written (5 documents) |
-| `$EIgraph/*.json` + architecture-map.md | Written (4 JSON graphs + Mermaid map) |
-| `$AIDLCdiscovery/vision.md`, `technical-environment.md` | Written |
-| `$AIDLCinception/requirements.md` | Written (N/A — no feature requirements yet; this record documents the initialization scope) |
-| `$AIDLCagile/*.md` | Written (product-backlog, sprint-plan, acceptance-criteria, DoR, DoD, retrospective — seeded, empty/placeholder where no active feature work exists) |
-| `$AIDLCconstruction/cross-unit-discoveries.md` | Written (empty log, ready for future construction units) |
-| `$EIchanges/CHG-000-initialization.md` | Historical initialization record retained |
-| `$EIchanges/CHG-001-context-orchestrator.md` | Written with implementation and validation evidence |
-| `$EIchanges/CHG-002-e2e-validation-and-simple-sync.md` | Written with implementation, parity, and release evidence |
+| Active hat | graphward |
+| Active unit | IMP-ab-2026-11-walk |
+| Completion status | in-progress |
 
 ## Progress Breadcrumb
 
 ```
-AI-DLC: Transition -> Local validation and synchronization -> Complete locally; pending remote CI matrix
+AI-DLC: construction -> lean-defaults -> verified
 ```
 
 ## Active Delivery
 
-EPIC-001 and FEAT-001 through FEAT-005 are implemented and locally validated. GraphWard remains the canonical knowledge owner; Graphify is structural evidence and CCE is scoped retrieval. The only open release qualification is execution of the declared cross-platform provider matrix.
+AUDIT-REPAIR-20261026 local source/runtime/intelligence unit complete: all45 audited finding corrections or tested capability boundaries,81owned product paths,658/658full tests in candidate and original root,16/16integration,36/36audit replay groups, current-generation independent IR retest, validation/Construction pass. See reports/repairs-2026-10-26/DELIVERY.md for exact evidence and open activation/qualification boundaries.
 
 ## Unknowns
 
-- Remote CI execution state is unavailable from this local workspace. Do not infer those jobs passed from the workflow definition.
+- Overall install health still flags the pre-existing installed manifest1.3.1 versus canonical package1.3.3. Read-only supported update preview proposes39managed changes/0conflicts; protected installed adapter updates remain unapplied.
+- Existing pre-repair desktop MCP connection requires supported reconnect. Fresh owned SDK MCP already initialized/listed31tools and reported current loaded/disk4773generation; that does not reload the existing connection.
+- Remote CI, native host/platform matrix, Windows descendant cleanup and actual browser execution remain unrun; no universal enforcement claim.
+- No held-out real model experiment or live host usage reconciliation establishes coding accuracy or token savings. Synthetic consistency and character estimates remain qualified.
+- Other projects and global settings retain their existing installations; no publishing/deployment/commits/pushes/provider downloads occurred.
+- Scripts and benchmark fixtures remain outside canonical provider indexing by existing .gwignore; direct source/test review evidence is retained separately.
+- 64dead-export candidates remain advisory; no deletion without consumer/dynamic registration evidence.
+- Historical pending guided-onboarding requirements and earlier programme decisions remain separately dated; this repair does not silently approve or deliver them.
 
 ## Current Validation Unit
 
-IMP-002 verified the user journey in a disposable Shiplogic-shaped project. The
-CLI now supports a deterministic `sync` command for graph, provider indexes,
-and derived claims, while source edits explicitly request a follow-up
-evidence-aware prose synchronization. Provider-backed initialization is
-optional unless `--require-providers` is supplied.
+Current runtime4773a20152bd268f2634abf09477de4ae2f8cb37f983b2c7c608c4f45c45b76f; original-root required baseline105dirty paths covered without source drift.152current citations,603verified claims, freshness Proceed38artifacts. HEAD/index and unrelated source preserved.
+
+## EPIC-003 delivery checkpoint
+
+- Status: parked 2026-12-07 (TKT-025 stays open under FEAT-009)
+
+## EPIC-004 delivery checkpoint
+
+- Phase: inception
+- Stage: first feature review
+- Workflow: `deliver-backlog`
+- Active feature: FEAT-012 (approved 2026-12-07)
+- Done: TKT-026 (routing corpus and baseline), TKT-027 (triage signals)
+- Next: TKT-028 (needs the FEAT-013 approval and an OK for 15 runs)
+- AI-DLC: construction -> TKT-027 done -> FEAT-013 awaiting approval

@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "slug": "actually-need-option-find-business-logic",
+  "request": "actually we need a option to find the business logic errors and logic errors and security, bcz then only it should be a good tools, so we need to figure out how can we efficiently achieve these.\nIt should analyse the codebase based on the cce and graphify context and figure out the issues and ask questions about the issues with examples and give the suggestions to fix it and keep it in the record, also ask is there any intention for this logic or any external system is using this, this will make this tool trustworthy and perfect.\nAlso in the claude we can orchestrate the models i think for decision and analysis we can use the higher model like opus, for coding and all we can use the sonnet and haiku so that we can reduce the token cost also right think about that too and let do a plan for that and lets implement this in the other AI IDE too",
+  "createdAt": "2026-12-05T06:05:51.819Z",
+  "updatedAt": "2026-12-05T06:05:52.219Z",
+  "round": 0,
+  "nodes": [
+    {
+      "id": "q1",
+      "category": "behaviour",
+      "kind": "decision",
+      "question": "What should one audit run cover by default?",
+      "dependsOn": [],
+      "options": [
+        "Area you name, ranked (Recommended)",
+        "Whole repo every time",
+        "Only changed files"
+      ],
+      "evidence": [],
+      "status": "open"
+    },
+    {
+      "id": "q2",
+      "category": "behaviour",
+      "kind": "decision",
+      "question": "When a finding might be intentional (\"is this logic on purpose, or does an external system rely on it?\"), how should the answer be kept?",
+      "dependsOn": [],
+      "options": [
+        "Committed findings log (Recommended)",
+        "Private per-user log"
+      ],
+      "evidence": [],
+      "status": "open"
+    },
+    {
+      "id": "q3",
+      "category": "behaviour",
+      "kind": "decision",
+      "question": "How should models be split by role?",
+      "dependsOn": [],
+      "options": [
+        "Opus analyse, Sonnet code, Haiku search (Recommended)",
+        "Opus analyse, Sonnet everything else",
+        "Only recommend, no routing"
+      ],
+      "evidence": [],
+      "status": "open"
+    },
+    {
+      "id": "q4",
+      "category": "behaviour",
+      "kind": "decision",
+      "question": "After you confirm a finding is a real bug, what should happen?",
+      "dependsOn": [],
+      "options": [
+        "Suggest fix, apply on your yes (Recommended)",
+        "Report only",
+        "Fix all confirmed bugs"
+      ],
+      "evidence": [],
+      "status": "open"
+    },
+    {
+      "id": "q5",
+      "category": "interfaces",
+      "kind": "decision",
+      "question": "What exactly does it print on success, and what does --json return?",
+      "why": "Scripts and tests depend on the exact text and JSON shape; an unstated format gets guessed.",
+      "dependsOn": [],
+      "options": [
+        "One line per item (e.g. \"Removed X\"), and --json prints one object whose keys the spec names",
+        "Human-readable text only, no --json",
+        "JSON only"
+      ],
+      "recommended": 0,
+      "evidence": [],
+      "status": "open"
+    },
+    {
+      "id": "q6",
+      "category": "failure",
+      "kind": "decision",
+      "question": "What happens on bad input: a missing argument, or a name or ID that does not exist?",
+      "why": "Exit codes and messages are part of the interface.",
+      "dependsOn": [],
+      "options": [
+        "Missing argument: usage and exit 2; unknown name or ID: a message naming it and exit 1",
+        "Exit 1 with a message for both",
+        "Print a warning and exit 0"
+      ],
+      "recommended": 0,
+      "evidence": [],
+      "status": "open"
+    }
+  ],
+  "categories": {
+    "scope": {
+      "status": "open"
+    },
+    "actors": {
+      "status": "open"
+    },
+    "behaviour": {
+      "status": "open"
+    },
+    "data": {
+      "status": "open"
+    },
+    "interfaces": {
+      "status": "open"
+    },
+    "failure": {
+      "status": "open"
+    },
+    "quality": {
+      "status": "open"
+    },
+    "integrations": {
+      "status": "open"
+    },
+    "operations": {
+      "status": "open"
+    },
+    "terminology": {
+      "status": "open"
+    },
+    "done": {
+      "status": "open"
+    }
+  }
+}

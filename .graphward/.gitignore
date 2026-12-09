@@ -3,3 +3,9 @@ memory/users/
 telemetry/
 providers/
 .verify/
+knowledge-base/
+graph/
+claims/
+context/
+reports/
+experiment-baselines/

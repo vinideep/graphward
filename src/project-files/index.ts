@@ -1,8 +1,8 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
-import { loadEiConfig, type ProjectFilesConfig } from "../config/index.js";
+import { loadGwConfig, type ProjectFilesConfig } from "../config/index.js";
 
-export type PolicySource = "explicit-include" | "explicit-exclude" | "eiignore" | "gitignore" | "built-in" | "default" | "safety";
+export type PolicySource = "explicit-include" | "explicit-exclude" | "gwignore" | "eiignore" | "gitignore" | "built-in" | "default" | "safety";
 
 export interface FileDecision {
   path: string;
@@ -13,10 +13,11 @@ export interface FileDecision {
 }
 
 interface IgnoreRule {
-  source: "eiignore" | "gitignore";
+  source: "gwignore" | "eiignore" | "gitignore";
   pattern: string;
   include: boolean;
   regex: RegExp;
+  base: string;
 }
 
 export interface CollectProjectFilesOptions {
@@ -29,7 +30,7 @@ export interface CollectProjectFilesOptions {
 // indexing them as application source causes provider output to outrank the
 // repository it is meant to describe.
 const SAFETY_EXCLUDES = [
-  "node_modules/", ".git/", ".graphward/", "dist/", "build/", "coverage/",
+  "node_modules/", ".git/", ".graphward/", ".engineering-intelligence/", "dist/", "build/", "coverage/",
   "__pycache__/", ".venv/", "venv/", "vendor/", "target/", ".gradle/", ".next/", ".cache/",
   ".agent/", ".agents/", ".claude/", ".cursor/", ".codex/", ".gemini/", ".commandcode/",
   ".github/skills/", ".github/agents/", ".github/prompts/",
@@ -49,7 +50,18 @@ function escapeRegex(value: string): string {
   return value.replace(/[.+^${}()|[\]\\]/g, "\\$&");
 }
 
+// explain() matches every entry against ~25 safety patterns plus configured globs. Compiling each
+// pattern per call cost hundreds of thousands of RegExp compilations per walk on a large repository.
+// Patterns are pure strings, so a memoized compilation is exactly equivalent.
+const GLOB_CACHE = new Map<string, RegExp>();
 function globRegex(rawPattern: string): RegExp {
+  const cached = GLOB_CACHE.get(rawPattern);
+  if (cached) return cached;
+  const compiled = compileGlob(rawPattern);
+  if (GLOB_CACHE.size < 10_000) GLOB_CACHE.set(rawPattern, compiled);
+  return compiled;
+}
+function compileGlob(rawPattern: string): RegExp {
   let pattern = slash(rawPattern.trim());
   const directory = pattern.endsWith("/");
   if (directory) pattern = pattern.slice(0, -1);
@@ -87,7 +99,7 @@ function matches(pattern: string, relativePath: string): boolean {
 
 async function readRules(root: string, file: string, source: IgnoreRule["source"]): Promise<IgnoreRule[]> {
   try {
-    const text = await readFile(path.join(root, file), "utf8");
+    const text = await readFile(await containedFilePath(root, file), "utf8");
     const rules: IgnoreRule[] = [];
     for (const raw of text.split("\n")) {
       const trimmed = raw.trim();
@@ -95,44 +107,65 @@ async function readRules(root: string, file: string, source: IgnoreRule["source"
       const include = trimmed.startsWith("!");
       const pattern = include ? trimmed.slice(1) : trimmed;
       if (!pattern) continue;
-      rules.push({ source, pattern, include, regex: globRegex(pattern) });
+      rules.push({ source, pattern, include, regex: globRegex(pattern), base: source === "gitignore" ? slash(path.dirname(file)).replace(/^\.$/, "") : "" });
     }
     return rules;
-  } catch {
-    return [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`Cannot establish ignore policy from contained ${file}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
 function lastRule(rules: IgnoreRule[], relativePath: string): IgnoreRule | undefined {
   let result: IgnoreRule | undefined;
-  for (const rule of rules) if (rule.regex.test(relativePath)) result = rule;
+  for (const rule of rules) {
+    if (rule.base && !relativePath.startsWith(`${rule.base}/`)) continue;
+    const local = rule.base ? relativePath.slice(rule.base.length + 1) : relativePath;
+    if (rule.regex.test(local)) result = rule;
+  }
   return result;
 }
 
 export class ProjectFilePolicy {
   readonly root: string;
   readonly config: ProjectFilesConfig;
-  private readonly eiRules: IgnoreRule[];
+  private readonly gwRules: IgnoreRule[];
   private readonly gitRules: IgnoreRule[];
   private readonly realRoot: string;
 
-  private constructor(root: string, realRoot: string, config: ProjectFilesConfig, eiRules: IgnoreRule[], gitRules: IgnoreRule[]) {
+  private constructor(root: string, realRoot: string, config: ProjectFilesConfig, gwRules: IgnoreRule[], gitRules: IgnoreRule[]) {
     this.root = root;
     this.realRoot = realRoot;
     this.config = config;
-    this.eiRules = eiRules;
+    this.gwRules = gwRules;
     this.gitRules = gitRules;
   }
 
   static async load(root: string): Promise<ProjectFilePolicy> {
     const resolved = path.resolve(root);
-    const [realRoot, config, eiRules, gitRules] = await Promise.all([
+    const [realRoot, config, gwRules, eiRules, gitRules] = await Promise.all([
       realpath(resolved).catch(() => resolved),
-      loadEiConfig(resolved),
+      loadGwConfig(resolved),
+      readRules(resolved, ".gwignore", "gwignore"),
       readRules(resolved, ".eiignore", "eiignore"),
       readRules(resolved, ".gitignore", "gitignore"),
     ]);
-    return new ProjectFilePolicy(resolved, realRoot, config.projectFiles, eiRules, gitRules);
+    const ignoreRules = gwRules.length > 0 ? gwRules : eiRules;
+    const policy = new ProjectFilePolicy(resolved, realRoot, config.projectFiles, ignoreRules, gitRules);
+    // Git ignore files are rooted at their own directory. Discover them once,
+    // pruning excluded directories before inspecting any descendants.
+    const visit = async (directory: string): Promise<void> => {
+      let entries;
+      try { entries = await readdir(path.join(resolved, directory), { withFileTypes: true }); } catch { return; }
+      if (directory) policy.gitRules.push(...await readRules(resolved, `${directory}/.gitignore`, "gitignore"));
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const relative = directory ? `${directory}/${entry.name}` : entry.name;
+        if (policy.explain(relative, { directory: true }).included) await visit(relative);
+      }
+    };
+    await visit("");
+    return policy;
   }
 
   explain(inputPath: string, options: { directory?: boolean; realPath?: string } = {}): FileDecision {
@@ -157,7 +190,7 @@ export class ProjectFilePolicy {
     const pathForRules = options.directory && !relative.endsWith("/") ? `${relative}/` : relative;
     const safetyExclusion = SAFETY_EXCLUDES.find((pattern) => matches(pattern, pathForRules));
     if (safetyExclusion) {
-      return { path: relative, included: false, source: "safety", pattern: safetyExclusion, reason: "generated, vendored, cache, or EI provider path" };
+      return { path: relative, included: false, source: "safety", pattern: safetyExclusion, reason: "generated, vendored, cache, or GraphWard provider path" };
     }
     const explicitInclude = [...(this.config.include ?? [])].reverse().find((pattern) => matches(pattern, pathForRules));
     if (explicitInclude) {
@@ -168,9 +201,17 @@ export class ProjectFilePolicy {
       return { path: relative, included: false, source: "explicit-exclude", pattern: explicitExclude, reason: "matched projectFiles.exclude" };
     }
 
-    const ei = lastRule(this.eiRules, pathForRules);
-    if (ei) {
-      return { path: relative, included: ei.include, source: "eiignore", pattern: ei.pattern, reason: ei.include ? "re-included by .eiignore" : "excluded by .eiignore" };
+    const gw = lastRule(this.gwRules, pathForRules);
+    if (gw) {
+      return { path: relative, included: gw.include, source: gw.source, pattern: gw.pattern, reason: gw.include ? `re-included by .${gw.source}` : `excluded by .${gw.source}` };
+    }
+    // Git cannot re-include a file while one of its parent directories remains
+    // ignored. Apply that rule to direct lookups as well as directory walks.
+    const components = relative.replace(/\/$/, "").split("/");
+    for (let index = 1; index < components.length; index++) {
+      const parent = components.slice(0, index).join("/");
+      const ignoredParent = lastRule(this.gitRules, parent);
+      if (ignoredParent && !ignoredParent.include) return { path: relative, included: false, source: "gitignore", pattern: ignoredParent.pattern, reason: "parent directory excluded by .gitignore" };
     }
     const git = lastRule(this.gitRules, pathForRules);
     if (git) {
@@ -193,6 +234,35 @@ export class ProjectFilePolicy {
     const roots = override ?? this.config.roots;
     return roots && roots.length > 0 ? roots : ["."];
   }
+
+  /** Effective scope inputs participate in graph/provider generation identity. */
+  generationKey(): string {
+    return JSON.stringify({ config: this.config, rules: [...this.gwRules, ...this.gitRules].map(({ source, base, pattern, include }) => ({ source, base, pattern, include })) });
+  }
+}
+
+/** Resolve a regular file without permitting lexical or symlink escapes.
+ * This is also suitable for explicitly allowlisted GraphWard artifacts, which
+ * are deliberately outside the source indexing policy.
+ */
+export async function containedFilePath(root: string, input: string): Promise<string> {
+  const canonicalRoot = await realpath(root);
+  const absolute = path.resolve(root, input);
+  const lexical = path.relative(path.resolve(root), absolute);
+  if (lexical === ".." || lexical.startsWith(`..${path.sep}`) || path.isAbsolute(lexical)) throw new Error(`File escapes project root: ${input}`);
+  const target = await realpath(absolute);
+  const relative = path.relative(canonicalRoot, target);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) || !(await lstat(target)).isFile()) throw new Error(`File is not a contained regular file: ${input}`);
+  return target;
+}
+
+/** Read source only after the shared realpath-aware project policy accepts it. */
+export async function readApprovedSource(root: string, input: string, policy?: ProjectFilePolicy): Promise<{ path: string; content: string }> {
+  const active = policy ?? await ProjectFilePolicy.load(root);
+  const target = await containedFilePath(root, input);
+  const decision = await active.explainExisting(input);
+  if (!decision.included) throw new Error(`Source excluded by project policy: ${input} (${decision.reason})`);
+  return { path: decision.path, content: await readFile(target, "utf8") };
 }
 
 export async function collectProjectFiles(
@@ -212,8 +282,11 @@ export async function collectProjectFiles(
     try { entries = await readdir(directory, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       const absolute = path.join(directory, entry.name);
+      // Only a symlink can resolve somewhere else; any other entry's real path is its resolved
+      // directory plus its name, so realpath() (one syscall per file) is needed for links only.
       let real: string;
-      try { real = await realpath(absolute); } catch { continue; }
+      if (entry.isSymbolicLink()) { try { real = await realpath(absolute); } catch { continue; } }
+      else real = path.join(realDirectory, entry.name);
       const decision = policy.explain(absolute, { directory: entry.isDirectory(), realPath: real });
       if (!decision.included) continue;
       if (entry.isDirectory()) await walk(absolute);

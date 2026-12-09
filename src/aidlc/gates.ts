@@ -6,6 +6,10 @@ import { latestOpenFlight } from "../flight/index.js";
 import { loadOpenQuestions } from "./state.js";
 import { validateAllBacklogTickets } from "./backlog-graph.js";
 import type { Phase, GateCheckResult } from "./types.js";
+import { checkTaskReadiness, loadTask, scopeMatches } from "./task-contract.js";
+import { changedFiles, coverageFor, readRecords, checkSpecificationHash, RECEIPT_SCHEMA_VERSION, isGitWorkTree, nonGitProjectFiles } from "../verify/index.js";
+import { realpath } from "node:fs/promises";
+import { runProcess } from "../process/index.js";
 
 function aidlcDir(root: string): string {
   return path.join(root, ".graphward", "aidlc");
@@ -14,7 +18,7 @@ function aidlcDir(root: string): string {
 async function getBlockingOpenQuestions(root: string): Promise<string[]> {
   const items = await loadOpenQuestions(root);
   return items
-    .filter((q) => q.status !== "resolved" && q.priority === "blocking")
+    .filter((q) => q.status !== "resolved" && ["blocking", "p0"].includes(q.priority ?? ""))
     .map((q) => q.question);
 }
 
@@ -50,9 +54,11 @@ export async function checkDiscoveryExit(root: string): Promise<GateCheckResult>
   };
 }
 
-export async function checkInceptionExit(root: string): Promise<GateCheckResult> {
+export async function checkInceptionExit(root: string, taskId?: string): Promise<GateCheckResult> {
   const missing: string[] = [];
   const recs: string[] = [];
+  const readiness = await checkTaskReadiness(root, { taskId, stage: "requirements" });
+  if (!readiness.ready) missing.push(...readiness.blockers);
 
   const reqFile = path.join(aidlcDir(root), "inception", "requirements.md");
   const backlogFile = path.join(aidlcDir(root), "agile", "product-backlog.md");
@@ -93,37 +99,58 @@ export async function checkInceptionExit(root: string): Promise<GateCheckResult>
   };
 }
 
-export async function checkConstructionExit(root: string): Promise<GateCheckResult> {
+export async function checkConstructionExit(root: string, taskId?: string): Promise<GateCheckResult> {
   const missing: string[] = [];
   const recs: string[] = [];
+  const readiness = await checkTaskReadiness(root, {taskId});
+  if (!readiness.ready) missing.push(...readiness.blockers);
+  const task = taskId ? await loadTask(root, taskId) : undefined;
+  if (!task || task.contract.acceptanceCriteria.some(criterion => !task.changeMapping?.some(entry => entry.criterion === criterion && entry.files.length > 0 && entry.tests.length > 0 && entry.rationale?.trim()))) missing.push("Acceptance criteria require a complete change/test evidence mapping.");
 
-  // 1. Check active open flights
+  // 1. Check active open flights. A flight opened before the task was confirmed belongs to
+  // earlier work: it still deserves closing, but it does not describe this task's changes.
   const openFlight = await latestOpenFlight(root);
-  if (openFlight) {
+  const confirmedAt = taskId ? (await loadTask(root, taskId))?.confirmation?.confirmedAt : undefined;
+  if (openFlight && confirmedAt && openFlight.createdAt < confirmedAt) {
+    recs.push(`Close stale flight ${openFlight.id} (opened before this task) with postflight, or discard it`);
+  } else if (openFlight) {
     missing.push(`Active unclosed flight: ${openFlight.id}`);
     recs.push(`Call postflight to verify scope and close flight ${openFlight.id}`);
   }
 
-  // 2. Check deterministic safety gates
-  for (const gate of ["env-vars", "dead-exports", "api-diff"] as const) {
+  // 2. Check the same deterministic registry used by validate_change, scoped to the
+  // working-tree changes, so pre-existing findings elsewhere do not block this exit.
+  const changed = await isGitWorkTree(root) ? await changedFiles(root) : await nonGitProjectFiles(root);
+  const coverage = await coverageFor(root, changed);
+  const records = await readRecords(root);
+  const specification = await checkSpecificationHash(root);
+  const currentRoot = await realpath(root);
+  const headResult = await runProcess({command:"git",args:["rev-parse","HEAD"],cwd:root});
+  const currentHead = headResult.exitCode === 0 ? headResult.stdout.trim() : null;
+  const executed = (coverage.record ? [coverage.record] : records).some(record => record.schemaVersion === RECEIPT_SCHEMA_VERSION && record.verdict === "pass" && record.requiredChecksSatisfied === true && record.projectRoot === currentRoot && record.head === currentHead && record.checkSpecificationHash === specification && record.mode === "baseline" && !record.skippedCommands?.length && record.commands.length > 0 && (!task?.confirmation || Date.parse(record.createdAt) >= Date.parse(task.confirmation.confirmedAt)));
+  if (!coverage.covered || !executed) missing.push("Current candidate requires a complete executed baseline verification receipt after task confirmation.");
+  const gateChanged = task ? changed.filter(file => task.contract.scope.some(scope => scopeMatches(scope,file))) : changed;
+  for (const gate of GATE_NAMES) {
     try {
-      const res = await runGate(gate, root);
-      if (res.status === "fail") {
+      const res = await runGate(gate, root, { risk: "medium", changedFiles: gateChanged });
+      if (res.status === "fail" || (res.status === "unavailable" && res.required)) {
         missing.push(`Safety gate failed: ${gate} (${res.summary})`);
         recs.push(`Fix ${gate} findings before exiting construction`);
       }
-    } catch {
-      // gate non-blocking if target repo lacks configuration
+    } catch (error) {
+      missing.push(`Safety gate unavailable: ${gate} (${error instanceof Error ? error.message : String(error)})`);
+      recs.push(`Restore ${gate} execution before exiting construction`);
     }
   }
 
-  const passed = missing.length === 0;
+  const blocking = await getBlockingOpenQuestions(root);
+  const passed = missing.length === 0 && blocking.length === 0;
   return {
     phase: "construction",
     status: passed ? "pass" : "blocked",
     score: passed ? 100 : Math.max(0, 100 - missing.length * 30),
     missingPrerequisites: missing,
-    blockingQuestions: [],
+    blockingQuestions: blocking,
     recommendations: recs,
   };
 }
@@ -132,12 +159,10 @@ export async function checkOperationsExit(root: string): Promise<GateCheckResult
   const missing: string[] = [];
   const recs: string[] = [];
 
-  const opsDir = path.join(aidlcDir(root), "operations");
-  const hasOpsDir = existsSync(opsDir);
-
-  if (!hasOpsDir) {
-    missing.push("operations/ directory missing");
-    recs.push("Generate operations readiness artifacts and rollback procedures");
+  const rollback = await runGate("rollback-readiness", root, { risk: "medium" });
+  if (rollback.status !== "pass") {
+    missing.push(`Rollback readiness failed: ${rollback.summary}`);
+    recs.push("Create and validate .graphward/aidlc/operations/rollback-readiness.json");
   }
 
   const passed = missing.length === 0;
@@ -151,14 +176,14 @@ export async function checkOperationsExit(root: string): Promise<GateCheckResult
   };
 }
 
-export async function checkPhaseGate(root: string, phase: Phase): Promise<GateCheckResult> {
+export async function checkPhaseGate(root: string, phase: Phase, taskId?: string): Promise<GateCheckResult> {
   switch (phase) {
     case "discovery":
       return checkDiscoveryExit(root);
     case "inception":
-      return checkInceptionExit(root);
+      return checkInceptionExit(root, taskId);
     case "construction":
-      return checkConstructionExit(root);
+      return checkConstructionExit(root, taskId);
     case "operations":
       return checkOperationsExit(root);
     default:

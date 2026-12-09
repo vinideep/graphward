@@ -22,3 +22,6 @@ Finish with:
 - Next suggested action (e.g. `/graphward` or `/tdd`)
 
 **Contract**: This workflow does not modify product code.
+
+
+Read the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in .graphward/engines. Preserve configured model and reasoning settings.

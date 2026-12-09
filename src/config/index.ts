@@ -6,6 +6,7 @@ export const LEGACY_CONFIG_PATH = ".graphward/config.json";
 export const GW_CONFIG_SCHEMA_VERSION = 2;
 
 export type ProviderPolicy = "auto" | "full" | "native";
+export type WorkflowMode = "strict" | "concise";
 
 export interface ProjectFilesConfig {
   roots?: string[];
@@ -20,8 +21,9 @@ export interface ProvidersConfig {
   exposeRawMcp?: boolean;
 }
 
-export interface EiConfig {
+export interface GwConfig {
   schemaVersion: number;
+  workflow: { mode: WorkflowMode; [key: string]: unknown };
   hooks?: Record<string, unknown>;
   tokenBudgets: Record<string, number>;
   projectFiles: ProjectFilesConfig;
@@ -31,8 +33,11 @@ export interface EiConfig {
   [key: string]: unknown;
 }
 
-const DEFAULT_CONFIG: EiConfig = {
+export type EiConfig = GwConfig;
+
+const DEFAULT_CONFIG: GwConfig = {
   schemaVersion: GW_CONFIG_SCHEMA_VERSION,
+  workflow: { mode: "strict" },
   hooks: {},
   tokenBudgets: {},
   projectFiles: {},
@@ -47,11 +52,11 @@ const DEFAULT_CONFIG: EiConfig = {
 async function readJson(location: string): Promise<Record<string, unknown> | undefined> {
   try {
     const parsed = JSON.parse(await readFile(location, "utf8")) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : undefined;
-  } catch {
-    return undefined;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected a JSON object.");
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error(`Invalid or unreadable GraphWard configuration at ${location}; original bytes preserved. ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -70,6 +75,8 @@ function strings(value: unknown): string[] | undefined {
 }
 
 function normalizeConfig(raw: Record<string, unknown>, legacy: Record<string, unknown> = {}): EiConfig {
+  const workflow = raw.workflow && typeof raw.workflow === "object" && !Array.isArray(raw.workflow)
+    ? raw.workflow as Record<string, unknown> : {};
   const projectFiles = raw.projectFiles && typeof raw.projectFiles === "object" && !Array.isArray(raw.projectFiles)
     ? raw.projectFiles as Record<string, unknown>
     : {};
@@ -85,9 +92,11 @@ function normalizeConfig(raw: Record<string, unknown>, legacy: Record<string, un
   return {
     ...raw,
     schemaVersion: GW_CONFIG_SCHEMA_VERSION,
-    hooks: raw.hooks && typeof raw.hooks === "object" && !Array.isArray(raw.hooks)
-      ? raw.hooks as Record<string, unknown>
-      : {},
+    workflow: { ...workflow, mode: workflow.mode === "concise" ? "concise" : "strict" },
+    hooks: {
+      ...(raw.hooks && typeof raw.hooks === "object" && !Array.isArray(raw.hooks) ? raw.hooks as Record<string, unknown> : {}),
+      unavailableValidationPolicy: (raw.hooks as Record<string, unknown> | undefined)?.unavailableValidationPolicy === "allow-explicit" ? "allow-explicit" : "block",
+    },
     tokenBudgets: {
       ...numbers(legacy.tokenBudgets),
       ...numbers(raw.tokenBudgets),
@@ -106,27 +115,33 @@ function normalizeConfig(raw: Record<string, unknown>, legacy: Record<string, un
   };
 }
 
-export async function loadEiConfig(root: string): Promise<EiConfig> {
+export async function loadGwConfig(root: string): Promise<GwConfig> {
   const [raw, legacy] = await Promise.all([
     readJson(path.join(root, GW_CONFIG_PATH)),
     readJson(path.join(root, LEGACY_CONFIG_PATH)),
   ]);
   return normalizeConfig(raw ?? DEFAULT_CONFIG, legacy);
 }
+export const loadEiConfig = loadGwConfig;
 
-export function defaultEiConfig(overrides: Record<string, unknown> = {}): EiConfig {
+export function defaultGwConfig(overrides: Record<string, unknown> = {}): GwConfig {
   return normalizeConfig({ ...DEFAULT_CONFIG, ...overrides });
 }
+export const defaultEiConfig = defaultGwConfig;
 
 /**
  * Consolidate the legacy token-budget file into gw.config.json. The write is
  * atomic and unknown user keys are preserved. The legacy file is deliberately
  * not deleted: removing user-owned configuration needs an explicit cleanup.
  */
-export async function migrateEiConfig(root: string): Promise<{ changed: boolean; path: string; config: EiConfig }> {
+export async function migrateGwConfig(root: string): Promise<{ changed: boolean; path: string; config: GwConfig }> {
   const configPath = path.join(root, GW_CONFIG_PATH);
   const [raw, legacy] = await Promise.all([readJson(configPath), readJson(path.join(root, LEGACY_CONFIG_PATH))]);
   const config = normalizeConfig(raw ?? DEFAULT_CONFIG, legacy);
+  // Nothing to migrate: leave the file to the installer, which seeds the recommended defaults
+  // (lean instructions, no task gate, Stop-run affected tests). Writing the bare default here ran
+  // before the installer, so its seed saw an existing file and every new install came up strict.
+  if (!raw && !legacy) return { changed: false, path: GW_CONFIG_PATH, config };
   const current = raw ? `${JSON.stringify(raw, null, 2)}\n` : undefined;
   const desired = `${JSON.stringify(config, null, 2)}\n`;
   if (current === desired) return { changed: false, path: GW_CONFIG_PATH, config };
@@ -136,14 +151,44 @@ export async function migrateEiConfig(root: string): Promise<{ changed: boolean;
   await rename(temporary, configPath);
   return { changed: true, path: GW_CONFIG_PATH, config };
 }
+export const migrateEiConfig = migrateGwConfig;
 
-export async function setProviderExpertMode(root: string, enabled: boolean): Promise<EiConfig> {
+/**
+ * Hook settings new installs get that an older project may never have chosen. `off` spells out
+ * the behaviour an unset key already has, so declining is remembered without changing anything.
+ */
+export const RECOMMENDED_HOOK_SETTINGS: ReadonlyArray<{ key: string; on: string; off: string; summary: string }> = [
+  { key: "verifyScope", on: "affected", off: "full", summary: "verify only the tests your change affects (CI or --full runs everything)" },
+  { key: "stopVerify", on: "auto", off: "instruct", summary: "GraphWard runs those tests itself when the agent finishes (Claude Code, Antigravity)" },
+  { key: "promptContext", on: "auto", off: "off", summary: "point the agent at the relevant code for each request" },
+  { key: "promptTriage", on: "auto", off: "off", summary: "ask, act or confirm depending on how clear the request is" },
+];
+
+/** Recommended hook settings this project has never set either way. */
+export async function unsetRecommendedHookSettings(root: string): Promise<typeof RECOMMENDED_HOOK_SETTINGS[number][]> {
+  const hooks = (await loadGwConfig(root)).hooks ?? {};
+  return RECOMMENDED_HOOK_SETTINGS.filter(setting => hooks[setting.key] === undefined);
+}
+
+/** Records the user's answer for settings that are still unset; never changes one already chosen. */
+export async function chooseRecommendedHookSettings(root: string, accept: boolean): Promise<void> {
+  const configPath = path.join(root, GW_CONFIG_PATH);
+  const config = await loadGwConfig(root);
+  const hooks: Record<string, unknown> = { ...(config.hooks ?? {}) };
+  for (const setting of RECOMMENDED_HOOK_SETTINGS) if (hooks[setting.key] === undefined) hooks[setting.key] = accept ? setting.on : setting.off;
+  const temporary = `${configPath}.tmp-${process.pid}`;
+  await mkdir(path.dirname(configPath), { recursive: true });
+  await writeFile(temporary, `${JSON.stringify({ ...config, hooks }, null, 2)}\n`, "utf8");
+  await rename(temporary, configPath);
+}
+
+export async function setProviderExpertMode(root: string, enabled: boolean): Promise<GwConfig> {
   return updateProviderConfig(root, { exposeRawMcp: enabled });
 }
 
-export async function updateProviderConfig(root: string, patch: Partial<ProvidersConfig>): Promise<EiConfig> {
-  const config = await loadEiConfig(root);
-  const updated: EiConfig = { ...config, providers: { ...config.providers, ...patch } };
+export async function updateProviderConfig(root: string, patch: Partial<ProvidersConfig>): Promise<GwConfig> {
+  const config = await loadGwConfig(root);
+  const updated: GwConfig = { ...config, providers: { ...config.providers, ...patch } };
   const configPath = path.join(root, GW_CONFIG_PATH);
   const temporary = `${configPath}.tmp-${process.pid}`;
   await mkdir(path.dirname(configPath), { recursive: true });

@@ -31,3 +31,6 @@ Use `change-detection-engine`, `impact-analysis-engine`, and `incremental-sync-e
 - Preserve accurate existing content in all artifacts
 - Run `validate_change` after synchronization; do not re-record citation hashes to conceal drift
 - Provider output remains supporting evidence and raw provider access remains expert-only
+
+
+Read the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in .graphward/engines. Preserve configured model and reasoning settings.

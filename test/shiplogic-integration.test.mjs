@@ -9,20 +9,30 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { after } from "node:test";
+import { recordEvidenceHashes } from "../dist/evidence/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(__dirname, "../dist/cli/index.js");
+
+// IDE detection also reads the user's home directory for globally installed IDE
+// configs, so run the CLI against an isolated HOME. Otherwise the adapters this
+// test observes depend on which IDEs the machine running the tests happens to
+// have installed.
+const ISOLATED_HOME = mkdtempSync(path.join(tmpdir(), "ei-home-"));
+after(() => rm(ISOLATED_HOME, { recursive: true, force: true }));
 
 function cli(args, cwd) {
   const result = spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     encoding: "utf8",
     timeout: 30_000,
+    env: { ...process.env, HOME: ISOLATED_HOME },
   });
   if (result.error) throw result.error;
   return result;
@@ -68,7 +78,7 @@ test("Shiplogic-style onboarding and incremental sync work through the real CLI"
   const settings = JSON.parse(await readFile(path.join(root, ".claude", "settings.json"), "utf8"));
   assert.deepEqual(settings.permissions, { allow: ["Bash(npm test)"] }, "project settings must survive installation");
   assert.equal(settings.model, "opus");
-  assert.ok(settings.hooks.SessionStart.some((entry) => entry.hooks.some((hook) => hook.command.includes("gw hook"))));
+  assert.ok(settings.hooks.SessionStart.some((entry) => entry.hooks.some((hook) => hook.command.includes("hook session-start"))));
 
   const doctor = cli(["doctor", root, "--json"], root);
   assert.equal(doctor.status, 0, doctor.stdout);
@@ -85,6 +95,8 @@ test("Shiplogic-style onboarding and incremental sync work through the real CLI"
   assert.equal(pack.knowledge.trust, "healthy");
   assert.ok(pack.architecture.nodes.some((node) => node.path === "src/routes/route-plan.ts"));
 
+  const snapshotPath = path.join(root, ".graphward", "knowledge-base", ".evidence-hashes.json");
+  const originalSnapshot = await readFile(snapshotPath, "utf8");
   const originalOverview = await readFile(path.join(root, ".graphward", "knowledge-base", "00-project-overview.md"), "utf8");
   await writeFile(path.join(root, "src", "domain", "country.ts"),
     "export function normalizeCountry(country: string) { return country.trim().toUpperCase(); }\n");
@@ -96,8 +108,10 @@ test("Shiplogic-style onboarding and incremental sync work through the real CLI"
     "--files", "src/routes/route-plan.ts,src/domain/country.ts",
     "--json",
   ], root);
-  assert.equal(synced.status, 0, `${synced.stdout}\n${synced.stderr}`);
+  assert.equal(synced.status, 1, "changed cited source must fail until its knowledge is explicitly reviewed");
   const sync = JSON.parse(synced.stdout);
+  assert.equal(await readFile(snapshotPath, "utf8"), originalSnapshot, "deterministic sync must preserve old hashes rather than silently certify edits");
+  assert.ok(sync.evidence.results.some(item => item.citation === "src/routes/route-plan.ts" && item.status === "stale"));
   assert.deepEqual(sync.changedFiles, ["src/routes/route-plan.ts", "src/domain/country.ts"]);
   assert.equal(sync.graph.wasIncremental, true);
   assert.ok(sync.graph.fileCount >= 2);
@@ -110,6 +124,40 @@ test("Shiplogic-style onboarding and incremental sync work through the real CLI"
   assert.ok(graph.nodes.some((node) => node.path === "src/domain/country.ts"));
   assert.equal(await readFile(path.join(root, ".graphward", "knowledge-base", "00-project-overview.md"), "utf8"), originalOverview, "deterministic sync must not rewrite canonical prose");
 
+  const staleHealth = cli(["health", root, "--strict", "--json"], root);
+  assert.equal(staleHealth.status, 1, "stale material documents must fail strict health");
+  const affectedDocuments = sync.evidence.documents.filter(document => !document.verified).map(document => document.path);
+  assert.equal(affectedDocuments.length, 2);
+  // Explicitly inspect the changed public behavior before updating only the
+  // impacted knowledge documents. Recording alone is not semantic review.
+  const routeSource = await readFile(path.join(root, "src/routes/route-plan.ts"), "utf8");
+  const countrySource = await readFile(path.join(root, "src/domain/country.ts"), "utf8");
+  assert.match(routeSource, /carrierCapabilities\(normalizeCountry\(country\)\)/);
+  assert.match(countrySource, /country\.trim\(\)\.toUpperCase\(\)/);
+  for (const document of affectedDocuments) {
+    const content = await readFile(path.join(root, document), "utf8");
+    await writeFile(path.join(root, document), `${content}\nRoute planning now trims and uppercases country before selecting carrier capabilities. (evidence: src/domain/country.ts:1, src/routes/route-plan.ts:1-3)\n`);
+  }
+  await recordEvidenceHashes(root, { documents: affectedDocuments });
+  const reviewedSnapshot = JSON.parse(await readFile(snapshotPath, "utf8"));
+  for (const document of JSON.parse(originalSnapshot).documents.filter(document => !affectedDocuments.includes(document.path))) {
+    assert.deepEqual(reviewedSnapshot.documents.find(candidate => candidate.path === document.path), document, "unaffected document hashes must be preserved");
+  }
+  const reviewedSync = cli(["sync", root, "--files", "src/routes/route-plan.ts,src/domain/country.ts", "--json"], root);
+  assert.equal(reviewedSync.status, 0, `${reviewedSync.stdout}\n${reviewedSync.stderr}`);
+  assert.equal(JSON.parse(reviewedSync.stdout).evidence.stale, 0);
+
+  // The deterministic orientation brief cites the graph itself. The final
+  // sync changed that graph generation; explicitly review that exact view
+  // before updating this one annotation receipt, leaving other context alone.
+  const reviewedGraph = JSON.parse(await readFile(path.join(root, ".graphward/graph/dependency-graph.json"), "utf8"));
+  assert.ok(reviewedGraph.nodes.some(node => node.path === "src/domain/country.ts"));
+  const briefPath = ".graphward/context/repo-brief.md";
+  const reviewedBrief = await readFile(path.join(root, briefPath), "utf8");
+  assert.match(reviewedBrief, /src\/domain\/country/);
+  assert.match(reviewedBrief, /evidence: \.graphward\/graph\/dependency-graph\.json, package\.json/);
+  await recordEvidenceHashes(root, { annotationDocuments: [briefPath] });
+
   const finalClaims = cli(["claims", "verify", root, "--strict", "--json"], root);
   assert.equal(finalClaims.status, 0, finalClaims.stdout);
   const finalHealth = cli(["health", root, "--strict", "--json"], root);
@@ -119,6 +167,9 @@ test("Shiplogic-style onboarding and incremental sync work through the real CLI"
 test("Shiplogic-style Antigravity onboarding installs agents and keeps workflow compatibility", async (t) => {
   const root = await createShiplogicFixture();
   t.after(async () => rm(root, { recursive: true, force: true }));
+  // Specialist agents are installed only for projects that opt into AI-DLC.
+  await mkdir(path.join(root, ".graphward"), { recursive: true });
+  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ aidlc: "on" }));
 
   const initialized = cli(["initialize", root, "--ide", "antigravity", "--providers", "native", "--yes", "--json"], root);
   assert.equal(initialized.status, 0, `${initialized.stdout}\n${initialized.stderr}`);
@@ -129,10 +180,11 @@ test("Shiplogic-style Antigravity onboarding installs agents and keeps workflow 
   const agent = await readFile(path.join(root, ".agents/agents/engineering-orchestrator/agent.md"), "utf8");
   assert.match(agent, /^---\nname: engineering-orchestrator\n/);
   assert.match(agent, /mainAgent: true/);
-  assert.match(agent, /skills\/session-handoff-engine/);
+  assert.match(agent, /\.graphward\/engines\/session-handoff-engine\/SKILL\.md/);
+  assert.doesNotMatch(agent, /^skills:/m);
   assert.match(agent, /\.graphward\/knowledge-base/);
   await readFile(path.join(root, ".agents/workflows/graphward.md"), "utf8");
-  await readFile(path.join(root, ".agents/skills/graphward-skill/SKILL.md"), "utf8");
+  await readFile(path.join(root, ".graphward/engines/graphward-skill/SKILL.md"), "utf8");
 
   const legacyAgentJson = path.join(root, ".agent/agents/engineering-orchestrator/agent.json");
   await assert.rejects(readFile(legacyAgentJson, "utf8"), "fresh installs must not emit legacy JSON agents");

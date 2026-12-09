@@ -15,6 +15,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { deriveFacts, factKey, renderFact, type DerivedFact } from "./derive.js";
+import { ProjectFilePolicy, readApprovedSource } from "../project-files/index.js";
 
 export { deriveFacts, factKey, renderFact, type DerivedFact } from "./derive.js";
 
@@ -87,10 +88,10 @@ function hashText(text: string): string {
 }
 
 /** Hash an evidence span at the current working-tree state, or null if absent. */
-export async function hashSpan(root: string, ev: { path: string; lines?: [number, number] }): Promise<string | null> {
+export async function hashSpan(root: string, ev: { path: string; lines?: [number, number] }, policy?: ProjectFilePolicy): Promise<string | null> {
   let content: string;
   try {
-    content = await readFile(path.resolve(root, ev.path), "utf8");
+    content = (await readApprovedSource(root, ev.path, policy)).content;
   } catch {
     return null;
   }
@@ -99,6 +100,20 @@ export async function hashSpan(root: string, ev: { path: string; lines?: [number
   const lines = content.split("\n");
   if (start < 1 || end < start || start > lines.length) return null;
   return hashText(lines.slice(start - 1, Math.min(end, lines.length)).join("\n"));
+}
+
+/**
+ * hashSpan memoized for one pass over the claim store: ~1 000 derived claims cite ~250 files, and
+ * each uncached call re-read and policy-checked the file.
+ */
+function spanHasher(policy: ProjectFilePolicy) {
+  const cache = new Map<string, Promise<string | null>>();
+  return (root: string, ev: { path: string; lines?: [number, number] }): Promise<string | null> => {
+    const key = `${ev.path}\0${ev.lines?.join(":") ?? ""}`;
+    let hashed = cache.get(key);
+    if (!hashed) { hashed = hashSpan(root, ev, policy); cache.set(key, hashed); }
+    return hashed;
+  };
 }
 
 function evLabel(ev: { path: string; lines?: [number, number] }): string {
@@ -212,14 +227,17 @@ export interface VerifyClaimsReport {
   results: ClaimVerification[];
 }
 
-export async function verifyClaims(root: string): Promise<VerifyClaimsReport> {
+export async function verifyClaims(root: string, options: { facts?: DerivedFact[] } = {}): Promise<VerifyClaimsReport> {
   const store = await loadClaims(root);
+  const policy = await ProjectFilePolicy.load(root);
   const results: ClaimVerification[] = [];
+  const hashSpan = spanHasher(policy);
 
-  // Re-derive the whole fact set once, only if some claim actually needs it.
+  // Re-derive the whole fact set once, only if some claim actually needs it. A caller that just
+  // derived them (sync) passes them in: deriving builds a full in-memory graph (~4-8 s).
   const needsDerivation = store.claims.some((c) => claimKind(c) === "derived");
   const currentFacts = needsDerivation
-    ? new Set((await deriveFacts(root)).map(factKey))
+    ? new Set((options.facts ?? await deriveFacts(root)).map(factKey))
     : new Set<string>();
 
   for (const claim of store.claims) {
@@ -238,7 +256,10 @@ export async function verifyClaims(root: string): Promise<VerifyClaimsReport> {
       // The sentence is regenerated from the descriptor and the descriptor is
       // re-computed from source, so this genuinely checks the claim, not the anchor.
       statement = renderFact(claim.fact!);
-      status = currentFacts.has(factKey(claim.fact!)) ? "verified" : "refuted";
+      // Refuted means re-derivation no longer finds the fact. A fact that still holds but whose
+      // evidence bytes moved (any edit to that file) is stale: calling it refuted flooded every
+      // later context pack with false conflicts about files the task had just edited.
+      status = !currentFacts.has(factKey(claim.fact!)) ? "refuted" : missingEvidence.length || staleEvidence.length ? "stale" : "verified";
     } else if (missingEvidence.length > 0) {
       status = "missing";
     } else if (staleEvidence.length > 0) {
@@ -269,12 +290,13 @@ export async function verifyClaims(root: string): Promise<VerifyClaimsReport> {
  * Regenerate the derived claim set from source. Asserted claims are left alone —
  * they are the user's, and this must never silently delete their notes.
  */
-export async function deriveClaims(root: string): Promise<{ added: number; removed: number; total: number }> {
+export async function deriveClaims(root: string, options: { facts?: DerivedFact[] } = {}): Promise<{ added: number; removed: number; total: number }> {
   const store = await loadClaims(root);
   const asserted = store.claims.filter((c) => claimKind(c) === "asserted");
   const previousDerived = new Set(store.claims.filter((c) => claimKind(c) === "derived").map((c) => factKey(c.fact!)));
 
-  const facts = await deriveFacts(root);
+  const facts = options.facts ?? await deriveFacts(root);
+  const hashSpan = spanHasher(await ProjectFilePolicy.load(root));
   const now = new Date().toISOString();
   const derived: Claim[] = [];
   let counter = 0;
@@ -306,11 +328,12 @@ export async function deriveClaims(root: string): Promise<{ added: number; remov
 /** Re-hash every claim's evidence and update the store so verified claims stay current. */
 export async function refreshClaims(root: string): Promise<number> {
   const store = await loadClaims(root);
+  const policy = await ProjectFilePolicy.load(root);
   let updated = 0;
   for (const claim of store.claims) {
     let changed = false;
     for (const ev of claim.evidence) {
-      const current = await hashSpan(root, ev);
+      const current = await hashSpan(root, ev, policy);
       if (current !== null && current !== ev.contentHash) { ev.contentHash = current; changed = true; }
     }
     if (changed) { claim.lastVerified = new Date().toISOString(); updated++; }

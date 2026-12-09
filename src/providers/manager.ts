@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { loadEiConfig, type ProviderPolicy } from "../config/index.js";
+import { loadGwConfig, type ProviderPolicy } from "../config/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
 import { ensureProviderCacheIgnored, PROVIDER_DIR } from "./workspace.js";
@@ -16,8 +16,9 @@ function platformKey(): string {
 }
 
 export function defaultProviderHome(): string {
-  return process.env.EI_PROVIDER_HOME
-    ? path.resolve(process.env.EI_PROVIDER_HOME)
+  const custom = process.env.GW_PROVIDER_HOME || process.env.EI_PROVIDER_HOME;
+  return custom
+    ? path.resolve(custom)
     : path.join(os.homedir(), ".graphward", "providers");
 }
 
@@ -84,7 +85,7 @@ async function probeExecutable(name: ProviderName, executable: string, source: "
     executable,
     source,
     fingerprint: source === "managed" ? await fingerprint(executable) : undefined,
-    message: compatible ? `${provider.displayName} ${detectedVersion} is ready.` : `${provider.displayName} version ${detectedVersion ?? "unknown"} does not match EI's tested ${provider.version}.`,
+    message: compatible ? `${provider.displayName} ${detectedVersion} is ready.` : `${provider.displayName} version ${detectedVersion ?? "unknown"} does not match GraphWard's tested ${provider.version}.`,
     remediation: compatible ? undefined : [`Run graphward providers install ${name} to install the tested managed version.`],
     checkedAt: new Date().toISOString(),
   };
@@ -99,7 +100,7 @@ export async function providerStatus(name: ProviderName, options: { providerHome
   const providerHome = options.providerHome ?? defaultProviderHome();
   const current = await currentProviderRelease(name, providerHome);
   if (current && !current.executable) {
-    return { name, displayName: provider.displayName, purpose: provider.purpose, health: "error", requiredVersion: provider.version, message: "The managed provider activation record points outside EI's provider directory and was rejected.", remediation: [`Run graphward providers repair ${name}.`], checkedAt: new Date().toISOString() };
+    return { name, displayName: provider.displayName, purpose: provider.purpose, health: "error", requiredVersion: provider.version, message: "The managed provider activation record points outside GraphWard's provider directory and was rejected.", remediation: [`Run graphward providers repair ${name}.`], checkedAt: new Date().toISOString() };
   }
   if (current?.executable) {
     const actualFingerprint = await fingerprint(current.executable);
@@ -127,62 +128,8 @@ export async function providerStatus(name: ProviderName, options: { providerHome
 }
 
 async function withLock<T>(providerHome: string, work: () => Promise<T>, timeoutMs = 15_000): Promise<T> {
-  await mkdir(providerHome, { recursive: true });
-  const lockPath = path.join(providerHome, ".install.lock");
-  const checkDeadAndUnlink = async () => {
-    try {
-      const info = await stat(lockPath);
-      let isDead = false;
-      try {
-        const text = await readFile(lockPath, "utf8");
-        const content = JSON.parse(text) as { pid?: number };
-        if (typeof content.pid === "number") {
-          if (content.pid === process.pid) {
-            isDead = true;
-          } else {
-            try {
-              process.kill(content.pid, 0);
-            } catch (error) {
-              const err = error as NodeJS.ErrnoException;
-              if (err.code === "ESRCH") isDead = true;
-            }
-          }
-        } else {
-          isDead = true;
-        }
-      } catch {
-        isDead = true;
-      }
-      if (isDead || Date.now() - info.mtimeMs > LOCK_STALE_MS) {
-        await unlink(lockPath).catch(() => undefined);
-      }
-    } catch { /* no lock */ }
-  };
-
-  const startTime = Date.now();
-  let handle;
-  while (!handle) {
-    await checkDeadAndUnlink();
-    try {
-      handle = await open(lockPath, "wx");
-      await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
-      break;
-    } catch {
-      if (Date.now() - startTime > timeoutMs) {
-        throw new Error(`Another EI provider operation holds ${lockPath}. Retry after it finishes.`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-  }
-
-  try {
-    return await work();
-  } finally {
-    if (handle) {
-      await handle.close().catch(() => undefined);
-      await unlink(lockPath).catch(() => undefined);
-    }
-  }
+  const { withLock: ownedLock } = await import("../manifest/lock.js");
+  return ownedLock(providerHome, work, { name: ".install.lock", timeoutMs });
 }
 
 function managedEnv(paths: ReturnType<typeof managedProviderPaths>): NodeJS.ProcessEnv {
@@ -254,7 +201,7 @@ export async function installProvider(name: ProviderName, options: InstallProvid
         purpose: provider.purpose,
         health: "unsupported",
         requiredVersion: provider.version,
-        message: "uv is required and was not found; EI requires uv to manage Graphify and CCE tools.",
+        message: "uv is required and was not found; GraphWard requires uv to manage Graphify and CCE tools.",
         remediation: [
           "Install uv with: curl -LsSf https://astral.sh/uv/install.sh | sh (macOS/Linux) or brew install uv",
           `Then run: graphward providers install ${name}`,
@@ -307,8 +254,10 @@ export async function installProvider(name: ProviderName, options: InstallProvid
       await rm(staging.versionRoot, { recursive: true, force: true });
       return { name, displayName: provider.displayName, purpose: provider.purpose, health: "error", requiredVersion: provider.version, message: `Provider activation failed; the previous version remains active: ${error instanceof Error ? error.message : String(error)}`, checkedAt: new Date().toISOString() };
     }
-    const status = await providerStatus(name, { providerHome, runner });
-    if (status?.health !== "healthy") {
+    // Activation must qualify this exact release. General discovery may select a
+    // healthy legacy fallback and cannot establish whether activation succeeded.
+    const status = await probeExecutable(name, staging.executable, "managed", runner);
+    if (status?.health !== "healthy" || !status.fingerprint || status.fingerprint !== stagedStatus.fingerprint || status.executable !== staging.executable) {
       if (previousCurrent !== undefined) {
         const restore = `${currentPath}.tmp-${randomUUID()}`;
         await writeFile(restore, previousCurrent, "utf8");
@@ -317,7 +266,7 @@ export async function installProvider(name: ProviderName, options: InstallProvid
         await unlink(currentPath).catch(() => undefined);
       }
       await rm(staging.versionRoot, { recursive: true, force: true });
-      return status ?? { name, displayName: provider.displayName, purpose: provider.purpose, health: "error", requiredVersion: provider.version, message: "Activated provider failed its health check; the previous version was restored.", checkedAt: new Date().toISOString() };
+      return { ...status, name, displayName: provider.displayName, purpose: provider.purpose, health: "error", requiredVersion: provider.version, message: "Activated provider failed its exact executable/version/fingerprint check; the previous version was restored.", checkedAt: new Date().toISOString() };
     }
     options.onProgress?.(`${provider.displayName} is installed and healthy.`);
     return status;
@@ -338,7 +287,7 @@ export async function readProviderManifest(root: string): Promise<ProjectProvide
 
 export async function prepareProviders(root: string, options: PrepareProvidersOptions & { runner?: ProcessRunner } = {}): Promise<PrepareProvidersResult> {
   if (!options.dryRun) await ensureProviderCacheIgnored(root);
-  const config = await loadEiConfig(root);
+  const config = await loadGwConfig(root);
   const policy: ProviderPolicy = options.policy ?? config.providers.policy ?? "auto";
   const offline = options.offline ?? config.providers.offline ?? false;
   const requireProviders = options.requireProviders ?? config.providers.requireProviders ?? false;

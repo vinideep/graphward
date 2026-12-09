@@ -4,7 +4,7 @@
  *
  * Validates that:
  *  - The server initializes and responds to the initialize handshake
- *  - tools/list returns only the consolidated EI control-plane surface
+ *  - tools/list returns only the consolidated GraphWard control-plane surface
  *  - hidden legacy wrappers remain callable for compatibility
  */
 
@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { packageVersion } from "../dist/version.js";
+import { ensureFreshGraph } from "../dist/graph/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(__dirname, "../dist/cli/index.js");
@@ -24,7 +25,11 @@ function sendRequest(proc, request) {
   proc.stdin.write(line);
 }
 
-async function readResponse(proc, requestId, timeoutMs = 10_000) {
+// Tool calls refresh the repository graph first. That was assumed to be warm ("built by
+// graph.test.mjs"); after a graph-input change a full rebuild here takes ~12 s, past the old 10 s
+// limit, which made this test fail only in long combined runs. The graph is now refreshed before
+// the server starts, and a call gets a limit that a cold rebuild under load fits in.
+async function readResponse(proc, requestId, timeoutMs = 60_000) {
   return new Promise((resolve, reject) => {
     let buffer = "";
     const timer = setTimeout(() => {
@@ -54,9 +59,12 @@ async function readResponse(proc, requestId, timeoutMs = 10_000) {
   });
 }
 
-test("MCP server: initialize, list tools, call get_graph and analyze_impact", async () => {
+test("MCP server: initialize, list tools, call get_graph and analyze_impact", { timeout: 300_000 }, async () => {
+  await ensureFreshGraph(REPO_ROOT);
+  // The full surface; the default core listing is covered in lean-defaults.test.mjs.
   const proc = spawn(process.execPath, [CLI, "mcp", REPO_ROOT], {
     stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, GRAPHWARD_MCP_TOOLS: "all" },
   });
 
   const errors = [];
@@ -90,8 +98,11 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
     const expectedTools = [
       "analyze_change_impact",
       "assess_prompt_clarity",
+      "assess_risk",
+      "audit",
       "check_aidlc_gate",
       "create_session_handoff",
+      "evaluate_counterfactual",
       "evaluate_experiment_step",
       "find_symbol",
       "freeze_clarified_requirements",
@@ -100,10 +111,20 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
       "get_engineering_context",
       "get_experiment_history",
       "get_session_handoff",
+      "get_task_readiness",
+      "host_support_status",
+      "propose_task_contract",
+      "prepare_task_context",
+      "record_task_change_mapping",
       "list_active_flights",
+      "migrate_legacy_regression_patterns",
+      "promote_learned_pattern",
       "provider_status",
       "query_project_memory",
       "record_learned_pattern",
+      "simulate_change_intent",
+      "slice_graph",
+      "spec_session",
       "sync_engineering_knowledge",
       "update_aidlc_state",
       "validate_change",
@@ -178,7 +199,7 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
       method: "tools/call",
       params: { name: "find_symbol", arguments: { root: REPO_ROOT, name: "buildGraph" } },
     });
-    const findResponse = await readResponse(proc, 6, 30_000);
+    const findResponse = await readResponse(proc, 6);
     assert.ok(!findResponse.error, `find_symbol call failed: ${JSON.stringify(findResponse.error)}`);
     const findData = JSON.parse(findResponse.result?.content?.[0]?.text ?? "{}");
     assert.ok(Array.isArray(findData.matches), "matches should be an array");
@@ -191,13 +212,105 @@ test("MCP server: initialize, list tools, call get_graph and analyze_impact", as
       method: "tools/call",
       params: { name: "who_calls", arguments: { root: REPO_ROOT, name: "buildGraph" } },
     });
-    const whoResponse = await readResponse(proc, 7, 30_000);
+    const whoResponse = await readResponse(proc, 7);
     assert.ok(!whoResponse.error, `who_calls call failed: ${JSON.stringify(whoResponse.error)}`);
     const whoData = JSON.parse(whoResponse.result?.content?.[0]?.text ?? "{}");
     // v2.4.1: callers packed losslessly as {cols, rows}; never truncated (mustKeep).
     assert.ok(whoData.callers && Array.isArray(whoData.callers.rows), "callers should be packed {cols, rows}");
     assert.ok(whoData.callers.rows.length > 0, `expected callers of buildGraph, got: ${JSON.stringify(whoData)}`);
     assert.ok(whoData.callers.cols.includes("label"), "packed callers should carry a label column");
+
+    // 8. Call simulate_change_intent over stdio JSON-RPC
+    sendRequest(proc, {
+      jsonrpc: "2.0",
+      id: 8,
+      method: "tools/call",
+      params: {
+        name: "simulate_change_intent",
+        arguments: {
+          root: REPO_ROOT,
+          intent: { action: "modify", description: "update types", filePath: "src/types.ts" },
+        },
+      },
+    });
+    const simResponse = await readResponse(proc, 8);
+    assert.ok(!simResponse.error, `simulate_change_intent call failed: ${JSON.stringify(simResponse.error)}`);
+    const simData = JSON.parse(simResponse.result?.content?.[0]?.text ?? "{}");
+    assert.ok(Array.isArray(simData.affectedFiles), "affectedFiles should be an array");
+    assert.ok(simData.affectedFiles.includes("src/types.ts"));
+
+    // 9. Call evaluate_counterfactual over stdio JSON-RPC
+    sendRequest(proc, {
+      jsonrpc: "2.0",
+      id: 9,
+      method: "tools/call",
+      params: {
+        name: "evaluate_counterfactual",
+        arguments: {
+          root: REPO_ROOT,
+          delta: {
+            addedEdges: [{ from: "nodeA", to: "nodeB" }, { from: "nodeB", to: "nodeA" }],
+          },
+        },
+      },
+    });
+    const cfResponse = await readResponse(proc, 9);
+    assert.ok(!cfResponse.error, `evaluate_counterfactual call failed: ${JSON.stringify(cfResponse.error)}`);
+    const cfData = JSON.parse(cfResponse.result?.content?.[0]?.text ?? "{}");
+    assert.equal(cfData.isCycleFree, false, "Introduced cycle between nodeA and nodeB must be flagged");
+    assert.ok(cfData.newCyclesDetected.length > 0);
+
+    // 10. Call assess_risk over stdio JSON-RPC
+    sendRequest(proc, {
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: {
+        name: "assess_risk",
+        arguments: {
+          root: REPO_ROOT,
+          predictedImpact: {
+            affectedFiles: ["src/types.ts"],
+            affectedSymbols: [],
+            affectedRoutes: ["/api/test"],
+            affectedExecutionPaths: [],
+            suggestedTests: [],
+          },
+          inboundRuntimeRequests: 3000,
+          hasUnknownBoundaries: true,
+        },
+      },
+    });
+    const riskResponse = await readResponse(proc, 10);
+    assert.ok(!riskResponse.error, `assess_risk call failed: ${JSON.stringify(riskResponse.error)}`);
+    const riskData = JSON.parse(riskResponse.result?.content?.[0]?.text ?? "{}");
+    assert.equal(riskData.tier, "CRITICAL");
+    assert.ok(riskData.verificationPlan, "verificationPlan should be generated in assess_risk result");
+    assert.equal(riskData.verificationPlan.tierNumber, 4);
+
+    // 11. Call slice_graph over stdio JSON-RPC (verifying parameter handling: level TASK)
+    sendRequest(proc, {
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: {
+        name: "slice_graph",
+        arguments: {
+          root: REPO_ROOT,
+          level: "TASK",
+          seeds: ["src/types.ts"],
+          maxHops: 2,
+          tokenBudget: 3000,
+        },
+      },
+    });
+    const sliceResponse = await readResponse(proc, 11);
+    assert.ok(!sliceResponse.error, `slice_graph call failed: ${JSON.stringify(sliceResponse.error)}`);
+    const sliceData = JSON.parse(sliceResponse.result?.content?.[0]?.text ?? "{}");
+    assert.equal(sliceData.level, "TASK");
+    assert.equal(sliceData.hopRadius, 2);
+    assert.ok(Array.isArray(sliceData.nodes));
+    assert.ok(sliceData.nodes.length > 0);
 
   } finally {
     proc.stdin.end();

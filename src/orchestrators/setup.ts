@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { install, update } from "../installer/index.js";
 import { buildGraph } from "../graph/index.js";
@@ -29,12 +31,57 @@ const IDE_MARKERS: Array<{ marker: string; ide: IdeId }> = [
   { marker: ".agents/agents", ide: "antigravity" },
 ];
 
-export function detectIdes(root: string): IdeId[] {
+// Global config directories installed by the IDEs themselves. A fresh project
+// has no project markers yet (e.g. `.claude` appears only after Claude Code has
+// written settings or commands there), so project-level detection alone would
+// silently fall back to the generic adapter and install no slash commands.
+// These user-level markers identify which IDE(s) the developer actually runs.
+// `.agents` is deliberately excluded: it doubles as a shared skill directory
+// for other tools, so its presence does not imply Antigravity.
+const GLOBAL_MARKERS: Array<{ marker: string; ide: IdeId }> = [
+  { marker: ".claude", ide: "claude-code" },
+  { marker: ".cursor", ide: "cursor" },
+  { marker: ".codex", ide: "codex" },
+  { marker: ".gemini", ide: "gemini-cli" },
+  { marker: ".commandcode", ide: "commandcode" },
+  { marker: ".copilot", ide: "github-copilot" },
+];
+
+export function detectProjectIdes(root: string): IdeId[] {
   const found = new Set<IdeId>();
   for (const { marker, ide } of IDE_MARKERS) {
     if (existsSync(path.join(root, marker))) found.add(ide);
   }
   return [...found];
+}
+
+export function detectGlobalIdes(home: string = homedir()): IdeId[] {
+  const found = new Set<IdeId>();
+  for (const { marker, ide } of GLOBAL_MARKERS) {
+    if (existsSync(path.join(home, marker))) found.add(ide);
+  }
+  return [...found];
+}
+
+/**
+ * Union of project-level and user-level IDE signals.
+ *
+ * The union — rather than "project markers win, globals only as a fallback" —
+ * is deliberate. GraphWard's own installs create project markers (`.agents/`,
+ * `.codex/`, `.commandcode/`), so a project installed for one IDE would
+ * permanently mask every other IDE the developer actually runs. That is the
+ * exact failure this has to avoid: a project with `.agents/` alongside a
+ * developer who works in Claude Code must still get the claude-code adapter,
+ * otherwise `/graphward` never appears in their session.
+ *
+ * Explicit `--ide` remains the precise override when the union is too broad.
+ */
+export function detectAllIdes(root: string, home: string = homedir()): IdeId[] {
+  return [...new Set([...detectProjectIdes(root), ...detectGlobalIdes(home)])];
+}
+
+export function detectIdes(root: string, home: string = homedir()): IdeId[] {
+  return detectAllIdes(root, home);
 }
 
 export interface SetupResult {
@@ -76,17 +123,31 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
   let installOp: OperationResult;
   let wasUpdate = false;
   if (!options.dryRun) {
-    const { migrateEiConfig } = await import("../config/index.js");
-    const migration = await migrateEiConfig(root);
+    const { migrateGwConfig } = await import("../config/index.js");
+    const migration = await migrateGwConfig(root);
     if (migration.changed) log(`Migrated configuration to schema ${migration.config.schemaVersion}.`);
   }
   if (alreadyInstalled) {
-    installOp = await update(root, { dryRun: options.dryRun, force: options.force, packageVersion: options.packageVersion, promptOverwrite: options.promptOverwrite });
+    const { readManifest } = await import("../manifest/index.js");
+    const existing = await readManifest(root);
+    ides = [...new Set([...(existing?.adapters ?? []), ...ides])];
+    installOp = await install(root, ides, { dryRun: options.dryRun, force: options.force, packageVersion: options.packageVersion, promptOverwrite: options.promptOverwrite });
     wasUpdate = true;
     log(`Updated adapters: ${installOp.changed} changed, ${installOp.conflicts} conflict(s).`);
   } else {
     installOp = await install(root, ides, { dryRun: options.dryRun, force: options.force, packageVersion: options.packageVersion, promptOverwrite: options.promptOverwrite });
     log(`Installed adapters: ${installOp.changed} changed, ${installOp.conflicts} conflict(s).`);
+  }
+  // Every agent gets the recommended configuration (lean instructions, no task gate, Stop-run
+  // affected tests), including adapters that do not seed one themselves (generic, Copilot, Gemini).
+  if (!options.dryRun) {
+    const configPath = path.join(root, ".graphward", "gw.config.json");
+    if (!existsSync(configPath)) {
+      const { defaultConfigFile } = await import("../hooks/index.js");
+      await mkdir(path.dirname(configPath), { recursive: true });
+      await writeFile(configPath, defaultConfigFile(), "utf8");
+      log("Wrote the recommended GraphWard configuration.");
+    }
   }
 
   const result: SetupResult = { ides, installOp, wasUpdate, gitAnalyzed: false, evidenceRecorded: false, logs };
@@ -154,11 +215,14 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
 export function mcpRegistrationHint(root: string, ides: IdeId[]): string {
   const lines = ["", "Next steps:"];
   if (ides.includes("claude-code")) {
-    lines.push(`  • Register the MCP server:  claude mcp add graphward -- ei-mcp ${root}`);
+    lines.push(`  • Register the MCP server:  claude mcp add graphward -- gw-mcp ${root}`);
   } else {
-    lines.push(`  • Start the MCP server for your IDE:  ei-mcp ${root}`);
+    lines.push(`  • Start the MCP server for your IDE:  gw-mcp ${root}`);
   }
   lines.push("  • In your IDE, run: /initialize-graphward");
-  lines.push("  • Ask the codebase anything:  graphward ask \"who calls <fn>\"");
+  if (ides.includes("claude-code")) {
+    lines.push("  • Claude Code: restart it so it loads the new .claude/ commands, accept the folder-trust prompt (required for hooks and MCP approval), then type /graphward.");
+  }
+  lines.push(`  • Ask the codebase anything:  graphward ask "who calls <fn>"`);
   return lines.join("\n") + "\n";
 }

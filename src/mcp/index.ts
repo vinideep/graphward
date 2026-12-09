@@ -3,14 +3,20 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { buildGraph, analyzeImpact, loadExistingGraph, ensureFreshGraph, findSymbol, whoCalls } from "../graph/index.js";
 import { preflight, postflight } from "../flight/index.js";
 import { generateBrief, readBrief } from "../brief/index.js";
 import { shape, terseNode, terseEdge, packRows } from "./shaper.js";
-import { loadEiConfig } from "../config/index.js";
+import { loadGwConfig } from "../config/index.js";
 import { packageVersion } from "../version.js";
+import { resolveRuntimeInvocation, runtimeIdentityStatus } from "../runtime/invocation.js";
+import { MCP_API_VERSION } from "../graph/schema.js";
 import { createConsolidatedRegistry } from "./consolidated.js";
+import { advertisedTools, mcpToolProfile } from "./tool-profile.js";
+import type { ApiSnapshotExchange } from "../gates/api-snapshot.js";
 
 // Resolve the token budget for a tool call. Precedence:
 //   explicit args.budget (0 = unlimited) → project config → built-in fallback.
@@ -25,7 +31,7 @@ function budgetOf(args: Record<string, unknown>, config: Record<string, number>,
 // Optional per-project budget overrides: .graphward/config.json
 // { "tokenBudgets": { "analyze_impact": 3000, ... } }
 async function loadBudgetConfig(root: string): Promise<Record<string, number>> {
-  try { return (await loadEiConfig(root)).tokenBudgets; } catch { return {}; }
+  try { return (await loadGwConfig(root)).tokenBudgets; } catch { return {}; }
 }
 
 const budgetProp = { budget: { type: "number", description: "Optional token budget for the response. Exploration fields are capped to fit (answer fields are never truncated); pass 0 for unlimited." } };
@@ -146,7 +152,7 @@ const TOOLS = [
   {
     name: "run_gate",
     description:
-      "Run a deterministic safety gate and return structured findings (severity error/warning/info). Gates: 'env-vars' (code env references vs .env.example), 'dead-exports' (JS/TS exports never imported), 'api-diff' (routes/contracts removed vs a git base ref), 'migration-lint' (destructive/locking DB migration ops). Prefer this over reviewing the code by hand for these checks.",
+      "Run one executable GraphWard gate and return pass/warn/fail/skipped/unavailable plus evidence. Gates cover env vars, dead exports, API diffs/snapshots, migrations, security, rollback, and conventions.",
     inputSchema: {
       type: "object" as const,
       required: ["gate"],
@@ -154,10 +160,12 @@ const TOOLS = [
         root: { type: "string", description: "Absolute path to the repository root. Defaults to cwd." },
         gate: {
           type: "string",
-          enum: ["env-vars", "dead-exports", "api-diff", "migration-lint"],
+          enum: ["env-vars", "dead-exports", "api-diff", "migration-lint", "api-snapshot", "security-audit", "rollback-readiness", "conventions"],
           description: "Which gate to run.",
         },
         base: { type: "string", description: "Git base ref for api-diff/migration-lint. Defaults to HEAD." },
+        risk: { type: "string", enum: ["low", "medium", "high", "critical"] },
+        changedFiles: { type: "array", items: { type: "string" } },
         failOn: {
           type: "string",
           enum: ["error", "warning", "info"],
@@ -167,9 +175,33 @@ const TOOLS = [
     },
   },
   {
+    name: "capture_api_snapshot",
+    description: "Capture a redacted, normalized pre-change API request/response baseline for one unit.",
+    inputSchema: {
+      type: "object" as const,
+      required: ["unit", "exchange", "sourceFiles"],
+      properties: {
+        root: { type: "string" }, unit: { type: "string" },
+        exchange: { type: "object", additionalProperties: true },
+        volatilePaths: { type: "array", items: { type: "string" } },
+        sensitivePaths: { type: "array", items: { type: "string" } },
+        sourceFiles: { type: "array", minItems: 1, items: { type: "string" } },
+      },
+    },
+  },
+  {
+    name: "replay_api_snapshot",
+    description: "Replay an API request/response exchange against a captured baseline and persist the semantic diff report.",
+    inputSchema: {
+      type: "object" as const,
+      required: ["unit", "exchange"],
+      properties: { root: { type: "string" }, unit: { type: "string" }, exchange: { type: "object", additionalProperties: true } },
+    },
+  },
+  {
     name: "get_context",
     description:
-      "Compatibility alias for get_engineering_context. Returns the ContextPackV2 Markdown summary built from verified EI knowledge, EI's normalized graph, current scoped source evidence, and explicit provider fallback.",
+      "Compatibility alias for get_engineering_context. Returns the ContextPackV2 Markdown summary built from verified GraphWard knowledge, GraphWard's normalized graph, current scoped source evidence, and explicit provider fallback.",
     inputSchema: {
       type: "object" as const,
       required: ["task"],
@@ -215,15 +247,86 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "simulate_change_intent",
+    description:
+      "Stage 1 Pre-Edit Intent Simulator: Traverses reverse dependencies from a proposed change intent to predict blast radius, affected routes, execution paths, and suggested regression tests.",
+    inputSchema: {
+      type: "object" as const,
+      required: ["intent"],
+      properties: {
+        root: { type: "string", description: "Absolute path to the repository root. Defaults to cwd." },
+        intent: {
+          type: "object",
+          description: "Change intent details (action, description, filePath, symbol).",
+        },
+        maxDepth: { type: "number", description: "Max traversal depth (default 5)." },
+        graph: { type: "object", description: "Optional in-memory graph." },
+      },
+    },
+  },
+  {
+    name: "evaluate_counterfactual",
+    description:
+      "Evaluates tentative patch overlays for dependency cycles and missing graph endpoints; signature and behavioral compatibility require separate tests.",
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        root: { type: "string", description: "Absolute path to the repository root. Defaults to cwd." },
+        baseSnapshot: { type: "object", description: "Baseline Snapshot." },
+        delta: { type: "object", description: "PatchDelta containing added/removed nodes and edges." },
+        baseGraph: { type: "object", description: "Optional base graph." },
+      },
+    },
+  },
+  {
+    name: "assess_risk",
+    description:
+      "Adaptive Risk Engine: Assesses multi-dimensional risk profile (blast radius, runtime exposure, unknown dynamic boundaries, test coverage deficit, architectural purity) and generates tiered verification plans.",
+    inputSchema: {
+      type: "object" as const,
+      required: ["predictedImpact"],
+      properties: {
+        root: { type: "string", description: "Absolute path to the repository root. Defaults to cwd." },
+        predictedImpact: { type: "object", description: "PredictedImpact object." },
+        inboundRuntimeRequests: { type: "number", description: "Observed runtime invocation count." },
+        hasUnknownBoundaries: { type: "boolean", description: "Whether unknown dynamic boundaries exist." },
+        existingTestCount: { type: "number", description: "Count of existing covering tests." },
+        introducesCycle: { type: "boolean", description: "Whether change introduces a dependency cycle." },
+        isPublicApi: { type: "boolean", description: "Whether change touches public API." },
+        isFinancialOrDb: { type: "boolean", description: "Whether change touches payments or database schema." },
+      },
+    },
+  },
+  {
+    name: "slice_graph",
+    description:
+      "Hierarchical Graph Partitioner: Extracts scoped subgraphs across 4 tiers (GLOBAL package architecture, PACKAGE intra-module closure, COMMUNITY modularity clustering, TASK seed-hop bounded view) for 100k+ symbol monorepos.",
+    inputSchema: {
+      type: "object" as const,
+      required: ["level"],
+      properties: {
+        root: { type: "string", description: "Absolute path to the repository root. Defaults to cwd." },
+        level: { type: "string", enum: ["GLOBAL", "PACKAGE", "COMMUNITY", "TASK"], description: "Partition tier." },
+        package: { type: "string", description: "Package name for PACKAGE tier." },
+        seeds: { type: "array", items: { type: "string" }, description: "Seed node IDs for TASK tier." },
+        maxHops: { type: "number", description: "Max hop radius for TASK tier (default 2)." },
+        tokenBudget: { type: "number", description: "Token ceiling for TASK tier (default 2500)." },
+        graph: { type: "object", description: "Optional DependencyGraph to slice." },
+      },
+    },
+  },
 ];
 
 /** Tool names and one-line purposes, for the installed instructions. */
 export const MCP_TOOL_SUMMARY: ReadonlyArray<readonly [string, string]> = [
-  ["get_engineering_context", "build ContextPackV2 from verified EI knowledge, canonical structure, and current scoped code"],
+  ["get_engineering_context", "build ContextPackV2 from verified GraphWard knowledge, canonical structure, and current scoped code"],
   ["analyze_change_impact", "compute direct and indirect impact, affected tests, risks, and unknowns"],
   ["validate_change", "run impact, safety gates, claims, knowledge, and citation validation"],
   ["sync_engineering_knowledge", "refresh affected graph, provider indexes, claims, and knowledge health after edits"],
   ["provider_status", "report pinned provider health, versions, fallbacks, and remediation"],
+  ["find_symbol", "locate where a symbol is defined"],
+  ["who_calls", "list the callers of a symbol"],
 ];
 
 /**
@@ -232,13 +335,14 @@ export const MCP_TOOL_SUMMARY: ReadonlyArray<readonly [string, string]> = [
  * so the tools are actually reachable instead of requiring the user to register
  * the server by hand and then somehow know the tool names.
  */
-export function mcpServerRegistration(): string {
+export function mcpServerRegistration(projectRoot?: string): string {
+  const invocation = resolveRuntimeInvocation({ kind: "mcp", projectRoot });
   return JSON.stringify(
     {
       mcpServers: {
         "graphward": {
-          command: "npx",
-          args: ["-y", "graphward", "mcp"],
+          command: invocation.command,
+          args: invocation.args,
         },
       },
     },
@@ -256,26 +360,84 @@ function safeRegex(pattern: string | undefined): RegExp | undefined {
   }
 }
 
+// After dist/ is rebuilt this process still runs the code it loaded, so it must not
+// answer from it. Rather than refusing every call until a human reconnects, forward to
+// a child started from the current build. resolveRuntimeInvocation verifies every
+// module against the identity manifest and throws for a partial or invalid build.
+function currentGenerationDelegate(projectRoot: string): () => Promise<Client> {
+  let active: { generation: string; client: Promise<Client> } | undefined;
+  let childPid: number | undefined;
+  process.once("exit", () => { try { if (childPid) process.kill(childPid); } catch { /* already gone */ } });
+  return async () => {
+    const invocation = resolveRuntimeInvocation({ kind: "mcp", projectRoot });
+    if (active?.generation === invocation.generation) return active.client;
+    const previous = active;
+    const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+    const transport = new StdioClientTransport({ command: invocation.command, args: invocation.args, cwd: projectRoot, env, stderr: "ignore" });
+    const client = new Client({ name: "graphward-generation-delegate", version: invocation.version });
+    const connecting = client.connect(transport).then(() => { childPid = transport.pid ?? undefined; return client; });
+    const current = { generation: invocation.generation, client: connecting };
+    active = current;
+    const forget = () => { if (active === current) active = undefined; };
+    client.onclose = forget;
+    connecting.catch(forget);
+    void previous?.client.then(old => old.close()).catch(() => {});
+    return connecting;
+  };
+}
+
 export async function startMcpServer(projectRoot: string): Promise<void> {
   const consolidated = await createConsolidatedRegistry(projectRoot);
   const server = new Server(
     { name: "graphward", version: await packageVersion() },
-    { capabilities: { tools: {} } },
+    { capabilities: { tools: { listChanged: true }, experimental: { graphward: { apiVersion: MCP_API_VERSION, runtime: runtimeIdentityStatus() } } } },
   );
+  const delegate = currentGenerationDelegate(projectRoot);
+  let announcedStale = false;
+  // Tell the host once, so it re-lists and picks up the current build's schemas.
+  const announceStale = () => {
+    if (announcedStale) return;
+    announcedStale = true;
+    void server.sendToolListChanged().catch(() => {});
+  };
 
-  // Advertise only the cohesive EI control-plane surface. The legacy tools
+  // Advertise only the cohesive GraphWard control-plane surface. The legacy tools
   // remain callable below as compatibility wrappers for existing clients, but
   // are intentionally absent from discovery so the model does not have to
-  // orchestrate EI, Graphify, and CCE primitives itself.
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: consolidated.list() }));
+  // orchestrate GraphWard, Graphify, and CCE primitives itself.
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    if (!runtimeIdentityStatus().current) {
+      try { return await (await delegate()).listTools(); } catch { /* invalid build: calls will report it */ }
+    }
+    // The core profile keeps schema tokens low for hosts that load every tool; all stay callable.
+    let config: Record<string, unknown> | undefined;
+    try { config = await loadGwConfig(projectRoot); } catch { config = undefined; }
+    return { tools: advertisedTools(consolidated.list(), mcpToolProfile(config)) };
+  });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args = {} } = request.params;
-    const root = (typeof args.root === "string" ? args.root : projectRoot);
     const text = (t: string, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
-    const cfg = await loadBudgetConfig(root);
 
     try {
+      if (name !== "provider_status") {
+        const runtime = runtimeIdentityStatus();
+        if (!runtime.current) {
+          let client: Client;
+          try {
+            client = await delegate();
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            throw new Error(`GraphWard runtime generation changed after this MCP process loaded and the current build could not be started (${reason}). Restart this connection before using current evidence. Loaded: ${runtime.loadedGeneration ?? "unavailable"}; disk: ${"diskGeneration" in runtime ? runtime.diskGeneration : "invalid"}.`);
+          }
+          announceStale();
+          // Arguments are forwarded unchanged; the current build performs all validation.
+          return await client.callTool({ name, arguments: args }, undefined, { signal: extra.signal }) as any;
+        }
+      }
+      const root = toCanonicalPath(typeof args.root === "string" ? args.root : projectRoot);
+      if (root !== toCanonicalPath(projectRoot)) throw new Error("MCP connection is bound to another project; reconnect with the intended project root.");
+      const cfg = await loadBudgetConfig(root);
       if (consolidated.has(name)) {
         if (name === "who_calls") {
           const rawResult = (await consolidated.execute(name, { ...args, root })) as any;
@@ -289,7 +451,7 @@ export async function startMcpServer(projectRoot: string): Promise<void> {
             { budget: budgetOf(args, cfg, "who_calls", 1500), hints: { callers: { hint: "who_calls <caller> transitive=true (packed: {cols,rows})", mustKeep: true }, matched: { hint: "find_symbol <name>", mustKeep: true } } },
           ));
         }
-        return text(JSON.stringify(await consolidated.execute(name, { ...args, root }), null, 2));
+        return text(JSON.stringify(await consolidated.execute(name, { ...args, root }, { signal: extra.signal })));
       }
       if (name === "get_brief") {
         await ensureFreshGraph(root);
@@ -433,8 +595,25 @@ export async function startMcpServer(projectRoot: string): Promise<void> {
         }
         const base = typeof args.base === "string" ? args.base : undefined;
         const failOn = typeof args.failOn === "string" ? args.failOn as "error" | "warning" | "info" : undefined;
-        const result = await runGate(gate, root, { base, failOn });
+        const risk = typeof args.risk === "string" ? args.risk as "low" | "medium" | "high" | "critical" : undefined;
+        const changedFiles = Array.isArray(args.changedFiles) ? args.changedFiles.filter((item): item is string => typeof item === "string") : undefined;
+        const result = await runGate(gate, root, { base, failOn, risk, changedFiles });
         return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+      }
+
+      if (name === "capture_api_snapshot" || name === "replay_api_snapshot") {
+        const unit = typeof args.unit === "string" ? args.unit : "";
+        const exchange = args.exchange;
+        if (!unit || !exchange || typeof exchange !== "object" || Array.isArray(exchange)) return text(JSON.stringify({ error: "unit and exchange are required" }), true);
+        const snapshots = await import("../gates/api-snapshot.js");
+        const result = name === "capture_api_snapshot"
+          ? await snapshots.captureApiSnapshot(root, unit, exchange as ApiSnapshotExchange, {
+              volatilePaths: Array.isArray(args.volatilePaths) ? args.volatilePaths.filter((item): item is string => typeof item === "string") : undefined,
+              sensitivePaths: Array.isArray(args.sensitivePaths) ? args.sensitivePaths.filter((item): item is string => typeof item === "string") : undefined,
+              sourceFiles: Array.isArray(args.sourceFiles) ? args.sourceFiles.filter((item): item is string => typeof item === "string") : undefined,
+            })
+          : await snapshots.replayApiSnapshot(root, unit, exchange as ApiSnapshotExchange);
+        return text(JSON.stringify(result, null, 2));
       }
 
       if (name === "get_context") {
@@ -489,4 +668,7 @@ export async function startMcpServer(projectRoot: string): Promise<void> {
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  const { recordServerPresence } = await import("./presence.js");
+  await recordServerPresence(projectRoot, await packageVersion()).catch(() => undefined);
 }
+import { toCanonicalPath } from "../providers/workspace.js";

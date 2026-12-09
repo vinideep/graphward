@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { GraphNode, GraphEdge } from "../schema.js";
+import { ProjectFilePolicy, readApprovedSource } from "../../project-files/index.js";
 
 export interface PendingCall {
   from: string; // symbol id of the enclosing definition
@@ -250,7 +251,7 @@ function stripExt(relPath: string): string {
   return relPath.replace(/\.(ts|tsx|js|mjs|cjs|py)$/, "");
 }
 
-export async function extractSymbols(filePath: string, root: string): Promise<SymbolResult> {
+export async function extractSymbols(filePath: string, root: string, policy?: ProjectFilePolicy): Promise<SymbolResult> {
   const ext = path.extname(filePath).toLowerCase();
   const isJs = JS_EXTS.has(ext);
   const isPy = PY_EXTS.has(ext);
@@ -258,7 +259,7 @@ export async function extractSymbols(filePath: string, root: string): Promise<Sy
 
   let content: string;
   try {
-    content = await readFile(filePath, "utf8");
+    content = (await readApprovedSource(root, filePath, policy)).content;
   } catch {
     return { nodes: [], edges: [], pendingCalls: [] };
   }
@@ -268,19 +269,28 @@ export async function extractSymbols(filePath: string, root: string): Promise<Sy
   const moduleId = `module:${rel}`;
   
   const tsResult = await parseWithTreeSitter(filePath, content);
-  if (tsResult && tsResult.exports.length > 0) {
+  if (tsResult && (tsResult.definitions.length > 0 || tsResult.exports.length > 0)) {
     const nodes: GraphNode[] = [];
     const edges: GraphEdge[] = [];
-    for (const exp of tsResult.exports) {
-      const id = `symbol:${rel}#${exp.name}`;
+    const pendingCalls: PendingCall[] = [];
+    const localByName = new Map<string, string>();
+
+    // 1. Process definitions from Tree-sitter
+    for (const def of tsResult.definitions) {
+      const id = `symbol:${rel}#${def.name}`;
+      localByName.set(def.name, id);
+      if (def.kind === "method" && def.name.includes(".")) {
+        const bare = def.name.split(".").pop()!;
+        if (!localByName.has(bare)) localByName.set(bare, id);
+      }
       nodes.push({
         id,
         kind: "symbol",
-        label: exp.name,
+        label: def.name,
         path: rel,
         confidence: "verified",
-        metadata: { symbolKind: exp.kind },
-        evidence: [`${relFile}`],
+        metadata: { symbolKind: def.kind, line: def.line, sourcePath: relFile, exported: tsResult.exports.some(exp => exp.name === def.name) },
+        evidence: [`${relFile}:${def.line}`],
       });
       edges.push({
         from: moduleId,
@@ -288,11 +298,72 @@ export async function extractSymbols(filePath: string, root: string): Promise<Sy
         relation: "defines",
         confidence: "verified",
         metadata: {},
-        evidence: [`${relFile}`],
+        evidence: [`${relFile}:${def.line}`],
       });
     }
-    // Tree-sitter basic implementation doesn't extract calls yet
-    return { nodes, edges, pendingCalls: [] };
+
+    // 2. Add any exports not already in definitions
+    for (const exp of tsResult.exports) {
+      if (!localByName.has(exp.name)) {
+        const id = `symbol:${rel}#${exp.name}`;
+        localByName.set(exp.name, id);
+        nodes.push({
+          id,
+          kind: "symbol",
+          label: exp.name,
+          path: rel,
+          confidence: "verified",
+          metadata: { symbolKind: exp.kind, line: exp.line ?? 1, sourcePath: relFile, exported: true },
+          evidence: [`${relFile}:${exp.line ?? 1}`],
+        });
+        edges.push({
+          from: moduleId,
+          to: id,
+          relation: "defines",
+          confidence: "verified",
+          metadata: {},
+          evidence: [`${relFile}:${exp.line ?? 1}`],
+        });
+      }
+    }
+
+    // 3. Process calls from Tree-sitter
+    const seenEdges = new Set<string>();
+    const ignored = isPy ? PY_IGNORED_CALLEES : JS_IGNORED_CALLEES;
+    for (const call of tsResult.calls) {
+      if (ignored.has(call.callee)) continue;
+      const callerId = call.from && call.from !== "file" && localByName.has(call.from)
+        ? localByName.get(call.from)!
+        : moduleId;
+
+      if (localByName.has(call.callee)) {
+        const targetId = localByName.get(call.callee)!;
+        if (targetId !== callerId) {
+          const edgeKey = `${callerId}->${targetId}`;
+          if (!seenEdges.has(edgeKey)) {
+            seenEdges.add(edgeKey);
+            edges.push({
+              from: callerId,
+              to: targetId,
+              relation: "calls",
+              confidence: "verified",
+              metadata: call.isDynamic ? { isDynamic: true } : {},
+              evidence: [`${relFile}:${call.line}`],
+            });
+          }
+        }
+      } else {
+        pendingCalls.push({
+          from: callerId,
+          calleeName: call.callee,
+          evidence: `${relFile}:${call.line}`,
+        });
+      }
+    }
+
+    if (nodes.length > 0) {
+      return { nodes, edges, pendingCalls };
+    }
   }
 
   const lineStarts = buildLineIndex(content);
@@ -321,7 +392,7 @@ export async function extractSymbols(filePath: string, root: string): Promise<Sy
       label: def.name,
       path: rel,
       confidence: "verified",
-      metadata: { symbolKind: def.kind, line: def.line },
+      metadata: { symbolKind: def.kind, line: def.line, sourcePath: relFile, exported: isPy ? !def.name.startsWith("_") : /^\s*export\b/.test(content.split("\n")[def.line - 1] ?? "") },
       evidence: [`${relFile}:${def.line}`],
     });
     edges.push({
@@ -382,10 +453,26 @@ export async function extractSymbols(filePath: string, root: string): Promise<Sy
 // unrelated files) and higher-recall (resolves names that aren't globally
 // unique). Falls back to the global-unique rule when the import-constrained
 // set is empty or no import map is provided.
+/**
+ * Language family of a source path. A call can only bind to a definition in the same family: in a
+ * multi-repo workspace a Python `Field(...)` must never resolve to a TypeScript `Field` merely
+ * because the name is globally unique.
+ */
+export function languageFamily(file: string | undefined): string | undefined {
+  const ext = file ? path.extname(file.split(":")[0]).toLowerCase() : "";
+  if (!ext) return undefined;
+  if ([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte"].includes(ext)) return "js";
+  if ([".py", ".pyi"].includes(ext)) return "py";
+  if ([".java", ".kt", ".kts", ".scala", ".groovy"].includes(ext)) return "jvm";
+  if ([".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".m", ".mm"].includes(ext)) return "c";
+  return ext.slice(1);
+}
+
 export function resolvePendingCalls(
   pendingCalls: PendingCall[],
   globalSymbolsByName: Map<string, string[]>,
   importsByModule?: Map<string, Set<string>>,
+  symbolSources?: Map<string, string>,
 ): GraphEdge[] {
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
@@ -404,8 +491,15 @@ export function resolvePendingCalls(
         if (constrained.length === 1) to = constrained[0];
       }
     }
-    // Fall back to global-unique resolution.
-    if (!to && candidates.length === 1) to = candidates[0];
+    // Fall back to resolution that is unique within the caller's language family. Candidates of
+    // an unknown family are kept only when the caller's family is unknown too.
+    if (!to) {
+      const callerFamily = languageFamily(pc.evidence) ?? languageFamily(symbolSources?.get(pc.from));
+      const sameFamily = symbolSources
+        ? candidates.filter((id) => languageFamily(symbolSources.get(id)) === callerFamily)
+        : candidates;
+      if (sameFamily.length === 1) to = sameFamily[0];
+    }
     if (!to) continue;
     if (to === pc.from) continue;
 

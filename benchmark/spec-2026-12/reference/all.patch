@@ -1,0 +1,480 @@
+diff --git a/src/claims/index.ts b/src/claims/index.ts
+index 88cf5ec..54865fa 100644
+--- a/src/claims/index.ts
++++ b/src/claims/index.ts
+@@ -65,6 +65,8 @@ export interface ClaimStore {
+   schemaVersion: 1;
+   generatedAt: string;
+   claims: Claim[];
++  /** Highest id number ever handed out, so a removed id is never reused. */
++  lastId?: number;
+ }
+ 
+ const CLAIMS_PATH = ".graphward/claims/claims.json";
+@@ -145,7 +147,7 @@ export async function writeClaims(root: string, store: ClaimStore): Promise<void
+ }
+ 
+ function nextId(store: ClaimStore): string {
+-  let max = 0;
++  let max = store.lastId ?? 0;
+   for (const c of store.claims) {
+     const m = c.id.match(/CLM-(\d+)/);
+     if (m) max = Math.max(max, parseInt(m[1], 10));
+@@ -189,10 +191,43 @@ export async function addClaim(root: string, input: NewClaim): Promise<Claim> {
+     author: input.author.trim(),
+   };
+   store.claims.push(claim);
++  store.lastId = Math.max(store.lastId ?? 0, parseInt(claim.id.slice(4), 10));
+   await writeClaims(root, store);
+   return claim;
+ }
+ 
++/** Replace an existing claim's evidence and author in place (`claims add --clobber`); the ID stays. */
++export async function replaceClaim(root: string, id: string, input: NewClaim): Promise<Claim> {
++  if (!input.author?.trim()) throw new Error("An asserted claim needs --author: unchecked statements must have an owner.");
++  const store = await loadClaims(root);
++  const claim = store.claims.find(c => c.id === id);
++  if (!claim) throw new Error(`Claim ${id} not found.`);
++  const evidence: ClaimEvidence[] = [];
++  for (const ev of input.evidence) {
++    const contentHash = await hashSpan(root, ev);
++    if (contentHash === null) throw new Error(`Evidence not found or out of range: ${evLabel(ev)}`);
++    evidence.push({ path: ev.path.replace(/\\/g, "/"), lines: ev.lines, contentHash });
++  }
++  Object.assign(claim, { kind: "asserted", statement: input.statement, evidence, confidence: "unknown", lastVerified: new Date().toISOString(), author: input.author.trim() });
++  await writeClaims(root, store);
++  return claim;
++}
++
++/** Remove asserted claims by id. All or nothing: an unknown or derived id removes none. */
++export async function removeClaims(root: string, ids: string[]): Promise<{ removed: string[]; notFound: string[]; derived: string[] }> {
++  const store = await loadClaims(root);
++  const byId = new Map(store.claims.map((c) => [c.id, c]));
++  const notFound = ids.filter((id) => !byId.has(id));
++  const derived = ids.filter((id) => byId.has(id) && claimKind(byId.get(id)!) === "derived");
++  if (notFound.length || derived.length) return { removed: [], notFound, derived };
++  let max = store.lastId ?? 0;
++  for (const c of store.claims) { const m = c.id.match(/CLM-(\d+)/); if (m) max = Math.max(max, parseInt(m[1], 10)); }
++  store.lastId = max;
++  store.claims = store.claims.filter((c) => !ids.includes(c.id));
++  await writeClaims(root, store);
++  return { removed: ids, notFound: [], derived: [] };
++}
++
+ // ---------------------------------------------------------------------------
+ // Verification
+ // ---------------------------------------------------------------------------
+diff --git a/src/cli/app.ts b/src/cli/app.ts
+index 63aa1b8..f0bdd6d 100644
+--- a/src/cli/app.ts
++++ b/src/cli/app.ts
+@@ -15,9 +15,9 @@ export { createPromptOverwrite };
+ import type { ProviderName } from "../providers/types.js";
+ import type { ProviderPolicy } from "../config/index.js";
+ 
+-type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources";
++type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources" | "config";
+ 
+-const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources"];
++const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources", "config"];
+ 
+ interface Options {
+   command: Command;
+@@ -40,6 +40,11 @@ interface Options {
+   positionals: string[];
+   intent?: string;
+   id?: string;
++  history?: boolean;
++  limit?: string;
++  kind?: string;
++  file?: string;
++  out?: string;
+   full?: boolean;
+   impactOnly?: boolean;
+   transitive?: boolean;
+@@ -49,6 +54,7 @@ interface Options {
+   author?: string;
+   budget: number;
+   strict: boolean;
++  clobber?: boolean;
+   host: string;
+   failOn?: string;
+   providerPolicy?: ProviderPolicy;
+@@ -185,6 +191,7 @@ function parseArgs(args: string[]): Options {
+   let author: string | undefined;
+   let budget = 2000;
+   let strict = false;
++  let clobber = false;
+   let host = "claude-code";
+   let failOn: string | undefined;
+   let providerPolicy: ProviderPolicy | undefined;
+@@ -196,6 +203,11 @@ function parseArgs(args: string[]): Options {
+   const positionals: string[] = [];
+   let intent: string | undefined;
+   let id: string | undefined;
++  let history = false;
++  let limit: string | undefined;
++  let kind: string | undefined;
++  let file: string | undefined;
++  let out: string | undefined;
+   let full = false;
+   let impactOnly = false;
+   let transitive = false;
+@@ -266,6 +278,16 @@ function parseArgs(args: string[]): Options {
+       intent = remaining[++index];
+     } else if (arg.startsWith("--intent=")) {
+       intent = arg.slice("--intent=".length);
++    } else if (arg === "--history") {
++      history = true;
++    } else if (arg === "--limit") {
++      limit = remaining[++index];
++    } else if (arg === "--kind") {
++      kind = remaining[++index];
++    } else if (arg === "--file") {
++      file = remaining[++index];
++    } else if (arg === "--out") {
++      out = remaining[++index];
+     } else if (arg === "--id") {
+       id = remaining[++index];
+     } else if (arg.startsWith("--id=")) {
+@@ -324,6 +346,8 @@ function parseArgs(args: string[]): Options {
+       budget = parseInt(arg.slice("--budget=".length), 10);
+     } else if (arg === "--strict") {
+       strict = true;
++    } else if (arg === "--clobber") {
++      clobber = true;
+     } else if (arg === "--host") {
+       host = remaining[++index] ?? host;
+     } else if (arg.startsWith("--host=")) {
+@@ -400,7 +424,7 @@ function parseArgs(args: string[]): Options {
+       hookEvent = arg;
+     } else if (command === "gate" && gateName === undefined) {
+       gateName = arg;
+-    } else if ((command === "claims" || command === "context" || command === "experiment" || command === "aidlc" || command === "handoff" || command === "learn" || command === "snapshot") && positional === undefined) {
++    } else if ((command === "claims" || command === "config" || command === "context" || command === "experiment" || command === "aidlc" || command === "handoff" || command === "learn" || command === "snapshot") && positional === undefined) {
+       positional = arg;
+     } else if (command === "providers" && providerAction === undefined) {
+       if (!["status", "install", "repair", "upgrade", "expose", "hide", "purge", "index"].includes(arg)) throw new Error(`Unknown providers action "${arg}".`);
+@@ -444,11 +468,17 @@ function parseArgs(args: string[]): Options {
+     impactOnly,
+     transitive,
+     statement,
++    history,
++    limit,
++    kind,
++    file,
++    out,
+     evidence,
+     confidence,
+     author,
+     budget: Number.isNaN(budget) ? 2000 : budget,
+     strict,
++    clobber,
+     host,
+     failOn,
+     providerPolicy,
+@@ -591,7 +621,22 @@ export async function main(): Promise<void> {
+     output.write(`${await packageVersion()}\n`);
+     return;
+   }
++  if (args[0] === "--diagnostic") {
++    const os = await import("node:os");
++    output.write(`graphward: ${await packageVersion()}\nNode: ${process.version}\nOS: ${os.type()} ${os.release()}\n`);
++    return;
++  }
+   const options = parseArgs(process.argv.slice(2));
++  if (!options.json && options.command !== "hook" && options.command !== "mcp") {
++    const { readRawGwConfig } = await import("../config/index.js");
++    const format = (await readRawGwConfig(options.root).catch(() => undefined))?.displayFormat;
++    if (format !== undefined && format !== "json" && format !== "text") {
++      process.stderr.write(`Error: displayFormat must be "json" or "text", not ${JSON.stringify(format)}.\n`);
++      process.exitCode = 1;
++      return;
++    }
++    if (format === "json") options.json = true;
++  }
+ 
+   if (options.command === "hook") {
+     const { runHook, normalizeInput, isHookEvent, isHookHost } = await import("../hooks/index.js");
+@@ -818,6 +863,22 @@ export async function main(): Promise<void> {
+     return;
+   }
+ 
++  if (options.command === "verify" && options.history) {
++    const { readRecords } = await import("../verify/index.js");
++    const limit = options.limit === undefined ? 10 : /^[1-9]\d*$/.test(options.limit) ? Number(options.limit) : NaN;
++    if (!Number.isFinite(limit)) { output.write("--limit must be a positive whole number.\n"); process.exitCode = 2; if (readline) readline.close(); return; }
++    const records = (await readRecords(options.root)).slice(0, limit);
++    if (options.json) {
++      output.write(`${JSON.stringify(records.map((r) => ({ createdAt: r.createdAt, verdict: r.verdict, commands: r.commands.map((c) => c.command), durationMs: r.commands.reduce((t, c) => t + (c.durationMs || 0), 0), fileCount: Object.keys(r.files).length, ...(r.origin ? { origin: r.origin } : {}) })), null, 2)}\n`);
++    } else if (!records.length) output.write("No verification runs recorded yet.\n");
++    else for (const r of records) {
++      const failed = r.commands.find((c) => c.exitCode !== 0 || c.timedOut || c.error);
++      output.write(`${r.createdAt}  ${r.verdict.toUpperCase()}  ${r.commands.length} command(s)${r.origin === "background" ? " (background)" : ""}${r.verdict === "fail" && failed ? `  failed: ${failed.command}` : ""}\n`);
++    }
++    if (readline) readline.close();
++    return;
++  }
++
+   if (options.command === "verify") {
+     const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV, VERIFY_ORIGIN_ENV } = await import("../verify/index.js");
+     const { loadHookConfig } = await import("../hooks/index.js");
+@@ -879,7 +940,8 @@ export async function main(): Promise<void> {
+         if (failing?.outputTail) output.write(`${failing.outputTail.trimEnd()}\n`);
+       }
+     }
+-    process.exitCode = record.verdict === "pass" ? 0 : 1;
++    // 1: a check failed. 8: nothing failed, but nothing could be verified (2 is the usage-error code).
++    process.exitCode = record.verdict === "pass" ? 0 : noCommands ? 8 : 1;
+     if (readline) readline.close();
+     return;
+   }
+@@ -934,6 +996,18 @@ export async function main(): Promise<void> {
+     return;
+   }
+ 
++  if (options.command === "config") {
++    const { checkConfig } = await import("../config/check.js");
++    const report = await checkConfig(options.root);
++    if (options.json) output.write(`${JSON.stringify({ ok: report.ok, problems: report.problems }, null, 2)}\n`);
++    else if (report.missing) output.write("No config file (.graphward/gw.config.json); the defaults are in use.\n");
++    else if (report.ok) output.write("Config OK: .graphward/gw.config.json\n");
++    else for (const p of report.problems) output.write(`${p.path}: ${p.message}\n`);
++    if (!report.ok) process.exitCode = 1;
++    if (readline) readline.close();
++    return;
++  }
++
+   if (options.command === "claims") {
+     const claims = await import("../claims/index.js");
+     const action = options.positional ?? "verify";
+@@ -945,6 +1019,19 @@ export async function main(): Promise<void> {
+         return;
+       }
+       try {
++        const existing = (await claims.loadClaims(options.root)).claims.find(c => c.statement.trim() === options.statement!.trim());
++        if (existing && !options.clobber) {
++          output.write(`Could not add claim: "${options.statement}" is already claimed by ${existing.id}; use the --clobber flag to overwrite it.\n`);
++          process.exitCode = 1;
++          if (readline) readline.close();
++          return;
++        }
++        if (existing) {
++          const changed = await claims.replaceClaim(options.root, existing.id, { statement: options.statement!, evidence: claims.parseEvidenceSpec(options.evidence!), author: options.author! });
++          output.write(options.json ? `${JSON.stringify(changed, null, 2)}\n` : `Changed ${changed.id}\n`);
++          if (readline) readline.close();
++          return;
++        }
+         const claim = await claims.addClaim(options.root, {
+           statement: options.statement,
+           evidence: claims.parseEvidenceSpec(options.evidence),
+@@ -957,12 +1044,72 @@ export async function main(): Promise<void> {
+         output.write(`${error instanceof Error ? error.message : String(error)}\n`);
+         process.exitCode = 1;
+       }
++    } else if (action === "remove") {
++      const ids = (options.id ?? "").split(",").map((s) => s.trim()).filter(Boolean);
++      if (!ids.length) {
++        output.write("claims remove requires --id CLM-0001[,CLM-0002...].\n");
++        process.exitCode = 2;
++      } else {
++        const result = await claims.removeClaims(options.root, ids);
++        if (result.notFound.length || result.derived.length) {
++          for (const id of result.notFound) output.write(`Claim ${id} not found.\n`);
++          for (const id of result.derived) output.write(`Claim ${id} is derived; derived claims are regenerated by \`gw claims derive\` and cannot be removed.\n`);
++          output.write("Nothing was removed.\n");
++          process.exitCode = 1;
++        } else output.write(options.json ? `${JSON.stringify({ removed: result.removed }, null, 2)}\n` : result.removed.map((id) => `Removed ${id}\n`).join(""));
++      }
+     } else if (action === "list") {
+       const store = await claims.loadClaims(options.root);
+-      if (options.json) output.write(`${JSON.stringify(store, null, 2)}\n`);
++      if (options.kind !== undefined && options.kind !== "asserted" && options.kind !== "derived") {
++        output.write(`--kind must be asserted or derived (got "${options.kind}").\n`);
++        process.exitCode = 2;
++        if (readline) readline.close();
++        return;
++      }
++      const filtered = options.kind !== undefined || options.author !== undefined || options.file !== undefined;
++      const matches = store.claims.filter((c) => (options.kind === undefined || claims.claimKind(c) === options.kind)
++        && (options.author === undefined || (c.author ?? "").toLowerCase() === options.author.toLowerCase())
++        && (options.file === undefined || c.evidence.some((e) => e.path === options.file)));
++      if (options.json) output.write(`${JSON.stringify({ ...store, claims: matches }, null, 2)}\n`);
++      else if (filtered && !matches.length) output.write("No claims match.\n");
+       else {
+-        output.write(`${store.claims.length} claim(s):\n`);
+-        for (const c of store.claims) output.write(`  ${c.id} [${c.kind ?? "asserted"}] ${c.statement}\n`);
++        output.write(filtered ? `${matches.length} of ${store.claims.length} claim(s):\n` : `${store.claims.length} claim(s):\n`);
++        for (const c of matches) output.write(`  ${c.id} [${c.kind ?? "asserted"}] ${c.statement}\n`);
++      }
++    } else if (action === "export") {
++      const store = await claims.loadClaims(options.root);
++      const label = (e: { path: string; lines?: [number, number] }) => e.lines ? `${e.path}:${e.lines[0]}-${e.lines[1]}` : e.path;
++      const groups: Array<[string, typeof store.claims]> = [["Asserted", store.claims.filter((c) => claims.claimKind(c) === "asserted")], ["Derived", store.claims.filter((c) => claims.claimKind(c) === "derived")]];
++      const lines = ["# Claims", ""];
++      if (!store.claims.length) lines.push("_No claims recorded._");
++      for (const [title, list] of groups) {
++        if (!list.length) continue;
++        lines.push(`## ${title}`, "");
++        for (const c of [...list].sort((a, b) => a.id.localeCompare(b.id))) lines.push(`- **${c.id}** ${c.statement} (${c.evidence.map((e) => `\`${label(e)}\``).join(", ")})`);
++        lines.push("");
++      }
++      const markdown = `${lines.join("\n").trimEnd()}\n`;
++      if (options.out) {
++        const { existsSync, writeFileSync } = await import("node:fs");
++        if (existsSync(options.out) && !options.force) { output.write(`${options.out} already exists; pass --force to overwrite it.\n`); process.exitCode = 1; }
++        else { writeFileSync(options.out, markdown); output.write(`Wrote ${store.claims.length} claim(s) to ${options.out}\n`); }
++      } else output.write(markdown);
++    } else if (action === "edit") {
++      if (!options.id || options.statement === undefined) {
++        output.write('claims edit requires --id CLM-0001 --statement "...".\n');
++        process.exitCode = 2;
++      } else {
++        const store = await claims.loadClaims(options.root);
++        const claim = store.claims.find((c) => c.id === options.id);
++        if (!claim) { output.write(`Claim ${options.id} not found.\n`); process.exitCode = 1; }
++        else if (claims.claimKind(claim) === "derived") { output.write(`Claim ${claim.id} is derived; it is regenerated by \`gw claims derive\` and cannot be edited.\n`); process.exitCode = 1; }
++        else if (!options.statement.trim()) { output.write("The statement cannot be empty.\n"); process.exitCode = 1; }
++        else {
++          claim.statement = options.statement.trim();
++          claim.confidence = "unknown";
++          await claims.writeClaims(options.root, store);
++          output.write(`Updated ${claim.id}\n`);
++        }
+       }
+     } else if (action === "derive") {
+       const { added, removed, total } = await claims.deriveClaims(options.root);
+diff --git a/src/config/check.ts b/src/config/check.ts
+new file mode 100644
+index 0000000..6659436
+--- /dev/null
++++ b/src/config/check.ts
+@@ -0,0 +1,64 @@
++import { readFile } from "node:fs/promises";
++import path from "node:path";
++import { GW_CONFIG_PATH } from "./index.js";
++
++type Spec = "boolean" | "number" | "string" | "string[]" | "object" | string[] | { [key: string]: Spec };
++
++const HOOKS: Record<string, Spec> = {
++  requireTaskReadiness: "boolean", freshnessThreshold: "number", blockStaleEdits: "boolean", requireValidationOnStop: "boolean",
++  verifyCommands: "string[]", verifyTimeoutMs: "number", verifyScope: ["full", "affected"], affectedTestCommand: "string",
++  affectedTestDepth: "number", stopTestDepth: "number", stopVerify: ["auto", "instruct"], stopVerifyTimeoutMs: "number",
++  stopBlockUnverified: "boolean", promptContext: ["auto", "off"], editContext: ["auto", "off"], promptContextTokens: "number",
++  promptContextTimeoutMs: "number", promptTriage: ["auto", "off"], unavailableValidationPolicy: ["block", "allow-explicit"],
++  taskGate: ["off", "confirm", "auto-low-risk", "auto"],
++};
++const SCHEMA: Record<string, Spec> = {
++  schemaVersion: "number", workflow: { mode: ["strict", "concise"] }, hooks: HOOKS, tokenBudgets: "object",
++  projectFiles: { roots: "string[]", include: "string[]", exclude: "string[]" },
++  providers: { policy: ["auto", "full", "native"], offline: "boolean", requireProviders: "boolean", exposeRawMcp: "boolean" },
++  negativeConstraintTTLDays: "number", clarityThreshold: "number", instructions: ["lean", "full"], aidlc: ["on", "off"], mcp: "object",
++};
++
++export interface ConfigProblem { path: string; message: string }
++
++function distance(a: string, b: string): number {
++  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
++  for (let j = 1; j <= b.length; j++) d[0][j] = j;
++  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
++  return d[a.length][b.length];
++}
++
++function walk(value: unknown, spec: Spec, at: string, problems: ConfigProblem[]): void {
++  if (Array.isArray(spec)) {
++    if (typeof value !== "string" || !spec.includes(value)) problems.push({ path: at, message: `invalid value ${JSON.stringify(value)}; allowed: ${spec.join(", ")}` });
++    return;
++  }
++  if (typeof spec === "string") {
++    const ok = spec === "string[]" ? Array.isArray(value) && value.every((v) => typeof v === "string") : spec === "object" ? !!value && typeof value === "object" && !Array.isArray(value) : typeof value === spec;
++    if (!ok) problems.push({ path: at, message: `expected ${spec}, got ${Array.isArray(value) ? "array" : typeof value}` });
++    return;
++  }
++  if (!value || typeof value !== "object" || Array.isArray(value)) { problems.push({ path: at, message: "expected object" }); return; }
++  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
++    const where = at ? `${at}.${key}` : key;
++    if (!(key in spec)) {
++      const near = Object.keys(spec).map((k) => [k, distance(k.toLowerCase(), key.toLowerCase())] as const).sort((x, y) => x[1] - y[1])[0];
++      problems.push({ path: where, message: `unknown key${near && near[1] <= 3 ? `; did you mean ${near[0]}?` : ""}` });
++    } else walk(child, spec[key], where, problems);
++  }
++}
++
++export async function checkConfig(root: string): Promise<{ ok: boolean; missing: boolean; problems: ConfigProblem[] }> {
++  let text: string;
++  try { text = await readFile(path.join(root, GW_CONFIG_PATH), "utf8"); } catch { return { ok: true, missing: true, problems: [] }; }
++  let parsed: unknown;
++  try { parsed = JSON.parse(text); } catch (error) {
++    const message = error instanceof Error ? error.message : String(error);
++    const pos = Number(/position (\d+)/.exec(message)?.[1]);
++    const line = /line (\d+)/.exec(message)?.[1] ?? (Number.isFinite(pos) ? String(text.slice(0, pos).split("\n").length) : "?");
++    return { ok: false, missing: false, problems: [{ path: "", message: `invalid JSON at line ${line}: ${message}` }] };
++  }
++  const problems: ConfigProblem[] = [];
++  walk(parsed, SCHEMA, "", problems);
++  return { ok: problems.length === 0, missing: false, problems };
++}
+diff --git a/src/config/index.ts b/src/config/index.ts
+index fb68157..f033f32 100644
+--- a/src/config/index.ts
++++ b/src/config/index.ts
+@@ -49,9 +49,46 @@ const DEFAULT_CONFIG: GwConfig = {
+   },
+ };
+ 
++/** Keys that appear twice in the same object, with the line of the repeat. JSON.parse keeps the last silently. */
++export function duplicateKeys(text: string): Array<{ path: string; key: string; line: number }> {
++  const found: Array<{ path: string; key: string; line: number }> = [];
++  const stack: Array<{ object: boolean; keys: Set<string>; path: string; pending?: string }> = [];
++  let line = 1;
++  for (let i = 0; i < text.length; i++) {
++    const ch = text[i];
++    if (ch === "\n") { line++; continue; }
++    const top = stack[stack.length - 1];
++    if (ch === "{" || ch === "[") {
++      const parentPath = top ? (top.object ? (top.pending !== undefined ? (top.path ? `${top.path}.${top.pending}` : top.pending) : top.path) : top.path) : "";
++      stack.push({ object: ch === "{", keys: new Set(), path: parentPath });
++    } else if (ch === "}" || ch === "]") {
++      stack.pop();
++    } else if (ch === '"') {
++      let j = i + 1; let value = "";
++      while (j < text.length && text[j] !== '"') { if (text[j] === "\\") { value += text[j + 1]; j += 2; } else value += text[j++]; }
++      let k = j + 1; while (k < text.length && /\s/.test(text[k])) { if (text[k] === "\n") line++; k++; }
++      if (top?.object && text[k] === ":") {
++        if (top.keys.has(value)) found.push({ path: top.path ? `${top.path}.${value}` : value, key: value, line });
++        top.keys.add(value); top.pending = value;
++      }
++      i = k - 1;
++    }
++  }
++  return found;
++}
++
++const warnedDuplicates = new Set<string>();
++
+ async function readJson(location: string): Promise<Record<string, unknown> | undefined> {
+   try {
+-    const parsed = JSON.parse(await readFile(location, "utf8")) as unknown;
++    const text = await readFile(location, "utf8");
++    if (!warnedDuplicates.has(location)) {
++      warnedDuplicates.add(location);
++      for (const duplicate of duplicateKeys(text)) {
++        process.stderr.write(`Warning: the "${duplicate.key}" key appears twice at the same level in ${path.basename(location)} (${duplicate.path}, line ${duplicate.line}).\n`);
++      }
++    }
++    const parsed = JSON.parse(text) as unknown;
+     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected a JSON object.");
+     return parsed as Record<string, unknown>;
+   } catch (error) {
+@@ -124,6 +161,11 @@ export async function loadGwConfig(root: string): Promise<GwConfig> {
+ }
+ export const loadEiConfig = loadGwConfig;
+ 
++/** gw.config.json as written, without normalization (undefined when there is none). */
++export async function readRawGwConfig(root: string): Promise<Record<string, unknown> | undefined> {
++  return readJson(path.join(root, GW_CONFIG_PATH));
++}
++
+ export function defaultGwConfig(overrides: Record<string, unknown> = {}): GwConfig {
+   return normalizeConfig({ ...DEFAULT_CONFIG, ...overrides });
+ }

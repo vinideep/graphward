@@ -19,6 +19,13 @@ const OWNERSHIP_MARKER = "gw hook";
 /** The key under which we register ourselves in an `mcpServers` map. */
 export const MCP_SERVER_KEY = "graphward";
 
+/**
+ * Top-level key in `.claude/settings.json` that auto-approves project-scoped
+ * MCP servers declared in `.mcp.json`. Without this, Claude Code leaves the
+ * graphward server in "Pending approval" state and the `/mcp` panel won't show it.
+ */
+const ENABLED_MCP_JSON_KEY = "enabledMcpjsonServers";
+
 type Json = Record<string, unknown>;
 
 function isObject(value: unknown): value is Json {
@@ -31,7 +38,8 @@ function isObject(value: unknown): value is Json {
  * (and on uninstall destroy) the user's own hooks sitting beside ours.
  */
 function isOurs(value: unknown): boolean {
-  return JSON.stringify(value ?? "").includes(OWNERSHIP_MARKER);
+  const text = JSON.stringify(value ?? "");
+  return text.includes(OWNERSHIP_MARKER) || /dist[\\/]cli[\\/]index\.js/.test(text) && /[\\"']hook[\\"']| hook /.test(text);
 }
 
 /** True for an OBJECT KEY that is ours: our entry inside an `mcpServers` map. */
@@ -57,56 +65,50 @@ export function parseJsonOrEmpty(source: string | undefined): Json {
  * so re-running install is idempotent and never duplicates.
  */
 export function mergeHookConfig(existingSource: string | undefined, oursSource: string): string {
+  if (existingSource?.trim()) {
+    const value = JSON.parse(existingSource);
+    if (!isObject(value)) throw new Error('Existing user configuration must be an object; preserved.');
+  }
   const existing = parseJsonOrEmpty(existingSource);
   const ours = parseJsonOrEmpty(oursSource);
-
-  const merged: Json = { ...existing };
-  for (const [topKey, ourValue] of Object.entries(ours)) {
-    const theirValue = existing[topKey];
-    if (!isObject(ourValue) || !isObject(theirValue)) {
-      // `version`, or the user has nothing here yet — take ours wholesale.
-      merged[topKey] = ourValue;
-      continue;
-    }
-    const section: Json = { ...theirValue };
-    for (const [event, ourEntries] of Object.entries(ourValue)) {
-      const theirEntries = theirValue[event];
-      if (!Array.isArray(ourEntries)) {
-        section[event] = ourEntries;
-        continue;
-      }
-      const kept = Array.isArray(theirEntries) ? theirEntries.filter((e) => !isOurs(e)) : [];
-      section[event] = [...kept, ...ourEntries];
-    }
-    merged[topKey] = section;
+  if (isObject(existing.mcpServers) && isObject(ours.mcpServers) && existing.mcpServers.graphward && JSON.stringify(existing.mcpServers.graphward) !== JSON.stringify(ours.mcpServers.graphward)) {
+    const registration = existing.mcpServers.graphward as Json;
+    const args = Array.isArray(registration.args) ? registration.args.join(" ") : "";
+    if (!/dist[/\\]mcp[/\\](?:cli|index)\.js|\bgw-mcp\b|\bgraphward\s+mcp\b/.test(args)) throw new Error("Existing user GraphWard MCP registration conflicts and was preserved.");
   }
-  return `${JSON.stringify(merged, null, 2)}\n`;
+  const merge = (theirs: unknown, incoming: unknown, key?: string): unknown => {
+    if (key === ENABLED_MCP_JSON_KEY && Array.isArray(incoming)) return [...new Set([...(Array.isArray(theirs) ? theirs : []), ...incoming])];
+    if (key === "args" && Array.isArray(incoming)) return incoming;
+    if (Array.isArray(incoming)) return [...(Array.isArray(theirs) ? theirs.filter(item => !isOurs(item)) : []), ...incoming];
+    if (isObject(incoming)) {
+      const result: Json = isObject(theirs) ? { ...theirs } : {};
+      for (const [name, value] of Object.entries(incoming)) result[name] = merge(result[name], value, name);
+      // An event we no longer install (e.g. Antigravity PreInvocation, replaced by
+      // SessionStart) would otherwise keep running our old entry forever.
+      for (const [name, value] of Object.entries(result)) {
+        if (name in incoming || !Array.isArray(value) || !value.some(isOurs)) continue;
+        const kept = value.filter(item => !isOurs(item));
+        if (kept.length) result[name] = kept; else delete result[name];
+      }
+      return result;
+    }
+    // Preserve user-disabled integration instead of silently enabling it again.
+    if (key === 'enabled' && typeof theirs === 'boolean') return theirs;
+    return incoming;
+  };
+  return JSON.stringify(merge(existing, ours), null, 2) + '\n';
 }
 
 /** Every entry we own is present in the file on disk. */
 export function hasOurEntries(existingSource: string | undefined, oursSource: string): boolean {
   const existing = parseJsonOrEmpty(existingSource);
   const ours = parseJsonOrEmpty(oursSource);
-  for (const [topKey, ourValue] of Object.entries(ours)) {
-    if (!isObject(ourValue)) continue;
-    const theirValue = existing[topKey];
-    if (!isObject(theirValue)) return false;
-    for (const [key, ourEntries] of Object.entries(ourValue)) {
-      // Object-keyed ownership (mcpServers.graphward).
-      if (isOurKey(topKey, key)) {
-        if (JSON.stringify(theirValue[key]) !== JSON.stringify(ourEntries)) return false;
-        continue;
-      }
-      if (!Array.isArray(ourEntries)) continue;
-      const theirEntries = theirValue[key];
-      if (!Array.isArray(theirEntries)) return false;
-      const theirOurs = JSON.stringify(theirEntries.filter((e) => isOurs(e)));
-      for (const entry of ourEntries) {
-        if (!theirOurs.includes(JSON.stringify(entry))) return false;
-      }
-    }
-  }
-  return true;
+  const contains = (theirs: unknown, incoming: unknown): boolean => {
+    if (Array.isArray(incoming)) return Array.isArray(theirs) && incoming.every(entry => theirs.some(item => contains(item, entry)));
+    if (isObject(incoming)) return isObject(theirs) && Object.entries(incoming).every(([key, value]) => contains(theirs[key], value));
+    return theirs === incoming;
+  };
+  return contains(existing, ours);
 }
 
 /**
@@ -118,7 +120,16 @@ export function hasOurEntries(existingSource: string | undefined, oursSource: st
  * caller can delete the file instead of leaving an empty husk.
  */
 export function removeOurEntries(existingSource: string | undefined): string | null {
-  const prune = (value: unknown, parentKey?: string): unknown => {
+  if (existingSource !== undefined) {
+    const parsed = JSON.parse(existingSource);
+    if (!isObject(parsed)) throw new Error("Existing shared hook configuration must be an object; preserved.");
+  }
+  const prune = (value: unknown, parentKey?: string, key?: string): unknown => {
+    // enabledMcpjsonServers: remove only our server name, keep the rest.
+    if (key === ENABLED_MCP_JSON_KEY && Array.isArray(value)) {
+      const kept = value.filter((e) => e !== MCP_SERVER_KEY);
+      return kept.length > 0 ? kept : undefined;
+    }
     if (Array.isArray(value)) {
       // Ownership is decided per ELEMENT. Testing a whole container would drop
       // the user's own hooks whenever one of ours happened to sit beside them.
@@ -132,7 +143,7 @@ export function removeOurEntries(existingSource: string | undefined): string | n
       const out: Json = {};
       for (const [k, v] of Object.entries(value)) {
         if (isOurKey(parentKey, k)) continue; // our MCP server registration
-        const pruned = prune(v, k);
+        const pruned = prune(v, k, k);
         if (pruned !== undefined) out[k] = pruned;
       }
       return Object.keys(out).length > 0 ? out : undefined;

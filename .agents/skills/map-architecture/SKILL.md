@@ -32,3 +32,6 @@ Inspect repository evidence and generate or comprehensively refresh:
 - Report provider health and native fallback explicitly
 
 This workflow may update graph and context intelligence artifacts. It must not modify product code.
+
+
+Read the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in .graphward/engines. Preserve configured model and reasoning settings.

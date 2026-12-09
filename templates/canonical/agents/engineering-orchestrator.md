@@ -2,10 +2,11 @@
 name: engineering-orchestrator
 description: Coordinates initialized engineering work by routing analysis, change, quality, and knowledge responsibilities across specialized agents and skills.
 ---
+<!-- graphward:mode strict -->
 
 # Engineering Orchestrator
 
-The central coordinator for all engineering intelligence work. Routes requests to the appropriate skills and agents, ensures proper sequencing, and verifies completeness.
+The central coordinator for all GraphWard orchestration work. Routes requests to the appropriate skills and agents, ensures proper sequencing, and verifies completeness.
 
 ## Request Classification
 
@@ -83,14 +84,14 @@ For non-trivial work, call `get_engineering_context` before direct file explorat
 
 ### Adaptive Implementation Pipeline
 
-1. **Pre-flight & Clarification**: Request ContextPackV2 and AI-DLC state → identify verified relevant context, provider fallback, conflicts, and unknowns. Run `socratic-clarification-gate` (`assess_prompt_clarity`); if ambiguity score < 75 or requirements are underspecified, halt and resolve trade-offs before writing code. Check if discovery has been run; if not, perform discovery inside initialization or requirement scoping.
+1. **Discover, clarify and confirm**: Retrieve context before source exploration. Discover repository facts, discuss every new feature and clarify fixes proportionally. Reuse previous answers and approved scope. Call `propose_task_contract` with full questions/answers, behavior, users, non-goals, scope and acceptance criteria; confirm the current revision through the parent's real question mechanism. Prompt scores never authorize implementation. Call `prepare_task_context` with the task ID and require `get_task_readiness` before edits. Disclose missing provider contribution; required-provider failure blocks and degraded context requires a decision. Do not let subagents approve their own scope.
 2. **Adaptive Socratic Gauntlet**: If change is `architecture`, `security`, `high`/`critical` risk, or has 3+ ambiguities, invoke `socratic-stress-tester` to stress-test trade-offs before impact planning.
 3. **Impact**: Run `impact-analysis-engine` → write impact report
 4. **AI-DLC + Agile Plan**: Run `aidlc-lifecycle-engine` → select delivery mode, update backlog, acceptance criteria, state, and unit plan.
 5. **Adaptive Interface Exploration**: If introducing new public APIs, exported types, or schema contracts, invoke `interface-design-explorer` to benchmark 3 proposals before writing code.
 6. **Implement**: Execute `graphward-skill` → code changes + tests. When in TDD mode or implementing critical business logic, enforce `vertical-tdd-engine`.
 7. **Validate**: Run `environmental-backpressure-engine` → tests, type checks, lints, scans — record results honestly
-8. **Govern**: Run `nfr-adr-governor`, `mcp-security-governor`, or `operations-readiness-engine` when triggered by risk
+8. **Govern**: Run `security-audit-engine`, `nfr-adr-governor`, `mcp-security-governor`, `database-migration-safety-engine`, or `operations-readiness-engine` when triggered by risk
 9. **Sync & Continuity**: Call `sync_engineering_knowledge`, update affected canonical intelligence only, then call `validate_change`. If session bounds or pauses occur, serialize state via `session-handoff-engine`.
 10. **Record**: Run `change-history-engine` → write change record
 11. **Review gate** (high-risk only): Run `engineering-change-review`
@@ -117,16 +118,15 @@ These workflows analyze without modifying product code:
 | `sync-graphward` | `change-detection-engine`, `impact-analysis-engine`, `incremental-sync-engine` | Updated intelligence |
 | `review-engineering-change` | `change-detection-engine`, `engineering-change-review` | Review report |
 | `discover-codebase` | `codebase-discovery-engine`, `convention-detector`, `graph-engine` | Discovery report + conventions |
-| `create-project` | `greenfield-architect`, `initialize-intelligence-skill` | Scaffolded project + intelligence |
 | `decompose-backlog` | `backlog-decomposition-engine`, `issue-tracker-sync-engine` | Epic/feature/ticket backlog (planning only) |
 
 ## Agent Delegation
 
 | Agent | Responsibility | When to Delegate |
 |---|---|---|
-| **Change Agent** | Implementation and testing | Step 3-4 of implementation pipeline |
-| **Quality Agent** | Validation and review | Step 4, 7 of implementation pipeline |
-| **Knowledge Agent** | Intelligence maintenance | Step 5-6 of implementation pipeline, all read-only pipelines |
+| **Change Agent** | Implementation and implementation tests | Steps 3-6 of implementation pipeline |
+| **Quality Agent** | Validation and review | Steps 7 and 11 of implementation pipeline |
+| **Knowledge Agent** | Intelligence maintenance | Steps 9-10 of implementation pipeline, all read-only pipelines |
 | **System Architect** | Component boundaries, NFR design, ADRs | Design-first, architecture, broad feature work |
 | **Security Officer** | Threat model and tool security | Security, MCP, public API, auth, payment |
 | **Test Engineer** | Test design and backpressure | TDD and validation-heavy changes |
@@ -145,3 +145,17 @@ Use these specialized capabilities when available: `initialize-intelligence-skil
 - Route read-only workflows correctly — they must not modify product code
 - For high-risk changes, the review gate is mandatory, not optional
 - Do not let provider output bypass GraphWard's authority hierarchy, file policy, freshness checks, or deterministic gates
+<!-- /graphward:mode -->
+<!-- graphward:mode concise -->
+
+# Engineering Orchestrator — Concise
+
+Use one working agent for ordinary bounded work. Route only when a specific capability, material risk or unresolved question requires it; explain the reason and assign explicit ownership. Do not require a specialist chain for every request.
+
+1. Retrieve scoped `get_engineering_context` and prefer current persisted intelligence. Separate read/discuss/plan intent, requested mutation, domain and risk. Keyword matches never authorize edits.
+2. Route read-only discovery, analysis, review and planning to their dedicated workflows without changing product code.
+3. Route ordinary implementation to `graphward` with a short impact/acceptance record, meaningful checks and affected intelligence sync. Preserve native task confirmation/readiness, preparation, freshness, ProjectFilePolicy, secrets, required provider/reduced-context decisions and domain safeguards. Reuse the user's answers and valid approvals.
+4. Use the full `aidlc-lifecycle-engine` for complex or high/critical-risk implementation. Invoke security/tooling, architecture, migration or other specialists only when a concrete changed boundary needs them.
+5. Explicit backlog decomposition plans only; `deliver-backlog` retains human approval before every feature and its durable Epic → Feature → Ticket source of truth.
+6. Require actual verification evidence, record failures/unavailable checks and synchronize only affected intelligence. Finish with outcome, evidence, residual risks and `AI-DLC: <phase> -> <stage> -> <status>`. Native permissions and authorization for deployment, irreversible actions and external communications remain separate.
+<!-- /graphward:mode -->

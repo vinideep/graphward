@@ -47,6 +47,21 @@ export interface GraphifyReconciliationResult {
   staleEvidence: number;
   rejectedEvidence: number;
   available: boolean;
+  /** Excluded raw relationships retained for audit; never canonical graph facts. */
+  quarantinedEvidence?: Array<{
+    reason: string;
+    rawEdge: Record<string, unknown>;
+    rawSource?: Record<string, unknown>;
+    rawTarget?: Record<string, unknown>;
+    normalizedSource?: string;
+    normalizedTarget?: string;
+    sourceTrust?: TrustState;
+    targetTrust?: TrustState;
+    sourceHash?: string;
+    targetHash?: string;
+  }>;
+  graphHash?: string;
+  provenance?: Pick<GraphifyRunManifest, "providerVersion" | "generatedAt" | "sourceCommit" | "workspaceHash" | "sourceHashes">;
 }
 
 function stringValue(value: unknown): string | undefined {
@@ -110,9 +125,29 @@ async function currentFileHash(root: string, relative: string): Promise<string |
   try { return graphifyContentHash(await readFile(path.join(root, relative))); } catch { return undefined; }
 }
 
-function candidateNativeNode(nodes: GraphNode[], sourceFile: string | undefined, label: string): GraphNode | undefined {
+/**
+ * Nodes by the files they belong to (their path or any evidence file), in graph order. Built once
+ * per reconciliation: scanning every node for every Graphify node was quadratic and took minutes
+ * on a 1,500-file project.
+ */
+class NodesByFile {
+  private readonly byFile = new Map<string, GraphNode[]>();
+  constructor(nodes: GraphNode[]) { for (const node of nodes) this.add(node); }
+  add(node: GraphNode) {
+    const files = new Set<string>();
+    if (node.path) files.add(node.path);
+    for (const evidence of node.evidence) files.add(evidence.split(":")[0]);
+    for (const file of files) {
+      const list = this.byFile.get(file);
+      if (list) list.push(node); else this.byFile.set(file, [node]);
+    }
+  }
+  of(file: string): GraphNode[] { return this.byFile.get(file) ?? []; }
+}
+
+function candidateNativeNode(index: NodesByFile, sourceFile: string | undefined, label: string): GraphNode | undefined {
   if (!sourceFile) return undefined;
-  const samePath = nodes.filter((node) => node.path === sourceFile || node.evidence.some((evidence) => evidence.split(":")[0] === sourceFile));
+  const samePath = index.of(sourceFile);
   return samePath.find((node) => node.kind === "symbol" && (node.label === label || node.label.split(".").pop() === label))
     ?? samePath.find((node) => node.kind === "module");
 }
@@ -153,7 +188,9 @@ export async function reconcileGraphifyEvidence(root: string, nativeGraph: Depen
   } catch {
     return { graph: nativeGraph, acceptedNodes: 0, acceptedEdges: 0, corroboratedEdges: 0, contestedEdges: 0, staleEvidence: 0, rejectedEvidence: 0, available: false };
   }
-  if (manifest.schemaVersion !== 1 || manifest.provider !== "graphify") {
+  if (manifest.schemaVersion !== 1 || manifest.provider !== "graphify" ||
+      !manifest.projectRoot || toCanonicalPath(manifest.projectRoot) !== toCanonicalPath(root) ||
+      !manifest.graphHash || manifest.graphHash !== graphifyContentHash(await readFile(path.join(root, GRAPHIFY_GRAPH_PATH)))) {
     return { graph: { ...nativeGraph, unknowns: unique([...nativeGraph.unknowns, "Graphify evidence manifest is invalid and was ignored."]) }, acceptedNodes: 0, acceptedEdges: 0, corroboratedEdges: 0, contestedEdges: 0, staleEvidence: 0, rejectedEvidence: 1, available: true };
   }
 
@@ -187,6 +224,7 @@ export async function reconcileGraphifyEvidence(root: string, nativeGraph: Depen
   let staleEvidence = 0;
   let rejectedEvidence = 0;
 
+  const nodesByFile = new NodesByFile(nodes);
   for (const rawNode of rawNodes) {
     const rawId = stringValue(rawNode.id);
     if (!rawId) { rejectedEvidence += 1; continue; }
@@ -201,7 +239,7 @@ export async function reconcileGraphifyEvidence(root: string, nativeGraph: Depen
     const expectedHash = sourceFile ? manifest.sourceHashes[sourceFile] : undefined;
     const trustState: TrustState = sourceFile && sourceHash && expectedHash && sourceHash === expectedHash ? "fresh" : sourceFile ? "stale" : "unverifiable";
     if (trustState === "stale") staleEvidence += 1;
-    const candidate = candidateNativeNode(nodes, sourceFile, label);
+    const candidate = candidateNativeNode(nodesByFile, sourceFile, label);
     const native = candidate && nativeNodeIds.has(candidate.id) ? candidate : undefined;
     if (native) {
       nodeMap.set(rawId, { id: native.id, sourceFile, trustState, sourceHash });
@@ -228,32 +266,46 @@ export async function reconcileGraphifyEvidence(root: string, nativeGraph: Depen
       evidence: evidenceFor(sourceFile, stringValue(rawNode.source_location)),
     };
     nodes.push(node);
+    nodesByFile.add(node);
     nodeIds.add(id);
     nodeMap.set(rawId, { id, sourceFile, trustState, sourceHash });
     acceptedNodes += 1;
   }
 
+  const quarantinedEvidence: NonNullable<GraphifyReconciliationResult["quarantinedEvidence"]> = [];
+  const rawNodeById = new Map(rawNodes.map(node => [stringValue(node.id), node]));
   for (const rawEdge of rawEdges) {
     const source = nodeMap.get(stringValue(rawEdge.source) ?? stringValue(rawEdge.from) ?? "");
     const target = nodeMap.get(stringValue(rawEdge.target) ?? stringValue(rawEdge.to) ?? "");
-    if (!source || !target) { rejectedEvidence += 1; continue; }
-    if (source.trustState !== "fresh" || target.trustState === "stale") { staleEvidence += 1; continue; }
+    const quarantine = (reason: string) => quarantinedEvidence.push({
+      reason, rawEdge: { ...rawEdge },
+      rawSource: rawNodeById.get(stringValue(rawEdge.source) ?? stringValue(rawEdge.from)),
+      rawTarget: rawNodeById.get(stringValue(rawEdge.target) ?? stringValue(rawEdge.to)),
+      normalizedSource: source?.id, normalizedTarget: target?.id,
+      sourceTrust: source?.trustState, targetTrust: target?.trustState,
+      sourceHash: source?.sourceHash, targetHash: target?.sourceHash,
+    });
+    if (!source || !target) { quarantine("Provider endpoint missing, malformed or outside approved scope."); rejectedEvidence += 1; continue; }
+    if (!nodeIds.has(source.id) || !nodeIds.has(target.id)) { quarantine("Normalized endpoint is absent from the canonical graph."); rejectedEvidence += 1; continue; }
+    if (source.trustState !== "fresh" || target.trustState === "stale") { quarantine("Provider endpoint evidence is stale or unverifiable."); staleEvidence += 1; continue; }
     const relation = normalizeRelation(rawEdge.relation ?? rawEdge.type);
     const key = `${source.id}\u0000${target.id}\u0000${relation}`;
-    const sourceFile = await normalizeSourcePath(root, providerWorkspace, rawEdge.source_file) ?? source.sourceFile;
+    const edgeSourceFile = await normalizeSourcePath(root, providerWorkspace, rawEdge.source_file);
+    if (stringValue(rawEdge.source_file) && !edgeSourceFile) { quarantine("Relationship evidence path is outside approved scope."); rejectedEvidence += 1; continue; }
+    const sourceFile = edgeSourceFile ?? source.sourceFile;
     if (sourceFile) {
       const decision = await policy.explainExisting(sourceFile);
-      if (!decision.included) { rejectedEvidence += 1; continue; }
+      if (!decision.included) { quarantine("Relationship evidence is outside approved scope."); rejectedEvidence += 1; continue; }
     }
     const currentHash = sourceFile ? await currentFileHash(root, sourceFile) : source.sourceHash;
     const expectedHash = sourceFile ? manifest.sourceHashes[sourceFile] : undefined;
-    if (sourceFile && (!currentHash || !expectedHash || currentHash !== expectedHash)) { staleEvidence += 1; continue; }
+    if (sourceFile && (!currentHash || !expectedHash || currentHash !== expectedHash)) { quarantine("Relationship source hash is stale or missing."); staleEvidence += 1; continue; }
     const evidence = evidenceFor(sourceFile, stringValue(rawEdge.source_location));
     const metadata = providerMetadata(manifest, "fresh", rawEdge, currentHash);
     const existing = edgeByKey.get(key);
     if (existing) {
       existing.evidence = unique([...existing.evidence, ...evidence]);
-      // Only agreement with an EI-native edge is corroboration. A duplicate
+      // Only agreement with a GraphWard-native edge is corroboration. A duplicate
       // Graphify row must never upgrade its own contested/unverifiable edge.
       if (nativeEdgeKeys.has(key)) {
         existing.metadata = mergeProviderMetadata(existing.metadata, metadata);
@@ -285,6 +337,7 @@ export async function reconcileGraphifyEvidence(root: string, nativeGraph: Depen
   if (staleEvidence > 0) notes.push(`Graphify evidence excluded as stale: ${staleEvidence} item(s).`);
   if (rejectedEvidence > 0) notes.push(`Graphify evidence rejected as malformed or out of scope: ${rejectedEvidence} item(s).`);
   if (contestedEdges > 0) notes.push(`Graphify evidence marked contested: ${contestedEdges} relationship(s); these cannot support claims.`);
+  if (quarantinedEvidence.length > 0) notes.push(`Graphify relationships quarantined: ${quarantinedEvidence.length}; audit: .graphward/reports/provider-evidence-quarantine.json.`);
   const graph: DependencyGraph = { ...nativeGraph, nodes, edges, unknowns: unique([...nativeGraph.unknowns, ...notes]) };
-  return { graph, acceptedNodes, acceptedEdges, corroboratedEdges, contestedEdges, staleEvidence, rejectedEvidence, available: true };
+  return { graph, acceptedNodes, acceptedEdges, corroboratedEdges, contestedEdges, staleEvidence, rejectedEvidence, available: true, quarantinedEvidence, graphHash: manifest.graphHash, provenance: { providerVersion: manifest.providerVersion, generatedAt: manifest.generatedAt, sourceCommit: manifest.sourceCommit, workspaceHash: manifest.workspaceHash, sourceHashes: manifest.sourceHashes } };
 }

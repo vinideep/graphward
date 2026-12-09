@@ -37,3 +37,6 @@ Write `.graphward/reports/IMP-XXX-<slug>.md` covering:
 - Score risk with evidence-based justification
 - This workflow may write intelligence reports or refresh necessary graph context
 - It must not modify product code
+
+
+Read the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in .graphward/engines. Preserve configured model and reasoning settings.

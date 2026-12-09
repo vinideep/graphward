@@ -1,6 +1,6 @@
 ---
 name: deliver-backlog
-description: Drive delivery of a decomposed backlog feature by feature, enforcing a human approval gate before implementing each feature, then implementing its tickets through the engineering intelligence pipeline.
+description: Drive delivery of a decomposed backlog feature by feature, enforcing a human approval gate before implementing each feature, then implementing its tickets through the GraphWard delivery pipeline.
 ---
 
 # Deliver Backlog
@@ -49,3 +49,6 @@ Finish with:
 - One feature at a time; re-enter the approval gate for every feature.
 - Validate honestly through environmental backpressure; never claim success without execution.
 - Keep backlog status, AI-DLC state, and any tracker mirror consistent.
+
+
+Read the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in .graphward/engines. Preserve configured model and reasoning settings.
