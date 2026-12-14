@@ -927,4 +927,116 @@ test('REQ-4 the setting may carry arguments', () => {
 });
 `,
   },
+  s15_audit_findings_count: {
+    source: "jrnl-org/jrnl#1454, implemented in jrnl-org/jrnl#1524",
+    prompt: "Report the number of findings in `graphward audit`. Right now, if I audit an area (for example `graphward audit src/billing`), it simply lists the findings, or prints \"No findings.\" if there are none. It's pretty standard behavior for anything with a search feature to report the number of records found, and it would give clearer feedback when nothing is found.",
+    persona: "You run `graphward audit <area>` on parts of a large codebase several times a day and pipe its list into other tools.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "When an area is given and it has several findings, a line says how many, exactly in the form `2 findings found`." },
+      { id: "REQ-2", source: "user", text: "For exactly one finding the line is singular: `1 finding found`." },
+      { id: "REQ-3", source: "user", text: "When the area has none, the line is `no findings found`, all lower case." },
+      { id: "REQ-4", source: "user", text: "The count line goes to stderr, so stdout keeps only the list for scripts; with --json, stdout is still valid JSON and has no count line." },
+      { id: "REQ-5", source: "user", text: "The count is shown only when an area is given: `graphward audit` on the whole project prints no count line." },
+    ],
+    codeFacts: [
+      "`graphward audit [area]` is handled in src/cli/app.ts: it prints `GraphWard audit: <area>, …`, one line per active finding, `  No findings.` when there are none, and the findings log path, all to stdout; --json prints the scan as JSON.",
+      "The area is the first positional argument; without one the area is `all`.",
+    ],
+    hiddenTest: HELPERS + `
+// Two files that the audit rules flag (a hard-coded token, a shell command built from a value) and one clean file.
+const project = () => {
+  const root = tmp(); mkdirSync(path.join(root, 'src'));
+  writeFileSync(path.join(root, 'src/secret.js'), 'const API_TOKEN = "abcdef123456";\\nexport const token = () => API_TOKEN;\\n');
+  writeFileSync(path.join(root, 'src/zip.js'), 'import { execSync } from "node:child_process";\\nexport const zip = name => execSync(\`gzip \${name}\`);\\n');
+  writeFileSync(path.join(root, 'src/clean.js'), 'export const add = (a, b) => a + b;\\n');
+  return root;
+};
+const audit = (root, ...args) => {
+  const r = spawnSync(process.execPath, [CLI, 'audit', ...args], { cwd: root, encoding: 'utf8', timeout: 120_000 });
+  return { code: r.status, stdout: r.stdout || '', stderr: r.stderr || '', out: (r.stdout || '') + (r.stderr || '') };
+};
+
+test('REQ-1 several findings: "2 findings found"', () => {
+  const r = audit(project(), 'src');
+  assert.match(r.out, /\\b2 findings found\\b/, r.out.slice(-600));
+});
+test('REQ-2 one finding: "1 finding found"', () => {
+  const r = audit(project(), 'src/zip.js');
+  assert.match(r.out, /\\b1 finding found\\b/, r.out.slice(-600));
+  assert.doesNotMatch(r.out, /\\b1 findings\\b/);
+});
+test('REQ-3 none: "no findings found"', () => {
+  const r = audit(project(), 'src/clean.js');
+  assert.match(r.out, /\\bno findings found\\b/, r.out.slice(-600));
+});
+test('REQ-4 the count is on stderr; stdout keeps the list and --json stays JSON', () => {
+  const r = audit(project(), 'src');
+  assert.match(r.stderr, /\\b2 findings found\\b/, r.out.slice(-600));
+  assert.doesNotMatch(r.stdout, /findings? found/);
+  const j = audit(project(), 'src', '--json');
+  assert.doesNotMatch(j.stdout, /findings? found/);
+  assert.doesNotThrow(() => JSON.parse(j.stdout));
+});
+test('REQ-5 only with an area: the whole-project audit prints no count', () => {
+  const root = project();
+  assert.doesNotMatch(audit(root).out, /findings? found/);
+  assert.match(audit(project(), 'src').out, /\\b2 findings found\\b/);
+});
+`,
+  },
+  s16_gate_same_base: {
+    source: "cli/cli#11903, implemented in cli/cli#12376",
+    prompt: "`gw gate` should warn or abort when run from the base branch. If I'm on `main` and run `gw gate api-diff --base main`, it compares main with itself and reports \"PASS — No API-bearing files changed vs main\", which is misleading: comparing a branch with itself is not valid. It should handle this case more intelligently, for example abort with a clear message such as \"You are currently on the base branch (main). Comparing this branch with itself is not allowed.\"",
+    persona: "You run `gw gate api-diff --base main` in CI and locally; once a green result from the base branch hid a removed route.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "Abort, not warn: when the current branch is the --base branch, the gate does not run and the command exits 1 (no PASS line)." },
+      { id: "REQ-2", source: "user", text: "The message is exactly `head branch \"main\" is the same as base branch \"main\", cannot run the gate` (with the branch names filled in)." },
+      { id: "REQ-3", source: "code", text: "It is reported the way the CLI reports other errors: on stderr as `Error: <message>`, nothing on stdout." },
+      { id: "REQ-4", source: "user", text: "Other cases run as before: on another branch with `--base main`, and on main without --base." },
+    ],
+    codeFacts: [
+      "`gw gate <name> [path] --base <ref> [--fail-on …] [--json]` is handled in src/cli/app.ts and runs runGate in src/gates/index.ts; api-diff compares the working tree with the base ref (default HEAD).",
+      "Errors thrown by a command are printed by src/cli/index.ts to stderr as `Error: <message>`, with exit 1.",
+    ],
+    hiddenTest: HELPERS + `
+const git = (root, ...args) => spawnSync('git', ['-c', 'user.email=spec@bench', '-c', 'user.name=spec', ...args], { cwd: root, encoding: 'utf8' });
+const repo = () => {
+  const root = tmp(); mkdirSync(path.join(root, 'src'));
+  writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 1;\\n');
+  git(root, 'init', '-q', '-b', 'main'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'init');
+  return root;
+};
+const gate = (root, ...args) => {
+  const r = spawnSync(process.execPath, [CLI, 'gate', 'api-diff', ...args], { cwd: root, encoding: 'utf8', timeout: 120_000 });
+  return { code: r.status, stdout: r.stdout || '', stderr: r.stderr || '', out: (r.stdout || '') + (r.stderr || '') };
+};
+const SAME = 'head branch "main" is the same as base branch "main", cannot run the gate';
+
+test('REQ-1 on the base branch it aborts with exit 1 and no PASS', () => {
+  const r = gate(repo(), '--base', 'main');
+  assert.equal(r.code, 1, r.out);
+  assert.doesNotMatch(r.out, /PASS/);
+});
+test('REQ-2 the message names both branches in the agreed words', () => {
+  const r = gate(repo(), '--base', 'main');
+  assert.ok(r.out.includes(SAME), r.out);
+});
+test('REQ-3 it is an error on stderr, nothing on stdout', () => {
+  const r = gate(repo(), '--base', 'main');
+  assert.ok(r.stderr.includes('Error: ' + SAME), r.stderr);
+  assert.doesNotMatch(r.stdout, /head branch/);
+});
+test('REQ-4 another branch, or no --base, still runs the gate', () => {
+  const root = repo();
+  assert.equal(gate(root, '--base', 'main').code, 1);
+  const plain = gate(root);
+  assert.equal(plain.code, 0, plain.out);
+  assert.match(plain.out, /Gate api-diff:/);
+  git(root, 'checkout', '-q', '-b', 'feature');
+  const other = gate(root, '--base', 'main');
+  assert.equal(other.code, 0, other.out);
+  assert.match(other.out, /Gate api-diff:/);
+});
+`,
+  },
 };
