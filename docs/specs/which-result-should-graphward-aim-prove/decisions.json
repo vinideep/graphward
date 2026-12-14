@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "slug": "which-result-should-graphward-aim-prove",
+  "request": "> Which result should GraphWard aim to prove first?\n\nTeams ship more correct changes across handoffs.",
+  "createdAt": "2026-12-07T14:41:09.968Z",
+  "updatedAt": "2026-12-07T15:30:45.627Z",
+  "round": 3,
+  "nodes": [
+    {
+      "id": "q1",
+      "category": "data",
+      "kind": "fact",
+      "question": "What evidence does the existing handoff carry?",
+      "dependsOn": [],
+      "options": [],
+      "evidence": [
+        {
+          "path": "src/flight/index.ts",
+          "line": 321
+        }
+      ],
+      "status": "resolved-from-repo",
+      "answer": "Intent, dirty files, latest flight and verification summary.",
+      "answeredBy": "repo"
+    },
+    {
+      "id": "q2",
+      "category": "done",
+      "kind": "decision",
+      "question": "At which point should the pilot judge whether a handed-off change is correct?",
+      "why": "Review may catch a defect introduced during handoff. Pick which outcome determines the primary claim.",
+      "dependsOn": [],
+      "options": [
+        "After the receiving developer and reviewer finish",
+        "When the receiving developer first requests review"
+      ],
+      "recommended": 0,
+      "evidence": [
+        {
+          "path": "src/audit/plan.ts",
+          "line": 169,
+          "note": "...byFile.flatMap(unit => Array.from({ length: Math.ceil(unit.routes.length / RO"
+        },
+        {
+          "path": "src/context/orchestrator.ts",
+          "line": 147,
+          "note": "const database = /\\b(?:database|migration|migrate|schema|sql|tables?|columns?)\\b"
+        }
+      ],
+      "status": "answered",
+      "answeredBy": "user",
+      "round": 1,
+      "answeredAt": "2026-12-07T15:07:23.803Z",
+      "answer": "After the receiving developer and reviewer finish",
+      "verified": false
+    },
+    {
+      "id": "q3",
+      "category": "scope",
+      "kind": "decision",
+      "question": "Which handoffs should the first pilot cover?",
+      "why": "Adding concurrent changes also tests whether developers discover overlapping work in time.",
+      "dependsOn": [],
+      "options": [
+        "Sequential handoffs across fresh clones",
+        "Sequential handoffs and concurrent changes to a shared contract"
+      ],
+      "recommended": 0,
+      "evidence": [
+        {
+          "path": "src/routing/catalog.ts",
+          "line": 90,
+          "note": "[\"sync-graphward\", /\\b(sync|refresh)\\b.*\\b(graphward|engineering intelligence|kn"
+        },
+        {
+          "path": "test/flight-handoff.test.mjs",
+          "line": 16,
+          "note": "test(\"createSessionHandoff and getSessionHandoff work end-to-end\", async () => {"
+        }
+      ],
+      "status": "answered",
+      "answeredBy": "user",
+      "round": 2,
+      "answeredAt": "2026-12-07T15:17:21.573Z",
+      "answer": "Sequential handoffs across fresh clones",
+      "verified": false
+    },
+    {
+      "id": "q4",
+      "category": "quality",
+      "kind": "decision",
+      "question": "What evidence should GraphWard require before publicly claiming better handoff correctness?",
+      "why": "An independent repeat takes longer and tests whether another team can reproduce the result.",
+      "dependsOn": [],
+      "options": [
+        "A held-out comparison reproduced by an independent team",
+        "A held-out comparison run by the maintainers with public reproduction materials"
+      ],
+      "recommended": 0,
+      "evidence": [
+        {
+          "path": "src/spec/check.ts",
+          "line": 25,
+          "note": "trace?: Array<{ requirement: string; tickets: string[]; tests: string[] }>;"
+        },
+        {
+          "path": "src/hooks/index.ts",
+          "line": 1258,
+          "note": "const paths = allPaths.filter(file => isInsideProject(root, file));"
+        }
+      ],
+      "status": "answered",
+      "answeredBy": "user",
+      "round": 3,
+      "answeredAt": "2026-12-07T15:27:34.745Z",
+      "answer": "A held-out comparison reproduced by an independent team",
+      "verified": false
+    }
+  ],
+  "categories": {
+    "scope": {
+      "status": "open"
+    },
+    "actors": {
+      "status": "not-applicable",
+      "reason": "Strategic planning only. The brief defines the sequential roles, fresh clone, final reviewed outcome and independent replication. No new product interface, integration or terminology is requested in this planning session."
+    },
+    "behaviour": {
+      "status": "not-applicable",
+      "reason": "Strategic planning only. The brief defines the sequential roles, fresh clone, final reviewed outcome and independent replication. No new product interface, integration or terminology is requested in this planning session."
+    },
+    "data": {
+      "status": "open"
+    },
+    "interfaces": {
+      "status": "not-applicable",
+      "reason": "This decision concerns the benchmark's primary outcome. No command, JSON output, input validation, or operational rollout is proposed."
+    },
+    "failure": {
+      "status": "not-applicable",
+      "reason": "This decision concerns the benchmark's primary outcome. No command, JSON output, input validation, or operational rollout is proposed."
+    },
+    "quality": {
+      "status": "open"
+    },
+    "integrations": {
+      "status": "not-applicable",
+      "reason": "Strategic planning only. The brief defines the sequential roles, fresh clone, final reviewed outcome and independent replication. No new product interface, integration or terminology is requested in this planning session."
+    },
+    "operations": {
+      "status": "not-applicable",
+      "reason": "This decision concerns the benchmark's primary outcome. No command, JSON output, input validation, or operational rollout is proposed."
+    },
+    "terminology": {
+      "status": "not-applicable",
+      "reason": "Strategic planning only. The brief defines the sequential roles, fresh clone, final reviewed outcome and independent replication. No new product interface, integration or terminology is requested in this planning session."
+    },
+    "done": {
+      "status": "open"
+    }
+  },
+  "confirmedAt": "2026-12-07T15:30:45.626Z"
+}

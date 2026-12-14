@@ -2,7 +2,7 @@
 
 <!-- Generated from the dependency graph with every graph build; do not edit. -->
 (evidence: .graphward/graph/dependency-graph.json)
-<!-- graphward:derived-from .graphward/graph/dependency-graph.json=a597903e4fc12d6076153953dfcf254c32734212856623d797b0984ef6de5f8d -->
+<!-- graphward:derived-from .graphward/graph/dependency-graph.json=71e6e210133cd59fa264d9b2f101812515dfe999ab90f44e1a4b26248129d663 -->
 
 155 source modules. Purpose is the first sentence of each file's leading comment; importers exclude tests.
 
@@ -24,13 +24,13 @@
 - `phase5-scalability.ts` — Phase 5 Gate 5: Scalability Benchmark (benchmarks/phase5-scalability.ts) Evaluates GraphWard under 100,000+ symbol mono… (0 importers)
 
 ## src/
-- `templates.ts` (8 importers; tests: `test/adapters.test.mjs`, `test/installer.test.mjs` +6)
-- `token-optimizer.ts` — Lossless token optimization for rendered toolkit files. (6 importers; tests: `test/adapters.test.mjs`, `test/context.test.mjs` +2; exports prepareRendered, selectWorkflowMode, generateSkillsIndex, generateSkillBrief +2)
-- `types.ts` (15 importers)
-- `version.ts` (4 importers; tests: `test/mcp.test.mjs`)
+- `templates.ts` (7 importers; tests: `test/adapters.test.mjs`, `test/installer.test.mjs` +6)
+- `token-optimizer.ts` — Lossless token optimization for rendered toolkit files. (5 importers; tests: `test/adapters.test.mjs`, `test/context.test.mjs` +2; exports prepareRendered, selectWorkflowMode, generateSkillsIndex, generateSkillBrief +2)
+- `types.ts` (12 importers)
+- `version.ts` (3 importers; tests: `test/mcp.test.mjs`)
 
 ## src/adapters/
-- `capabilities.ts` (3 importers)
+- `capabilities.ts` (2 importers)
 - `index.ts` (3 importers; tests: `test/adapters.test.mjs`, `test/installer.test.mjs` +4; exports installSurface)
 - `qualification.ts` (1 importer; exports hostSupportStatus)
 
@@ -39,11 +39,11 @@
 - `clarification.ts` (3 importers; tests: `test/task-contract-reliability.test.mjs`)
 - `gates.ts` (1 importer; tests: `test/audit-authority-regression.test.mjs`, `test/task-contract-reliability.test.mjs`)
 - `index.ts` (2 importers; tests: `test/aidlc-clarification.test.mjs`, `test/aidlc-state.test.mjs` +1)
-- `scope-suggestion.ts` (3 importers; tests: `test/scope-suggestion.test.mjs`; exports graphNeighbours)
+- `scope-suggestion.ts` (2 importers; tests: `test/scope-suggestion.test.mjs`; exports graphNeighbours)
 - `state.ts` (3 importers)
 - `task-contract.ts` (7 importers; tests: `test/antigravity-prompt.test.mjs`, `test/audit-authority-regression.test.mjs` +7; exports taskGateMode, promptDerivedIneligibility, promptSupportedKind, promptChangeKind +14)
-- `triage.ts` (2 importers; tests: `test/task-gate-auto.test.mjs`, `test/triage.test.mjs`; exports concreteChangeKind, explicitAudit, triageInstruction)
-- `types.ts` (7 importers)
+- `triage.ts` (2 importers; tests: `test/task-gate-auto.test.mjs`, `test/triage.test.mjs`; exports requestSignals, concreteChangeKind, explicitAudit, triageInstruction)
+- `types.ts` (4 importers)
 
 ## src/audit/
 - `findings.ts` (2 importers; exports mergeScan, recordFinding, dismissFinding, classifyTestRun +4)
@@ -65,10 +65,10 @@
 - `index.ts` — Thin CLI entry. (0 importers; tests: `test/installer.test.mjs`; exports parseHookArgs)
 - `prompt-overwrite.ts` — Interactive conflict prompt for install/update: y, N, a (all) or s (skip all). (2 importers; exports createPromptOverwrite)
 - `setup-flow.ts` (1 importer; tests: `test/lean-defaults.test.mjs`; exports runStart, nextSteps, friendlyPhase)
-- `ui.ts` (3 importers; tests: `test/cli-ui.test.mjs`; exports PromptCancelled.constructor)
+- `ui.ts` (2 importers; tests: `test/cli-ui.test.mjs`; exports PromptCancelled.constructor)
 
 ## src/config/
-- `index.ts` (33 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/audit.test.mjs` +4; exports migrateGwConfig, unsetRecommendedHookSettings, chooseRecommendedHookSettings)
+- `index.ts` (22 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/audit.test.mjs` +4; exports migrateGwConfig, unsetRecommendedHookSettings, chooseRecommendedHookSettings)
 
 ## src/context/
 - `evidence-policy.ts` (2 importers; tests: `test/retrieval-engine.test.mjs`; exports evaluateEvidencePolicy)
@@ -89,10 +89,10 @@
 - `candidates.ts` (1 importer)
 - `graph-sync.ts` (2 importers)
 - `index.ts` (2 importers; tests: `test/experiment.test.mjs`, `test/negative-constraints.test.mjs` +1)
-- `ledger.ts` (6 importers)
+- `ledger.ts` (4 importers)
 - `metric.ts` (2 importers)
 - `runner.ts` (1 importer; tests: `test/audit-preservation-regressions.test.mjs`)
-- `types.ts` (9 importers)
+- `types.ts` (6 importers)
 - `workspace.ts` (2 importers)
 
 ## src/flight/
@@ -107,7 +107,7 @@
 - `conventions.ts` (1 importer)
 - `dead-exports.ts` — dead-exports gate (JS/TS) — flags named exports that are never imported anywhere in the repository. (1 importer; tests: `test/simulation-engine.test.mjs`)
 - `env-vars.ts` — env-vars gate — cross-checks environment variables referenced in source against those declared in `.env.example` (and s… (1 importer)
-- `index.ts` — Safety gates as code. (18 importers; tests: `test/accuracy-gates.test.mjs`, `test/audit-authority-regression.test.mjs` +2; exports statusFromFindings, walkFiles, gitShow, gitChangedFiles)
+- `index.ts` — Safety gates as code. (14 importers; tests: `test/accuracy-gates.test.mjs`, `test/audit-authority-regression.test.mjs` +2; exports statusFromFindings, walkFiles, gitShow, gitChangedFiles)
 - `migration-lint.ts` — migration-lint gate — scans database migration files for operations that are destructive (data loss), locking (producti… (1 importer)
 - `review-evidence.ts` (3 importers; tests: `test/accuracy-gates.test.mjs`, `test/audit-authority-regression.test.mjs` +1)
 - `rollback-readiness.ts` (1 importer)
@@ -121,11 +121,11 @@
 
 ## src/graph/
 - `calibration.ts` (0 importers; tests: `test/calibration-and-eval.test.mjs`; exports EmpiricalCalibrationModel)
-- `index.ts` (20 importers; tests: `test/accuracy.test.mjs`, `test/affected-verification.test.mjs` +27; exports graphNeedsRebuild, graphWorkspaceState, ensureFreshGraph, findSymbol +2)
+- `index.ts` (18 importers; tests: `test/accuracy.test.mjs`, `test/affected-verification.test.mjs` +27; exports graphNeedsRebuild, graphWorkspaceState, ensureFreshGraph, findSymbol +2)
 - `partitioning.ts` (3 importers; tests: `test/audit-graph-repairs.test.mjs`, `test/partitioning-and-scip.test.mjs`; exports HierarchicalGraphPartitioner)
 - `provider-evidence.ts` (1 importer; tests: `test/graphify-evidence.test.mjs`, `test/provider-context-reliability.test.mjs`)
-- `schema.ts` (34 importers; tests: `src/spec/check.ts`, `src/spec/grounding.ts` +3; exports calculateCalibratedConfidence, generateWhyExplanation)
-- `symbol-identity.ts` (25 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/language-parsers.test.mjs` +1; exports computeSignatureHash, computeDeclarationHash, inferLanguageFromPath, getOverloadQualifiedName +5)
+- `schema.ts` (29 importers; tests: `src/spec/check.ts`, `src/spec/grounding.ts` +3; exports calculateCalibratedConfidence, generateWhyExplanation)
+- `symbol-identity.ts` (22 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/language-parsers.test.mjs` +1; exports computeSignatureHash, computeDeclarationHash, inferLanguageFromPath, getOverloadQualifiedName +5)
 - `trust.ts` (7 importers; exports factualEdge, nodeSourcePath)
 
 ## src/graph/builders/
@@ -138,28 +138,28 @@
 - `scan.ts` — Source masking for JS/TS import extraction. (1 importer; tests: `test/graph-honesty.test.mjs`; exports maskSource, literalAt, lineOf)
 - `scip-bridge.ts` (0 importers; tests: `test/partitioning-and-scip.test.mjs`; exports ScipBridge)
 - `symbols.ts` (1 importer; tests: `test/graph.test.mjs`, `test/multi-repo-accuracy.test.mjs`; exports languageFamily, buildGlobalSymbolTable)
-- `tree-sitter.ts` (3 importers; tests: `test/language-parsers.test.mjs`, `test/tree-sitter.test.mjs`)
+- `tree-sitter.ts` (2 importers; tests: `test/language-parsers.test.mjs`, `test/tree-sitter.test.mjs`)
 - `typescript-compiler.ts` (5 importers; tests: `test/typescript-compiler.test.mjs`; exports owningConfig, loadTypeScriptCompiler, discoverTsConfigs, TypeScriptCompilerResolver)
 
 ## src/hooks/
 - `edit-context.ts` — Pre-edit context: the first time a session edits a source file, tell the agent which modules import it and which tests… (1 importer; tests: `src/spec/check.ts`, `src/spec/grounding.ts` +2; exports editNeighbourhood, editContextFor)
 - `git-sync.ts` (0 importers)
-- `index.ts` — Hook engine — turns the prose "safety gates" and "environmental backpressure" promises into enforced, deterministic beh… (4 importers; tests: `test/affected-verification.test.mjs`, `test/antigravity-prompt.test.mjs` +19; exports hookCommand, claudeCodeHookSettings, cursorHookSettings, antigravityHookSettings +7)
+- `index.ts` — Hook engine — turns the prose "safety gates" and "environmental backpressure" promises into enforced, deterministic beh… (4 importers; tests: `test/affected-verification.test.mjs`, `test/antigravity-prompt.test.mjs` +19; exports hookCommand, claudeCodeHookSettings, cursorHookSettings, antigravityHookSettings +8)
 
 ## src/installer/
-- `blocks.ts` (3 importers)
+- `blocks.ts` (2 importers)
 - `index.ts` (3 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/installer.test.mjs`)
-- `json-merge.ts` — Subtree-scoped merging for JSON config the user also owns. (3 importers; tests: `test/host-hook-contracts.test.mjs`, `test/json-merge.test.mjs`; exports mergeHookConfig, hasOurEntries, removeOurEntries)
+- `json-merge.ts` — Subtree-scoped merging for JSON config the user also owns. (2 importers; tests: `test/host-hook-contracts.test.mjs`, `test/json-merge.test.mjs`; exports mergeHookConfig, hasOurEntries, removeOurEntries)
 
 ## src/learning/
-- `index.ts` (4 importers; tests: `test/audit-authority-regression.test.mjs`, `test/e2e-features.test.mjs` +3; exports recordLearnedPattern, logUncertaintyEvent, queryProjectMemory)
+- `index.ts` (3 importers; tests: `test/audit-authority-regression.test.mjs`, `test/e2e-features.test.mjs` +3; exports recordLearnedPattern, logUncertaintyEvent, queryProjectMemory)
 
 ## src/manifest/
 - `index.ts` (3 importers; tests: `test/audit-preservation-regressions.test.mjs`)
-- `lock.ts` (14 importers; tests: `test/lock.test.mjs`, `test/task-contract-reliability.test.mjs`)
-- `paths.ts` (8 importers; exports containedManagedTarget)
+- `lock.ts` (10 importers; tests: `test/lock.test.mjs`, `test/task-contract-reliability.test.mjs`)
+- `paths.ts` (5 importers; exports containedManagedTarget)
 - `secrets-scan-fix.ts` (0 importers)
-- `secrets-scan.ts` (3 importers; tests: `test/secrets-scan.test.mjs`)
+- `secrets-scan.ts` (2 importers; tests: `test/secrets-scan.test.mjs`)
 
 ## src/mcp/
 - `cli.ts` (0 importers)
@@ -179,10 +179,10 @@
 - `setup.ts` (4 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/lean-defaults.test.mjs` +1; exports detectAllIdes, mcpRegistrationHint)
 
 ## src/process/
-- `index.ts` (29 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/launcher-reliability.test.mjs`; exports runProcessSync)
+- `index.ts` (22 importers; tests: `test/audit-preservation-regressions.test.mjs`, `test/launcher-reliability.test.mjs`; exports runProcessSync)
 
 ## src/project-files/
-- `index.ts` (26 importers; tests: `test/accuracy.test.mjs`, `test/audit-graph-repairs.test.mjs` +2; exports containedFilePath, readApprovedSource)
+- `index.ts` (22 importers; tests: `test/accuracy.test.mjs`, `test/audit-graph-repairs.test.mjs` +2; exports containedFilePath, readApprovedSource)
 
 ## src/providers/
 - `cce-worker.ts` — Warm CCE search. (1 importer; tests: `test/cce-worker.test.mjs`; exports queryWorker, ensureWorker)
@@ -193,15 +193,15 @@
 - `index.ts` (2 importers; tests: `test/providers.test.mjs`)
 - `manager.ts` (9 importers; tests: `test/audit-preservation-regressions.test.mjs`)
 - `project-status.ts` (7 importers; tests: `test/cce-relocation.test.mjs`, `test/provider-context-reliability.test.mjs`; exports inspectProjectProviderRuns)
-- `types.ts` (12 importers)
-- `workspace.ts` (21 importers; tests: `test/audit-graph-repairs.test.mjs`, `test/cce-relocation.test.mjs` +6; exports computeProviderSourceSnapshot, pruneProviderWorkspace)
+- `types.ts` (10 importers)
+- `workspace.ts` (15 importers; tests: `test/audit-graph-repairs.test.mjs`, `test/cce-relocation.test.mjs` +6; exports computeProviderSourceSnapshot, pruneProviderWorkspace)
 
 ## src/retrieval/
-- `embedding-provider.ts` (3 importers; exports cosineSimilarity, CodeRankEmbedProvider)
+- `embedding-provider.ts` (2 importers; exports cosineSimilarity, CodeRankEmbedProvider)
 - `graph-reranker.ts` (2 importers)
 - `hybrid-retriever.ts` (1 importer)
 - `index.ts` (1 importer; tests: `test/retrieval-engine.test.mjs`)
-- `retrieval-policy.ts` (3 importers; exports RetrievalPolicy)
+- `retrieval-policy.ts` (2 importers; exports RetrievalPolicy)
 
 ## src/risk/
 - `index.ts` (0 importers; tests: `test/simulation-engine.test.mjs`)
@@ -213,9 +213,9 @@
 ## src/runtime/
 - `execution-flow.ts` (3 importers; tests: `test/audit-preservation-regressions.test.mjs`)
 - `index.ts` (0 importers; tests: `test/runtime-engine.test.mjs`)
-- `invocation.ts` (15 importers; tests: `test/audit-runtime-regression.test.mjs`, `test/launcher-reliability.test.mjs` +1; exports quoteShellArgument, resolveRuntimeInvocation)
+- `invocation.ts` (10 importers; tests: `test/audit-runtime-regression.test.mjs`, `test/launcher-reliability.test.mjs` +1; exports quoteShellArgument, resolveRuntimeInvocation)
 - `otlp-receiver.ts` (2 importers)
-- `privacy-policy.ts` (8 importers)
+- `privacy-policy.ts` (6 importers)
 - `symbol-resolver.ts` (3 importers; exports RuntimeSymbolResolver)
 - `tracer.ts` (3 importers)
 
@@ -238,7 +238,7 @@
 - `index.ts` (3 importers; tests: `test/adapters.test.mjs`, `test/installer.test.mjs`)
 
 ## src/verify/
-- `git-paths.ts` — Parse git status --porcelain=v1 -z. (3 importers; tests: `test/launcher-reliability.test.mjs`; exports parseGitStatusPaths)
+- `git-paths.ts` — Parse git status --porcelain=v1 -z. (2 importers; tests: `test/launcher-reliability.test.mjs`; exports parseGitStatusPaths)
 - `impact.ts` (2 importers; tests: `src/spec/grounding.ts`, `src/spec/tickets.ts` +3; exports selectAffectedTests)
 - `index.ts` — Verification receipts. (8 importers; tests: `test/affected-verification.test.mjs`, `test/audit-authority-regression.test.mjs` +8; exports isGitWorkTree, detectCheckCommands, affectedTestCommand, checkSpecificationHash +11)
 - `progress.ts` — What an interrupted or still-running verification leaves behind: a marker naming the live process and the bytes it is c… (1 importer; exports runningVerification, markRunning, passedChecks)
