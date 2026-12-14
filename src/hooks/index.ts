@@ -868,6 +868,8 @@ interface SessionState {
   observedPrompt?: string;
   /** Set when triage sent the latest prompt to the spec/clarify lane; the first edit is reminded once. */
   specPending?: { at: string; lane: string; asked?: boolean; request?: string };
+  /** The latest prompt's spec/clarify triage for the whole turn: whether a source edit or a question followed, and whether Stop already sent the agent back. */
+  specTurn?: { at: string; lane: string; request?: string; edited?: boolean; asked?: boolean; sentBack?: boolean };
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
@@ -1008,6 +1010,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       stopBlock: typeof parsed.stopBlock === "string" ? parsed.stopBlock : undefined,
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
       specPending: parsed.specPending && typeof parsed.specPending.at === "string" ? parsed.specPending : undefined,
+      specTurn: parsed.specTurn && typeof parsed.specTurn.at === "string" ? parsed.specTurn : undefined,
     };
   } catch {
     return { changedFiles: [], validationCommands: [] };
@@ -1119,6 +1122,36 @@ async function specReminder(root: string, input: HookInput): Promise<string | un
   await writeState(root, input, { ...state, specPending: undefined });
   if (await specSessionSince(root, pending.at)) return undefined;
   return `GraphWard: this is the first edit for a request triaged as ${pending.lane === "spec" ? "a feature it does not fully specify" : "underspecified"}, and no spec_session has been started. Unless the user said to proceed without questions, stop editing and settle the open decisions with the user first (spec_session start → add → next → AskUserQuestion), then continue.`;
+}
+
+/** Records that the spec/clarify-triaged turn edited source or asked the user something. */
+async function noteSpecTurn(root: string, input: HookInput, what: "edited" | "asked"): Promise<void> {
+  if (!input.session_id) return;
+  const state = await readState(root, input);
+  if (!state.specTurn || state.specTurn[what]) return;
+  await writeState(root, input, { ...state, specTurn: { ...state.specTurn, [what]: true } });
+}
+
+/**
+ * Once per request, at Stop: a request triaged as an underspecified feature was built without asking
+ * the user anything (no AskUserQuestion, no spec session). In spec round 9 both spec-lane agents
+ * ignored the lane and the first-edit note and shipped wording the maintainers had rejected, while a
+ * plain agent that asked got it right. The agent is sent back to ask; the user approves nothing, and
+ * a second Stop goes through.
+ */
+async function specSendBack(root: string, input: HookInput): Promise<string | undefined> {
+  if (!input.session_id) return undefined;
+  const state = await readState(root, input);
+  const turn = state.specTurn;
+  if (!turn || turn.sentBack || !turn.edited || turn.asked) return undefined;
+  await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
+  if (await specSessionSince(root, turn.at)) return undefined;
+  const what = turn.lane === "spec" ? "a feature it does not fully specify" : "an underspecified change";
+  const intro = `GraphWard: this request was triaged as ${what}, and it was built without asking the user anything. Before you finish, ask the user now and adjust the change to their answers, including the exact text of every new or changed output line (quote each line as you print it and ask them to correct the wording). If the user said to proceed without questions, say so and stop. This send-back happens once.`;
+  const { specSessionAvailable } = await import("../mcp/presence.js");
+  if (!await specSessionAvailable(root)) return `${intro}\nAsk the open decisions in one AskUserQuestion call.`;
+  const round = turn.request ? await startSessionForAsk(root, turn.request, undefined).catch(() => undefined) : undefined;
+  return round ? `${intro}\n${round}` : `${intro}\nStart a spec_session (action start, the user's request verbatim), call next, and ask what it returns in one AskUserQuestion call.`;
 }
 
 async function writeState(root: string, input: HookInput, state: SessionState): Promise<void> {
@@ -1261,6 +1294,7 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
 
 async function onPreToolUse(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
   if (input.tool_name === "AskUserQuestion") {
+    await noteSpecTurn(root, input, "asked").catch(() => {});
     const reminder = await askReminder(root, input).catch(() => undefined);
     return reminder ? deny(reminder) : ALLOW;
   }
@@ -1316,6 +1350,7 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
     // The loose reading is fine here: at worst it adds one note while a spec is pending.
     const writes = effect.command !== undefined ? likelyShellWriteTargets(effect.command) : [];
     const source = writes.filter(file => isInsideProject(root, path.resolve(root, file)) && isSourceFile(path.relative(root, path.resolve(root, file)).replace(/\\/g, "/")));
+    if (source.length) await noteSpecTurn(root, input, "edited").catch(() => {});
     const reminder = source.length ? await specReminder(root, input).catch(() => undefined) : undefined;
     return reminder ? context(reminder) : ALLOW;
   }
@@ -1324,6 +1359,7 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   if (!targetPath || !isInsideProject(root, targetPath)) return ALLOW;
   const rel = path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, targetPath))).replace(/\\/g, "/");
   if (!isSourceFile(rel)) return ALLOW; // editing docs/config/intelligence is always fine
+  await noteSpecTurn(root, input, "edited").catch(() => {});
   // Per-edit "documentation is stale" notes repeated five lines on every edit and the agent
   // learned to ignore them. Only strict mode (blockStaleEdits) still checks freshness here.
   if (!config.blockStaleEdits) {
@@ -1548,6 +1584,10 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
       await recordFromTranscript(root, input.transcript_path, sessionId(input));
     } catch { /* best-effort */ }
   }
+
+  // Before verification: a feature built on guesses should be asked about, not verified first.
+  const sendBack = await specSendBack(root, input).catch(() => undefined);
+  if (sendBack) return block(sendBack);
 
   if (!config.requireValidationOnStop) return ALLOW;
   // A repeated Stop attempt is not validation evidence. The host may set
@@ -1777,7 +1817,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             if (input.session_id) {
               const state = await readState(root, input);
               const pending = triage.lane === "spec" || triage.lane === "clarify" ? { at: new Date().toISOString(), lane: triage.lane, request: promptText.slice(0, 4000) } : undefined;
-              if (pending || state.specPending) await writeState(root, input, { ...state, specPending: pending });
+              if (pending || state.specPending || state.specTurn) await writeState(root, input, { ...state, specPending: pending, specTurn: pending });
             }
             if (triage.trivial) packText = undefined; // the request already names its target
           }
