@@ -329,18 +329,60 @@ What this shows:
   - Caveat: the new runs went five at a time, which slows test runs for both arms alike.
 - **Cost is the same: $0.346 against $0.343.** The "about a quarter cheaper" figure from rounds 6–7 (n=1) does not hold at n=3. GraphWard asks more questions and writes about 18% more output tokens, which uses up what it saves on tools.
 
+## Round 9: the quoted-output rule on two fresh wording scenarios (n=2 per cell)
+
+Change under test (`cc378fa`):
+- Before the final yes, the spec session tells the agent to quote the exact text of every new or changed output line, with placeholders and its stream, and to ask the user to correct the wording.
+- Reason: in rounds 6–8, every requirement missed by either arm was exact output wording.
+
+Setup:
+- Two fresh real requests, chosen after the rule was written. Selection rule: the newest merged pull requests that close an enhancement-labelled issue, settle the exact text of a new or changed output line, and map onto a GraphWard command.
+  - s15: jrnl#1454 / jrnl#1524, a findings count for `graphward audit <area>` (`2 findings found`, `1 finding found`, `no findings found`, on stderr).
+  - s16: cli/cli#11903 / cli/cli#12376, aborting `gw gate --base` when run from the base branch. The requester proposed one message; the maintainers merged `head branch "main" is the same as base branch "main", cannot create a pull request`.
+- Only two candidates met the rule. Others had no merged pull request that settled the text, or did not map onto a GraphWard command.
+- Each hidden test fails on the unchanged base and passed against a throwaway prototype.
+- Sonnet, two runs per cell, snapshot `fb7bddf`.
+
+| Scenario | Arm | Hidden tests (r1, r2) | Questions | Cost | Minutes |
+|---|---|---|---|---|---|
+| s15 findings count | plain + ask | 1.00, 1.00 | 3.5 | $0.13 | 1.4 |
+| | GraphWard | 0.00, 0.40 | 0 | $0.08 | 1.7 |
+| s16 abort from the base branch | plain + ask | 0.75, 0.75 | 3.0 | $0.17 | 0.9 |
+| | GraphWard | 0.50, 0.50 | 0 | $0.15 | 1.3 |
+
+Means: plain + ask 87.5%, GraphWard 35%.
+
+What this shows:
+- **The quoted-output rule was never exercised.** GraphWard asked no questions in any run, so no run reached the final yes.
+- **s15 was lost to routing.**
+  - Triage sent "Report the number of findings in `graphward audit`…" to the answer lane ("no change is clearly requested"), the same kind of miss as s12 in round 7.
+  - The agent built the count straight away with its own wording (`N finding(s).`, `No findings (0 found).`).
+  - s15 is held out, so routing was not tuned on it.
+- **s16 was lost to the agent ignoring the spec lane.**
+  - Triage sent it to spec. The agent got "do not edit files yet", the spec-session steps and the suggested questions, including "What must the warning say, and where does it go?".
+  - In both runs it edited at once through `python3` in Bash. It then received the one-time "stop editing and settle the open decisions" note and finished anyway.
+  - It used the message the request proposed, which the maintainers did not merge. The Stop hook has no send-back for a spec-lane request built with no questions: by design, the lane is advice plus one note, never a block.
+- **Asking at all is what got the wording.**
+  - Plain + ask asked in every run. In s16, asking how the gate should behave drew the exact message from the user.
+  - It missed only the code-answerable REQ-3 (`Error:` on stderr), in both runs.
+- **The request's own proposed solution may be why the agent skipped asking.** In rounds 6–8 GraphWard agents asked in every spec-lane run. Here the request offered a concrete message, and the agent treated that as specified. Two runs cannot separate this from chance.
+
 ## Next
 
 Done since the last list:
-- the s12 routing miss (TKT-032);
-- three runs per cell on s7–s14 (round 8): no accuracy gap with plain + ask.
+- three runs per cell on s7–s14 (round 8): no accuracy gap with plain + ask;
+- the quoted-output rule (round 9): not exercised, because no GraphWard run asked.
 
-- **GraphWard's measured edge is time, not accuracy or cost.**
-  - 52% less time meets the ≥30% target.
-  - Cost is level with plain + ask. To beat it on cost too, trim what the spec lane adds: the extra questions and about 18% more output tokens.
-- **Exact output wording is the one requirement both arms miss.**
-  - A question like "what exactly should the new message say?", whenever a change adds user-visible output, could give a real accuracy edge.
-  - It must be judged on fresh, wording-heavy requests. s7 and s10 trained the behaviour questions, and s12–s14 have now been seen.
+- **The spec lane depends on the agent choosing to ask.**
+  - In round 9 it was skipped in both spec-lane runs, and the only enforcement is one note on the first edit.
+  - Options:
+    - a one-time send-back at Stop when a spec-lane request was built without any question (the agent is sent back, the user approves nothing);
+    - a stronger first-edit note;
+    - leave it as is.
+  - Whichever is chosen must be judged on fresh requests.
+- **Imperative titles starting with verbs such as "Report" miss the spec lane** (s15, and s12 in round 7). Tune on the triage corpus's tune half, never on s12 or s15.
+- **Exact output wording** is still the one requirement both arms miss. The quoted-output rule stays untested until GraphWard agents reach the final yes.
+- **GraphWard's measured edge is time.** About 52% less time at n=3 (round 8); cost is level with plain + ask.
 - **The setting detector misses "an option in the config".** Not tuned on s14, which is held out.
 - **Refresh `reference/all.patch`** so that `selfcheck` runs again.
 - The grilling-skill arm, which needs a local copy of that skill.
