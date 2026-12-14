@@ -75,6 +75,8 @@ test('a session confirms only at full coverage; skipping needs a reason; decisio
   for (const category of Object.keys(CATEGORIES).filter(id => id !== 'scope')) await skip(root, slug, { category }, 'not-applicable', 'a rename has no such concern');
   step = nextStep(await loadSession(root, slug));
   assert.equal(step.readyToConfirm, true);
+  // Exact wording is the requirement asking agents miss most: the final yes must quote new output lines.
+  assert.match(step.instruction, /quote in that same question the exact text of each such line/);
   assert.match(step.summary, /Keep the old name as an alias\? → Yes, for one release \[you, unverified\]/, 'no hook log here, so the answer is marked unverified');
   const confirmed = await confirmSession(root, slug);
   assert.ok(confirmed.confirmedAt);

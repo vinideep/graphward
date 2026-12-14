@@ -321,6 +321,14 @@ export interface NextStep {
   instruction: string;
 }
 
+/**
+ * Exact wording is the requirement agents miss most once they ask at all: in spec rounds 6–8 every miss
+ * of both GraphWard and a plain agent told to ask was a message's text (a line number in a warning, a
+ * "Changed <ID>" line, a setup message). A summary that says "prints the config location" hides the
+ * wording; a quoted line lets the user correct it before it is built.
+ */
+export const QUOTE_OUTPUT = "If the change prints anything new or changed (a success line, warning, error, label or help text), quote in that same question the exact text of each such line as you will print it, with placeholders like <path> or <id> and where it goes (stdout or stderr), and ask the user to correct the wording.";
+
 export function nextStep(session: SpecSession): NextStep {
   const status = new Map(session.nodes.map(node => [node.id, node.status]));
   const open = session.nodes.filter(node => node.status === "open");
@@ -336,7 +344,7 @@ export function nextStep(session: SpecSession): NextStep {
   else if (round.length) instruction = `Ask these ${round.length} question(s) in ONE AskUserQuestion call (as given: recommended option first), then record the answers with action "answer" (in the same call, add any follow-up questions and skip categories that do not apply). Do not ask anything the repository can answer.`;
   else if (open.length) instruction = "Open questions are waiting on prerequisites that are themselves open; settle those first.";
   else if (cov.uncovered.length) instruction = `Coverage is incomplete: ${cov.uncovered.map(id => `${id} (${CATEGORIES[id]})`).join(", ")}. For each, add the questions this request raises (facts or decisions) with action "add", or mark the category not applicable with a reason using action "skip". Do it in one call: questions, facts with answer + evidence, and categories to skip together.`;
-  else instruction = "Every category is settled. Show the summary to the user and ask for a final yes; on yes call action \"confirm\". On changes, record them with \"answer\" first.";
+  else instruction = `Every category is settled. Show the summary to the user and ask for a final yes. ${QUOTE_OUTPUT} On yes call action "confirm". On changes, record them with "answer" first.`;
   return {
     slug: session.slug, round: session.round,
     factsToResolve: facts.map(node => ({ id: node.id, question: node.question, hints: node.evidence })),
