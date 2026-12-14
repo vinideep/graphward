@@ -150,3 +150,9 @@ The maintainer asked to start the output-wording question with fresh real issues
 - The spec session now has the agent quote every new or changed output line before the final yes (`cc378fa`).
 - Held-out s15 (jrnl#1454) and s16 (cli/cli#11903) were added (`fb7bddf`).
 - Round 9, n=2: plain + ask 87.5%, GraphWard 35%. GraphWard asked nothing: s15 routed to the answer lane, and in s16 the agent ignored the spec lane. The rule was not exercised.
+
+## 2026-12-14 · TKT-035 done
+
+The maintainer approved a one-time Stop send-back for spec-lane turns built without questions; the user approves nothing.
+- `77bccdc`: Stop blocks once when a spec or clarify prompt ends with source edits, no AskUserQuestion and no spec session.
+- s16 GraphWard, n=2: 0.50 → 0.75. Both runs asked after the send-back and got the exact message; cost $0.22 against $0.15.

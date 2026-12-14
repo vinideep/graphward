@@ -367,21 +367,34 @@ What this shows:
   - It missed only the code-answerable REQ-3 (`Error:` on stderr), in both runs.
 - **The request's own proposed solution may be why the agent skipped asking.** In rounds 6–8 GraphWard agents asked in every spec-lane run. Here the request offered a concrete message, and the agent treated that as specified. Two runs cannot separate this from chance.
 
+### Round 9b: the one-time Stop send-back on s16 (GraphWard only, n=2)
+
+Change (`77bccdc`):
+- When a prompt triaged as spec or clarify ends with source edits but no AskUserQuestion and no spec session, Stop sends the agent back once.
+- The send-back carries a started session's first round and the quoted-output rule. The user approves nothing; a second Stop goes through.
+
+| Run | Hidden tests | Questions | Cost | Minutes |
+|---|---|---|---|---|
+| r1 | 0.75 (was 0.50) | 4 | $0.22 | 2 |
+| r2 | 0.75 (was 0.50) | 3 | $0.22 | 2 |
+
+- **Both runs were sent back once, then asked.**
+  - In r1 the agent quoted its planned message and asked "Is the wording right?", and the user corrected it.
+  - In r2 it quoted the current output, and the user gave the exact message.
+- **REQ-2 (the wording) now passes in both runs.** The remaining miss is REQ-3, the code-answerable `Error:` on stderr, which plain + ask also missed (0.75, 0.75).
+- **Cost of asking late.** Building before asking costs a second pass: $0.22 and 2 minutes, against $0.15 and 1.3 minutes without the send-back, and $0.17 and 0.9 minutes for plain + ask.
+- **Caveat.** s16 has now been seen twice. A fresh request is needed to judge the send-back and the quoted-output rule without that bias.
+
 ## Next
 
 Done since the last list:
 - three runs per cell on s7–s14 (round 8): no accuracy gap with plain + ask;
-- the quoted-output rule (round 9): not exercised, because no GraphWard run asked.
+- the quoted-output rule (round 9): not exercised, because no GraphWard run asked;
+- a one-time Stop send-back for spec-lane turns built without questions (round 9b).
 
-- **The spec lane depends on the agent choosing to ask.**
-  - In round 9 it was skipped in both spec-lane runs, and the only enforcement is one note on the first edit.
-  - Options:
-    - a one-time send-back at Stop when a spec-lane request was built without any question (the agent is sent back, the user approves nothing);
-    - a stronger first-edit note;
-    - leave it as is.
-  - Whichever is chosen must be judged on fresh requests.
+- **The Stop send-back (round 9b) got the agent to ask and fixed the wording in s16, at the cost of a second pass.** Judge it, and the quoted-output rule, on fresh requests; s16 has been seen. Asking before building would be cheaper than being sent back.
 - **Imperative titles starting with verbs such as "Report" miss the spec lane** (s15, and s12 in round 7). Tune on the triage corpus's tune half, never on s12 or s15.
-- **Exact output wording** is still the one requirement both arms miss. The quoted-output rule stays untested until GraphWard agents reach the final yes.
+- **Exact output wording** is still the one requirement both arms miss. In round 9b the sent-back agents quoted their messages and the user corrected them, but no run has yet reached the final yes with the quoted-output rule.
 - **GraphWard's measured edge is time.** About 52% less time at n=3 (round 8); cost is level with plain + ask.
 - **The setting detector misses "an option in the config".** Not tuned on s14, which is held out.
 - **Refresh `reference/all.patch`** so that `selfcheck` runs again.
