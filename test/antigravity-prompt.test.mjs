@@ -37,27 +37,6 @@ test('lastUserInput becomes the hook prompt', () => {
   assert.equal(normalizeInput('antigravity-cli', JSON.stringify({ hookEventName: 'Stop', lastUserInput: '  ' })).prompt, undefined);
 });
 
-test('a bug-fix prompt lets the first Antigravity edit through with a prompt-derived contract', async t => {
-  const root = await project(t);
-  assert.equal((await agyEdit(root, undefined)).decision, 'deny', 'without the prompt the gate still denies');
-  const out = await agyEdit(root, 'Please fix the bug in src/index.ts where value is wrong');
-  assert.equal(out.decision, 'allow', JSON.stringify(out));
-  const task = await resolveSessionTask(root, 'antigravity', 'conv-1');
-  assert.deepEqual(task.contract.scope, ['src/index.ts']);
-  assert.equal(task.confirmation.assurance, 'prompt-derived');
-});
-
-test('a prompt that needs approval still denies, and pasting the challenge as the next message approves it', async t => {
-  const root = await project(t);
-  const vague = 'Add authentication to the admin endpoints';
-  assert.equal((await agyEdit(root, vague)).decision, 'deny');
-  const proposal = await proposeTask(root, { kind: 'feature', request: vague, intendedUsers: ['admins'], behavior: ['login required'], nonGoals: [], acceptanceCriteria: ['tests pass'], scope: ['src/index.ts'], constraints: [], questions: [] }, { host: 'antigravity', sessionId: 'conv-1' });
-  assert.equal(proposal.status, 'confirmation-required');
-  await agyEdit(root, confirmationChallenge(proposal.task));
-  const task = await resolveSessionTask(root, 'antigravity', 'conv-1');
-  assert.equal(task.confirmation?.source, 'host-user-prompt', 'the user message carrying the exact challenge confirms the task');
-});
-
 test('the no-contract blocker shows the contract shape, and MCP argument errors show the schema', async t => {
   const root = await project(t, {});
   const readiness = await checkTaskReadiness(root, { host: 'antigravity', sessionId: 'conv-1', files: ['src/index.ts'] });

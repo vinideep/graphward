@@ -7,6 +7,7 @@ import { MANIFEST_PATH, TEMPLATE_VERSION, hashContent, readManifest } from "../m
 import { exists, validateCanonicalTemplates } from "../templates.js";
 import type { FileAction, IdeId } from "../types.js";
 import { packageVersion } from "../version.js";
+import { loadGwConfig } from "../config/index.js";
 import { homedir } from "node:os";
 import { detectAllIdes } from "../orchestrators/setup.js";
 import { SKILL_NAMES } from "../templates.js";
@@ -184,6 +185,11 @@ export async function doctor(root: string, expectedPackageVersion?: string, stri
   }
   if (manifest.adapters.includes("claude-code")) {
     actions.push(...await validateClaudeCodeInstall(root));
+  }
+  // The task gate is retired. Older installs wrote hooks.taskGate into their config; it is ignored now.
+  const staleGate = await loadGwConfig(root).then(config => (config.hooks as { taskGate?: unknown } | undefined)?.taskGate, () => undefined);
+  if (staleGate === "confirm" || staleGate === "auto" || staleGate === "auto-low-risk") {
+    actions.push({ path: ".graphward/gw.config.json", status: "warning", message: `hooks.taskGate is "${staleGate}", but the task gate is retired and the setting is ignored: GraphWard never asks for scope approval. Remove it or set it to "off".` });
   }
   if (await exists(path.join(root, ".agent")) && !manifest.adapters.includes("antigravity") && !manifest.adapters.includes("antigravity-cli")) {
     actions.push({

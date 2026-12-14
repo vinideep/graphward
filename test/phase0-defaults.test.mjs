@@ -34,8 +34,12 @@ test('with taskGate unset or off, edits and mutating shell pass with no contract
   }
 });
 
-test('an explicit gate still applies', async t => {
-  assert.ok(denied(await edit(await project(t, { taskGate: 'confirm' }))));
+test('a stale gate from an older install is ignored: edits and shell pass', async t => {
+  for (const taskGate of ['confirm', 'auto', 'auto-low-risk']) {
+    const root = await project(t, { taskGate });
+    assert.equal(await edit(root), '', taskGate);
+    assert.equal(denied(await edit(root, 'Bash')), false, taskGate);
+  }
 });
 
 test('under off a proposed contract confirms itself and AI-DLC readiness accepts it', async t => {

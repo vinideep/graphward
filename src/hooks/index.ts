@@ -140,7 +140,8 @@ export interface HookConfig {
   promptTriage?: "auto" | "off";
   unavailableValidationPolicy?: "block" | "allow-explicit";
   /**
-   * "confirm" (the default when unset) requires explicit approval of every task contract.
+   * Retired: read but ignored, so every project is ungated. Former meanings:
+   * "confirm" required explicit approval of every task contract.
    * "auto-low-risk" lets a narrow fix/chore contract be confirmed by the user's own observed
    * prompt; other features and broad/sensitive scopes still need approval.
    * "auto" lets the user's own request confirm any contract whose questions are answered; only
@@ -157,18 +158,19 @@ export const DEFAULT_HOOK_CONFIG: HookConfig = {
   requireValidationOnStop: true,
   verifyCommands: [],
   unavailableValidationPolicy: "block",
+  taskGate: "off",
 };
 
 const CONFIG_PATH = ".graphward/gw.config.json";
 
 /** Whether a task gate applies. Unset or "off" means none (the default since 1.5). */
-export const isGated = (config: Pick<HookConfig, "taskGate">): boolean =>
-  config.taskGate === "confirm" || config.taskGate === "auto" || config.taskGate === "auto-low-risk";
+export const isGated = (_config: Pick<HookConfig, "taskGate">): boolean => false;
 
 export async function loadHookConfig(root: string): Promise<HookConfig> {
   try {
     const config = await loadGwConfig(root);
-    return { ...DEFAULT_HOOK_CONFIG, ...(config.hooks ?? {}) } as HookConfig;
+    // The task gate is retired: a stale hooks.taskGate from an older install is ignored.
+    return { ...DEFAULT_HOOK_CONFIG, ...(config.hooks ?? {}), taskGate: "off" } as HookConfig;
   } catch {
     return { ...DEFAULT_HOOK_CONFIG };
   }

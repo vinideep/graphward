@@ -24,18 +24,6 @@ test('long vague features clarify; exact typo and JWT fixes avoid irrelevant que
  assert.equal(assessPromptClarity('Fix typo in README.md').questions.length,0);
  assert.ok(!assessPromptClarity('Fix JWT expiration in src/auth.ts').questions.some(q=>/strategy/i.test(q.question)));
 });
-test('proposal cannot approve itself; actual native prompt binds exact task revision and independent sessions',async t=>{
- const root=await fixture(t);const first=await propose(root);await propose(root,'other','other-session');
- assert.equal((await checkTaskReadiness(root,{taskId:'search',stage:'requirements'})).ready,false);
- assert.equal((await observeUserPrompt(root,'codex','conversation','Plan approved')).confirmed,false);
- assert.equal((await observeUserPrompt(root,'codex','other-session',first.challenge)).confirmed,false);
- assert.equal((await observeUserPrompt(root,'codex','conversation',first.challenge)).confirmed,true);
- assert.equal((await checkTaskReadiness(root,{taskId:'search',stage:'requirements'})).ready,true);
- assert.equal((await checkTaskReadiness(root,{taskId:'other',stage:'requirements'})).ready,false);
- const next=contract();next.behavior.push('New compatibility contract');next.questions[0].answer=undefined;
- const revised=await proposeTask(root,next,{taskId:'search'});assert.equal(revised.task.confirmation,undefined);assert.equal(revised.task.contract.questions[0].answer,'Yes');assert.equal(revised.task.revision,2);
- assert.equal((await observeUserPrompt(root,'codex','conversation',first.challenge)).confirmed,false);
-});
 test('current context is required; in-scope task edits keep context, out-of-scope drift invalidates it; preparation is model-free',async t=>{
  const root=await fixture(t);const task=await propose(root);await observeUserPrompt(root,'codex','conversation',task.challenge);
  assert.equal((await checkTaskReadiness(root,{taskId:'search'})).ready,false);
@@ -56,23 +44,11 @@ test('scope entries accept prefixes and globs without widening to siblings',()=>
  assert.ok(scopeMatches('**/*.md','docs/guide/a.md'));assert.ok(scopeMatches('**/*.md','README.md'));assert.ok(!scopeMatches('*.md','docs/a.md'));
  assert.ok(scopeMatches('./README.md','README.md'));assert.ok(!scopeMatches('src/*.ts','src/a/b.ts'));
 });
-test('unconfirmed proposals explain how the user confirms them',async t=>{
- const root=await fixture(t);const proposed=await propose(root);
- assert.ok(Array.isArray(proposed.howToConfirm));assert.ok(proposed.howToConfirm.some(step=>step.includes('Approve scope')&&step.includes(proposed.challenge)));
- await observeUserPrompt(root,'codex','conversation',proposed.challenge);assert.equal((await propose(root)).howToConfirm,undefined);
-});
 test('read-only context neither creates nor refreshes project artifacts and rejects a different MCP project',async t=>{
  const root=await fixture(t);await prepareTaskContext(root);const graphPath=path.join(root,'.graphward/graph/dependency-graph.json');const before=await readFile(graphPath,'utf8');await writeFile(path.join(root,'src/index.ts'),'export const changed = true;');
  const context=await getEngineeringContext(root,{task:'Inspect index',files:['src/index.ts']},{runner:async()=>{throw Error('Native policy invoked provider');}});assert.equal(await readFile(graphPath,'utf8'),before);assert.ok(context.unknowns.some(value=>/stale/i.test(value)));assert.equal(context.providerContribution.cceAccepted,0);
  const registry=await createConsolidatedRegistry(root);await assert.rejects(registry.execute('get_engineering_context',{root:path.dirname(root),task:'Inspect index'}),/another project/);
  await assert.rejects(registry.execute('propose_task_contract',{contract:contract(),approved:true}),/approved|Unknown|additional/i);
-});
-test('managed edit hooks block missing task, malformed state and shell/patch targets; nested Cursor/Antigravity payloads survive',async t=>{
- const root=await fixture(t);await writeFile(path.join(root,'.graphward/install-manifest.json'),'{}');
- for(const input of [{tool_name:'Bash',tool_input:{command:'touch src/index.ts'}},{tool_name:'apply_patch',tool_input:{command:'*** Begin Patch\n*** Update File: src/index.ts\n*** End Patch'}},{}]) assert.equal(JSON.parse((await runHook('pre-tool-use',root,{session_id:'conversation',...input},'codex')).stdout).hookSpecificOutput.permissionDecision,'deny');
- const nested=normalizeInput('cursor',JSON.stringify({conversation_id:'conversation',tool_name:'Write',tool_input:{file_path:path.join(root,'src/index.ts')}}));assert.equal(nested.tool_input.file_path,path.join(root,'src/index.ts'));
- const agy=normalizeInput('antigravity',JSON.stringify({conversationId:'conversation',workspacePaths:[root],toolCall:{name:'write_to_file',args:{TargetFile:path.join(root,'src/index.ts')}}}));assert.equal(agy.tool_input.file_path,path.join(root,'src/index.ts'));
- const task=await propose(root);await writeFile(path.join(root,'.graphward/aidlc/tasks/search.json'),'{ broken');assert.equal(JSON.parse((await runHook('pre-tool-use',root,{session_id:'conversation',tool_name:'Write',tool_input:{file_path:path.join(root,'src/index.ts')}},'codex')).stdout).hookSpecificOutput.permissionDecision,'deny');
 });
 test('empty/letter-only requirements and forged confirmation assurance cannot authorize tasks',async t=>{
  const root=await fixture(t);await assert.rejects(freezeRequirements(root,'Search',[]));await assert.rejects(freezeRequirements(root,'Search',[{questionId:'Q1',selectedOptionId:'A'}]));
@@ -109,14 +85,6 @@ test('oversized files excluded from provider indexing only need a decision when 
  const accept=blocked.blockers.find(blocker=>/Reduced coverage/.test(blocker)).split(': ').pop();
  assert.equal((await observeUserPrompt(root,'codex','conversation',accept)).degradedAccepted,true);
  assert.equal((await checkTaskReadiness(root,{taskId:'search'})).ready,true);
-});
-test('Codex namespaced agent and clock tools pass the task gate; local code execution stays gated',async t=>{
- const root=await fixture(t);await writeFile(path.join(root,'.graphward/install-manifest.json'),'{}');
- const decide=async tool_name=>{const result=await runHook('pre-tool-use',root,{session_id:'conversation',cwd:root,tool_name,tool_input:{agent_type:'engineering-orchestrator',message:'initialize'}},'codex');return result.stdout?JSON.parse(result.stdout).hookSpecificOutput?.permissionDecision??'allow':'allow';};
- for(const tool of ['collaborationspawn_agent','collaboration.spawn_agent','collaboration__wait_agent','spawn_agent','send_input','close_agent','clocksleep','list_mcp_resources','update_plan']) assert.equal(await decide(tool),'allow',tool);
- assert.equal(await decide('collaborationfuture_tool'),'allow','an unknown host tool with no file target or command is not gated');
- const run=async (tool_name,tool_input)=>{const result=await runHook('pre-tool-use',root,{session_id:'conversation',cwd:root,tool_name,tool_input},'codex');return result.stdout?JSON.parse(result.stdout).hookSpecificOutput?.permissionDecision??'allow':'allow';};
- assert.equal(await run('mcp__node_repl__js',{code:"require('fs').writeFileSync('src/index.ts','')"}),'deny','local code execution stays gated');
 });
 test('construction exit ignores flights that predate the task and pre-existing gate findings outside the change',async t=>{
  const root=await fixture(t);await writeFile(path.join(root,'prune.sql'),'TRUNCATE stock_snapshot;\n');
@@ -175,21 +143,6 @@ test('Claude native question confirmation records the full question and observed
  await runHook('post-tool-use',root,input,'claude-code');assert.equal((await checkTaskReadiness(root,{taskId:'native',stage:'requirements'})).ready,true);assert.equal((await loadTask(root,'native')).confirmation.source,'host-question-response');
 });
 
-test('Claude native confirmation accepts the challenge as the selected label or a recommended approval label, and rejects other answers',async t=>{
- const root=await fixture(t);
- const ask=(sessionId,question,options,answer)=>runHook('post-tool-use',root,{session_id:sessionId,tool_name:'AskUserQuestion',tool_input:{questions:[{question,options:options.map(label=>({label,description:''}))}]},tool_response:{answers:{[question]:answer}}},'claude-code');
- const byLabel=await proposeTask(root,contract(),{taskId:'label',host:'claude-code',sessionId:'s-label'});
- await ask('s-label','Approve this task?',[byLabel.challenge,'Reject'],byLabel.challenge);
- assert.equal((await checkTaskReadiness(root,{taskId:'label',stage:'requirements'})).ready,true);
- const recommended=await proposeTask(root,contract(),{taskId:'recommended',host:'claude-code',sessionId:'s-rec'});
- await ask('s-rec',`Review: ${recommended.challenge}`,['Approve scope (Recommended)','Reject'],'Approve scope (Recommended)');
- assert.equal((await checkTaskReadiness(root,{taskId:'recommended',stage:'requirements'})).ready,true);
- const rejected=await proposeTask(root,contract(),{taskId:'rejected',host:'claude-code',sessionId:'s-rej'});
- await ask('s-rej',`Review: ${rejected.challenge}`,['Approve scope','Reject'],'Reject');
- await ask('s-rej','Approve?',['Approve scope','Reject'],'Approve scope'); // approval label without the challenge
- assert.equal((await checkTaskReadiness(root,{taskId:'rejected',stage:'requirements'})).ready,false);
-});
-
 test('confirmed task requirements are reused on resume; changed feature intent still asks',async t=>{
  const root=await fixture(t);const first=await propose(root);await observeUserPrompt(root,'codex','conversation',first.challenge);
  const registry=await createConsolidatedRegistry(root);
@@ -214,17 +167,6 @@ test('switching provider policy invalidates context without revoking approved in
  const readiness=await checkTaskReadiness(root,{taskId:'search'});assert.equal(readiness.ready,false);assert.ok(readiness.blockers.some(blocker=>/policy changed/.test(blocker)));assert.ok((await loadTask(root,'search')).confirmation);
 });
 
-test('Antigravity wrapped GraphWard reads pass while third-party MCP writes into the project remain gated',async t=>{
- const root=await fixture(t);await writeFile(path.join(root,'.graphward/install-manifest.json'),'{}');
- const input=normalizeInput('antigravity',JSON.stringify({conversationId:'conversation',workspacePaths:[root],toolCall:{name:'call_mcp_tool',args:{ServerName:'graphward',ToolName:'get_engineering_context',Arguments:{task:'Inspect source'}}}}));
- assert.equal(input.tool_name,'mcp__graphward__get_engineering_context');assert.equal(input.tool_input.task,'Inspect source');assert.deepEqual(JSON.parse((await runHook('pre-tool-use',root,input,'antigravity')).stdout),{decision:'allow'},'Antigravity requires an explicit decision');
- const mcp=(ServerName,ToolName,Arguments)=>normalizeInput('antigravity',JSON.stringify({conversationId:'conversation',workspacePaths:[root],toolCall:{name:'call_mcp_tool',args:{ServerName,ToolName,Arguments}}}));
- const decide=async input=>JSON.parse((await runHook('pre-tool-use',root,input,'antigravity')).stdout).decision;
- assert.equal(await decide(mcp('filesystem','write_file',{path:path.join(root,'src/index.ts'),content:''})),'deny','a third-party write into the project stays gated');
- assert.equal(await decide(mcp('github','search_code',{query:'x'})),'allow','a third-party read is not gated');
- assert.equal(await decide(mcp('external','mutate',{})),'allow','a tool with no project target cannot change project files');
-});
-
 test('MCP context responses stay compact: no duplicated rendering by default, compact preparation receipt',async t=>{
  const root=await fixture(t);const proposed=await proposeTask(root,contract(),{taskId:'mcp',host:'codex',sessionId:'mcp-session'});await observeUserPrompt(root,'codex','mcp-session',proposed.challenge);
  const registry=await createConsolidatedRegistry(root);
@@ -236,16 +178,6 @@ test('MCP context responses stay compact: no duplicated rendering by default, co
  const prepared=await registry.execute('prepare_task_context',{taskId:'mcp'});
  assert.equal(prepared.task.taskId,'mcp');assert.equal(prepared.context.code,undefined);assert.equal(prepared.context.markdown,undefined);assert.ok(Array.isArray(prepared.context.unknowns));
  assert.equal((await checkTaskReadiness(root,{taskId:'mcp'})).ready,true);
-});
-
-test('edits outside the project are left to the host; project edits and traversal back into it stay gated',async t=>{
- const root=await fixture(t);await writeFile(path.join(root,'.graphward/install-manifest.json'),'{}');
- const outside=await realpath(await mkdtemp(path.join(tmpdir(),'gw-outside-')));t.after(()=>rm(outside,{recursive:true,force:true}));
- const decide=async file_path=>{const result=await runHook('pre-tool-use',root,{session_id:'none',cwd:root,tool_name:'Write',tool_input:{file_path}},'claude-code');return result.stdout?JSON.parse(result.stdout).hookSpecificOutput.permissionDecision:'allow';};
- assert.notEqual(await decide(path.join(outside,'notes/memory.md')),'deny');
- assert.equal(await decide(path.join(root,'src/index.ts')),'deny');
- assert.equal(await decide(path.join(root,'src/new-file.ts')),'deny');
- assert.equal(await decide(path.join(outside,'..',path.basename(root),'src/index.ts')),'deny');
 });
 
 test('context packs account for every budgeted section: claims counted, seeds visible, badges only for code spans',async t=>{

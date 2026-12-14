@@ -62,10 +62,13 @@ const OBSERVED_PROMPT_TTL_MS = 12 * 60 * 60 * 1000;
 export type TaskGateMode = "off" | "confirm" | "auto-low-risk" | "auto";
 /** The recorded "quote" of a contract confirmed because hooks.taskGate is off. */
 const GATE_OFF_QUOTE = "hooks.taskGate=off";
-export async function taskGateMode(root: string): Promise<TaskGateMode> {
-  let mode: unknown;
-  try { mode = (await loadGwConfig(root)).hooks?.taskGate; } catch { return "off"; }
-  return mode === "confirm" || mode === "auto" || mode === "auto-low-risk" ? mode : "off";
+/**
+ * The task gate is retired: every project runs ungated, whatever `hooks.taskGate` says. Configs
+ * written before 1.5 still carry "confirm", "auto" or "auto-low-risk"; honouring them kept older
+ * installs asking "Approve GraphWard task …" on most edits. `gw doctor` reports the stale value.
+ */
+export async function taskGateMode(_root: string): Promise<TaskGateMode> {
+  return "off";
 }
 
 /** Paths whose changes are security-, release- or data-sensitive: never prompt-derived. */

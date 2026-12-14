@@ -43,8 +43,8 @@ export function mcpToolProfile(config: Record<string, unknown> | undefined, env:
   if (fromEnv === "all" || fromEnv === "core" || fromEnv === "lean") return fromEnv;
   const mcp = config?.mcp as { tools?: unknown } | undefined;
   if (mcp?.tools === "all" || mcp?.tools === "core" || mcp?.tools === "lean") return mcp.tools;
-  const gate = (config?.hooks as { taskGate?: unknown } | undefined)?.taskGate;
-  return gate === "confirm" || gate === "auto" || gate === "auto-low-risk" ? "core" : "lean";
+  // The task gate is retired, so a stale hooks.taskGate no longer pulls in the gate tools.
+  return "lean";
 }
 
 export function advertisedTools<T extends { name: string }>(tools: T[], profile: McpToolProfile): T[] {

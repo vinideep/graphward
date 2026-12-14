@@ -49,59 +49,6 @@ test('a deadline reached during provider refresh does not block when native fall
   assert.ok(receipt.unknowns.some(message => message.startsWith('Preparation deadline reached')));
 });
 
-test('feature discussion is advised at proposal time and no longer blocks after approval', async t => {
-  const root = await project(t, { providers: { policy: 'native' }, hooks: { taskGate: 'confirm' } });
-  const proposal = await proposeTask(root, fix(['src'], 'feature'), { taskId: 'feat', host: 'codex', sessionId: 's' });
-  assert.ok(proposal.advisories?.some(text => /requirements discussion/.test(text)));
-  assert.equal((await observeUserPrompt(root, 'codex', 's', confirmationChallenge(proposal.task))).confirmed, true);
-  const readiness = await checkTaskReadiness(root, { taskId: 'feat', stage: 'requirements' });
-  assert.equal(readiness.ready, true, readiness.blockers.join('; '));
-});
-
-test('auto-low-risk confirms a narrow fix from the observed user prompt without an approval round-trip', async t => {
-  const root = await project(t, { providers: { policy: 'native' }, hooks: { taskGate: 'auto-low-risk' } });
-  await observeUserPrompt(root, 'claude-code', 'session-1', 'Please fix the value bug in src/index.ts');
-  const proposal = await proposeTask(root, fix(), { taskId: 'auto', host: 'claude-code', sessionId: 'session-1' });
-  assert.equal(proposal.status, 'confirmed');
-  assert.equal(proposal.task.confirmation.assurance, 'prompt-derived');
-  assert.equal(proposal.autoConfirmation.confirmed, true);
-  const readiness = await checkTaskReadiness(root, { taskId: 'auto', stage: 'requirements', host: 'claude-code', sessionId: 'session-1' });
-  assert.equal(readiness.ready, true, readiness.blockers.join('; '));
-  // The prompt text lives in gitignored hook state, never in the committed task directory.
-  assert.ok(existsSync(path.join(root, '.graphward/.hooks-state/prompts')));
-});
-
-test('auto-low-risk still requires approval for features, sensitive or broad scopes, and unobserved sessions', async t => {
-  const root = await project(t, { providers: { policy: 'native' }, hooks: { taskGate: 'auto-low-risk' } });
-  await observeUserPrompt(root, 'claude-code', 's', 'do it');
-  for (const [id, contract] of [['f', fix(['src'], 'feature')], ['r', fix(['src'], 'refactor')], ['wf', fix(['.github/workflows/ci.yml'])], ['all', fix(['**'])], ['wide', fix(['a', 'b', 'c', 'd', 'e', 'f', 'g'])], ['auth', fix(['src/auth/token.ts'])]]) {
-    const proposal = await proposeTask(root, contract, { taskId: id, host: 'claude-code', sessionId: 's' });
-    assert.equal(proposal.status, 'confirmation-required', id);
-    assert.ok(proposal.autoConfirmation.reasons.length, id);
-  }
-  const unobserved = await proposeTask(root, fix(), { taskId: 'u', host: 'claude-code', sessionId: 'never-seen' });
-  assert.equal(unobserved.status, 'confirmation-required');
-  assert.deepEqual(promptDerivedIneligibility(fix()), []);
-});
-
-test('confirm mode never auto-confirms and does not record prompts', async t => {
-  const root = await project(t, { providers: { policy: 'native' }, hooks: { taskGate: 'confirm' } });
-  await observeUserPrompt(root, 'claude-code', 's', 'Please fix it');
-  const proposal = await proposeTask(root, fix(), { taskId: 'c', host: 'claude-code', sessionId: 's' });
-  assert.equal(proposal.status, 'confirmation-required');
-  assert.equal(proposal.autoConfirmation, undefined);
-  assert.equal(existsSync(path.join(root, '.graphward/.hooks-state/prompts')), false);
-});
-
-test('a prompt-derived confirmation stops counting once the project switches back to confirm', async t => {
-  const root = await project(t, { providers: { policy: 'native' }, hooks: { taskGate: 'auto-low-risk' } });
-  await observeUserPrompt(root, 'claude-code', 's', 'Please fix it');
-  await proposeTask(root, fix(), { taskId: 'flip', host: 'claude-code', sessionId: 's' });
-  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { taskGate: 'confirm' } }));
-  const readiness = await checkTaskReadiness(root, { taskId: 'flip', stage: 'requirements' });
-  assert.equal(readiness.ready, false);
-});
-
 test('new installs seed hooks.taskGate = off and lean instructions', () => {
   assert.equal(JSON.parse(defaultConfigFile()).hooks.taskGate, 'off');
   assert.equal(JSON.parse(defaultConfigFile()).instructions, 'lean');

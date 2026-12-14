@@ -23,8 +23,8 @@ process.on("exit", () => rmSync(fullRoot, { recursive: true, force: true }));
 
 test("canonical mode selection preserves original strict bytes and handles CRLF before projection", async () => {
   const originalHashes = [
-    // Intentional: the task-contract step applies only when hooks.taskGate is configured.
-    ["workflows", "graphward", "7322ba5d7d0fb980eb98bee79c0e360a183d681c80e2ef5c08bec52639ce274e"],
+    // Intentional: the task gate is retired, so the workflow has no task-contract or approval step.
+    ["workflows", "graphward", "d31c1da45a9012e6264c275f5230e914318188eacd126117316ad56519636b63"],
     ["skills", "graphward-skill", "0e4eba067d5c50b50f1a7e7355b2f165a0dbd1bdc4b65171e2c87ebaa2165148"],
     ["skills", "aidlc-lifecycle-engine", "6a2a8df3fec54ad1bb58bc99387f22be69b7cd9bb741d229b9b077252e24eb1f"],
     ["skills", "context-budget-optimizer", "282725b55c87ab6b102bc2307e64bec9c07fb31840db2cc78edb6f703c78a2c3"],
@@ -227,9 +227,7 @@ test("Codex exposes a GraphWard launcher skill backed by the native custom agent
 
   const launcher = files.find((item) => item.path === ".agents/skills/graphward/SKILL.md").content;
   assert.match(launcher, /^name: graphward$/m);
-  assert.match(launcher, /propose_task_contract/);
-  assert.match(launcher, /prepare_task_context/);
-  assert.match(launcher, /confirm scope/);
+  assert.match(launcher, /no task gate and no approval step/);
   assert.match(launcher, /Prompt scores never authorize edits/);
 });
 

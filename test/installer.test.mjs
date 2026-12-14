@@ -105,8 +105,7 @@ test("installs shared skills once for overlapping adapters", async () => {
   assert.match(await readable(root, "AGENTS.md"), /delegate non-trivial implementation work to the named `graphward` custom agent/);
   assert.match(await readable(root, ".codex/agents/graphward.toml"), /^name = "graphward"/m);
   const launcher = await readable(root, ".agents/skills/graphward/SKILL.md");
-  assert.match(launcher, /propose_task_contract/);
-  assert.match(launcher, /prepare_task_context/);
+  assert.match(launcher, /no task gate and no approval step/);
   assert.match(await readable(root, ".codex/agents/engineering-orchestrator.toml"), /^name = "engineering-orchestrator"/m);
   assert.match(await readable(root, ".gemini/commands/graphward.toml"), /User supplied scope or request/);
 });

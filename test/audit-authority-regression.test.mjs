@@ -32,43 +32,6 @@ test('F01 obvious read probes pass while executable escape paths remain gated', 
 });
 
 const reportContract = { kind: 'fix', request: 'Audit and write the findings', intendedUsers: [], behavior: ['Record verified findings'], nonGoals: ['Product edits'], acceptanceCriteria: ['A report describes evidence'], scope: ['.graphward/reports/**'], constraints: [], questions: [] };
-test('F01 Codex native wrapped answer confirms the exact revision and scoped reports need no implementation context', async t => {
-  const root = await fixture(t);
-  await write(root, '.graphward/install-manifest.json', {});
-  const proposed = await proposeTask(root, reportContract, { taskId: 'audit', host: 'codex', sessionId: 'native' });
-  const prompt = `<send_user_message_question_reply>\n${JSON.stringify([{questionItemId: '["request_user_input_async","call_observed",0]', question: `Confirm this audit scope: ${proposed.challenge}`, answer: proposed.challenge}])}\n</send_user_message_question_reply>`;
-  await runHook('user-prompt-submit', root, { session_id: 'other', prompt }, 'codex');
-  assert.equal((await checkTaskReadiness(root, { taskId: 'audit', stage: 'requirements' })).ready, false);
-  await runHook('user-prompt-submit', root, { session_id: 'native', prompt }, 'codex');
-  assert.equal((await checkTaskReadiness(root, { taskId: 'audit', stage: 'requirements' })).ready, true);
-  const edit = file => runHook('pre-tool-use', root, {session_id: 'native', tool_name: 'Write', tool_input: {file_path: path.join(root, file)}}, 'codex');
-  assert.equal((await edit('.graphward/reports/audit.md')).stdout, undefined);
-  assert.equal(JSON.parse((await edit('src/a.ts')).stdout).hookSpecificOutput.permissionDecision, 'deny');
-});
-
-test('F01 report-path symlinks cannot bypass implementation readiness for source targets', async t => {
-  const root = await fixture(t);
-  const {symlink} = await import('node:fs/promises');
-  await write(root,'.graphward/install-manifest.json',{});
-  await write(root,'.graphward/reports/normal.md','report');
-  await symlink(path.join(root,'src/a.ts'),path.join(root,'.graphward/reports/source-alias.ts'));
-  await symlink(path.join(root,'.graphward/reports/normal.md'),path.join(root,'.graphward/reports/report-alias.md'));
-  const task = await proposeTask(root,{...reportContract,scope:['src/**','.graphward/reports/**']},{taskId:'mixed',host:'codex',sessionId:'mixed'});
-  await observeUserPrompt(root,'codex','mixed',task.challenge);
-  const edit = file => runHook('pre-tool-use',root,{session_id:'mixed',tool_name:'Write',tool_input:{file_path:path.join(root,file)}},'codex');
-  assert.equal((await edit('.graphward/reports/new.md')).stdout,undefined);
-  assert.equal((await edit('.graphward/reports/report-alias.md')).stdout,undefined);
-  assert.equal(JSON.parse((await edit('src/a.ts')).stdout).hookSpecificOutput.permissionDecision,'deny');
-  assert.equal(JSON.parse((await edit('.graphward/reports/source-alias.ts')).stdout ?? '{}').hookSpecificOutput?.permissionDecision ?? 'allow','deny');
-});
-
-test('in-project filenames beginning with two dots still require task authority', async t => {
-  const root = await fixture(t);
-  await write(root,'.graphward/install-manifest.json',{});
-  const result = await runHook('pre-tool-use',root,{session_id:'unconfirmed',tool_name:'Write',tool_input:{file_path:path.join(root,'..notes.ts')}},'codex');
-  assert.equal(JSON.parse(result.stdout ?? '{}').hookSpecificOutput?.permissionDecision ?? 'allow','deny');
-});
-
 test('F05 check-command changes invalidate receipts and legacy evidence remains advisory', async t => {
   const root = await fixture(t);
   await write(root, 'package.json', {scripts:{test:'node -e "process.exit(0)"'}});

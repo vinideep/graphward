@@ -18,10 +18,10 @@ import { BACKGROUND_INDEX_ABOVE_FILES } from '../dist/cli/setup-flow.js';
 
 const temp = async (t, prefix = 'gw-lean-') => { const root = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix))); t.after(() => rm(root, { recursive: true, force: true })); return root; };
 
-test('the tool profile defaults to lean, core under a task gate, and honours config and environment', () => {
+test('the tool profile defaults to lean, ignores a stale task gate, and honours config and environment', () => {
   assert.equal(mcpToolProfile(undefined, {}), 'lean');
   assert.equal(mcpToolProfile({ hooks: { taskGate: 'off' } }, {}), 'lean');
-  assert.equal(mcpToolProfile({ hooks: { taskGate: 'confirm' } }, {}), 'core');
+  assert.equal(mcpToolProfile({ hooks: { taskGate: 'confirm' } }, {}), 'lean');
   assert.equal(mcpToolProfile({ mcp: { tools: 'core' } }, {}), 'core');
   assert.ok(!LEAN_MCP_TOOLS.includes('propose_task_contract') && LEAN_MCP_TOOLS.includes('find_symbol'));
   assert.equal(mcpToolProfile({ mcp: { tools: 'all' } }, {}), 'all');

@@ -61,24 +61,6 @@ test('propose_task_contract adds high-confidence files to a feature, but never t
   assert.ok(Array.isArray(fix.scopeAdvice.stillMissing));
 });
 
-// 2026-11-30 Antigravity benchmark: a one-file rename proposal came back with "scope has 7 entries
-// (limit 6)" every time, because six suggestions were added before the auto-approval check. The
-// agent re-proposed ten times (33M tokens). Under auto-low-risk only what still fits is added.
-test('under auto-low-risk, suggested files never push a refactor past the auto-approval limit', async t => {
-  const root = await project(t);
-  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { taskGate: 'auto-low-risk' } }));
-  const registry = await createConsolidatedRegistry(root);
-  const refactor = scope => ({ ...feature(scope), kind: 'refactor' });
-  const full = ['src/freshness.ts', 'src/other.ts', 'src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
-  const atLimit = await registry.execute('propose_task_contract', { contract: refactor(full), host: 'antigravity', sessionId: 'a' });
-  assert.deepEqual(atLimit.task.contract.scope, full, 'a scope already at the limit gains nothing');
-  assert.ok(atLimit.scopeAdvice.stillMissing.some(item => item.file === 'src/cli.ts'), 'the suggestion is still reported');
-  const roomForOne = await registry.execute('propose_task_contract', { contract: refactor(full.slice(0, 5)), host: 'antigravity', sessionId: 'b', taskId: 'b' });
-  assert.ok(roomForOne.task.contract.scope.length <= 6, JSON.stringify(roomForOne.task.contract.scope));
-  assert.equal(roomForOne.scopeAdvice.added.length, 1);
-  assert.ok(!(roomForOne.autoConfirmation?.reasons ?? []).some(reason => /entries \(limit/.test(reason)), JSON.stringify(roomForOne.autoConfirmation));
-});
-
 async function approved(root, scope) {
   const proposal = await proposeTask(root, feature(scope), { taskId: 'approved', host: 'claude-code', sessionId: 's' });
   await observeUserPrompt(root, 'claude-code', 's', confirmationChallenge(proposal.task));
@@ -116,13 +98,6 @@ test('unlinked and sensitive files, and extensions beyond the cap, still need ap
   const beyond = await ready(root, 'src/more.ts');
   assert.equal(beyond.ready, false);
   assert.ok(beyond.blockers.some(blocker => /capped at 3/.test(blocker)));
-});
-
-test('an unapproved contract is never extended', async t => {
-  const root = await project(t);
-  await proposeTask(root, feature(['src/freshness.ts']), { taskId: 'pending', host: 'claude-code', sessionId: 's' });
-  assert.equal((await ready(root, 'src/cli.ts')).ready, false);
-  assert.equal((await loadTask(root, 'pending')).scopeExtensions, undefined);
 });
 
 test('one weak signal alone is only a medium-confidence hint', async t => {

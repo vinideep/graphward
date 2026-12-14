@@ -110,7 +110,9 @@ test('the prompt hook adds the lane instruction; triage off adds none', async t 
   assert.match(await context({ promptTriage: 'auto' }, 'Add a CSV export for quote requests'), /new feature that the request does not fully specify[\s\S]*spec_session[\s\S]*never ask it/);
   assert.match(await context({ promptTriage: 'auto' }, 'Make the freshness drift decision better'), /1\. Which file, command or component should change\?/, 'without retrieval the question stays open-ended');
   assert.match(await context({ promptTriage: 'auto' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /Make the change directly. Run only/, 'no task gate by default: no proposal or approval');
-  assert.match(await context({ promptTriage: 'auto', taskGate: 'confirm' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /sessionId s1/);
+  const staleGate = await context({ promptTriage: 'auto', taskGate: 'confirm' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2');
+  assert.match(staleGate, /Make the change directly/, 'a stale taskGate is ignored');
+  assert.doesNotMatch(staleGate, /approv|propose_task_contract/i);
   assert.match(await context({ promptTriage: 'auto' }, 'Bug report: computeDriftDecision returns "Block implementation" for uncited docs; it should return "Proceed". Fix it.'), /Make the change directly/);
   assert.equal(await context({ promptTriage: 'off' }, 'Make the freshness drift decision better'), '');
   // `/graphward feature`: the spec note even for a settled change; the command is not part of the request.

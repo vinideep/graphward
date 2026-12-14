@@ -61,19 +61,6 @@ test('fast preparation stays ready without rebuilding a foreign graph in-process
   assert.equal(JSON.parse(await readFile(graphPath(root), 'utf8')).commit, '0'.repeat(40));
 });
 
-test('an auto-scoped edit is allowed while the graph rebuild is deferred', async t => {
-  const root = await project(t);
-  await foreignGraph(root);
-  const raw = JSON.stringify({ conversationId: 'conv-1', hookEventName: 'PreToolUse', cwd: root, workspacePaths: [root], lastUserInput: 'Fix the bug in src/index.ts: value should be 2', toolCall: { name: 'replace_file_content', args: { TargetFile: path.join(root, 'src/index.ts'), TargetContent: '1', ReplacementContent: '2' } } });
-  const result = JSON.parse((await runHook('pre-tool-use', root, normalizeInput('antigravity', raw), 'antigravity')).stdout);
-  assert.equal(result.decision, 'allow', result.reason);
-  assert.equal(JSON.parse(await readFile(graphPath(root), 'utf8')).commit, '0'.repeat(40), 'the hook left the rebuild to the background job');
-  const tasksDir = path.join(root, '.graphward/aidlc/tasks');
-  const [taskFile] = (await readdir(tasksDir)).filter(name => name.endsWith('.json'));
-  const task = JSON.parse(await readFile(path.join(tasksDir, taskFile), 'utf8'));
-  assert.ok(task.context.unknowns.includes(CLAIMS_SKIPPED_NOTE), 'the hook bound context without re-deriving claims');
-});
-
 // Same benchmark, next run: setup now fit, but binding the task built a context pack whose claim
 // check rebuilt the whole graph in memory (~5 s idle, past 30 s under indexing load). The hook
 // never shows that pack, so it skips the check; every other caller still verifies claims.

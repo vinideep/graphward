@@ -60,40 +60,6 @@ test("intent routing keeps discussion, source lookup and planning non-mutating",
   assert.equal(routeRequest("Fix bug; no changes to docs"), "graphward");
 });
 
-test("native authorization cannot be reused by another host/session or through a symlink", async t => {
-  const { root } = await fixture(t);
-  const spec = { kind: "fix", request: "Fix value", intendedUsers: [], behavior: ["Correct value"], nonGoals: [], acceptanceCriteria: ["Value corrected"], scope: ["src"], constraints: [], questions: [] };
-  const proposal = await proposeTask(root, spec, { taskId: "fix", host: "codex", sessionId: "conversation" });
-  await observeUserPrompt(root, "codex", "conversation", proposal.challenge);
-  assert.equal((await checkTaskReadiness(root, { taskId: "fix", host: "codex", sessionId: "other", stage: "requirements" })).ready, false);
-  await proposeTask(root, spec, { taskId: "fix", host: "codex", sessionId: "other" });
-  assert.equal((await checkTaskReadiness(root, { host: "codex", sessionId: "other", stage: "requirements" })).ready, false);
-  assert.equal((await checkTaskReadiness(root, { taskId: "fix", host: "cursor", sessionId: "conversation", stage: "requirements" })).ready, false);
-  assert.equal((await checkTaskReadiness(root, { taskId: "fix", host: "codex", stage: "requirements" })).ready, false);
-  assert.equal((await checkTaskReadiness(root, { taskId: "fix", sessionId: "conversation", stage: "requirements" })).ready, false);
-  await writeFile(path.join(root, "outside.ts"), "outside");
-  await symlink(path.join(root, "outside.ts"), path.join(root, "src/alias.ts"));
-  assert.equal((await checkTaskReadiness(root, { taskId: "fix", files: ["src/alias.ts"], stage: "requirements" })).ready, false);
-  const external = await mkdtemp(path.join(tmpdir(), "gw-scope-external-")); t.after(() => rm(external, { recursive: true, force: true }));
-  await symlink(path.join(external, "not-created"), path.join(root, "src/dangling"));
-  assert.equal((await checkTaskReadiness(root, { taskId: "fix", files: ["src/dangling/new.ts"], stage: "requirements" })).ready, false);
-  await writeFile(path.join(root, ".graphward/install-manifest.json"), "{}");
-  assert.equal(denied(await hook("pre-tool-use", root, { cwd: external, tool_name: "Write", tool_input: { file_path: path.join(root, "src/dangling/new.ts") } })), true);
-});
-
-test("tool names cannot hide filesystem or local code effects", async t => {
-  const { root } = await fixture(t);
-  await writeFile(path.join(root, ".graphward/install-manifest.json"), "{}");
-  for (const [tool_name, tool_input] of [["mcp__untrusted__get_engineering_context", { code: "write()" }], ["mcp__browser__write_file", { path: "src/index.ts" }], ["mcp__chrome_devtools__run", { code: "require('fs').writeFileSync('src/index.ts','')" }]]) {
-    assert.equal(denied(await hook("pre-tool-use", root, { tool_name, tool_input })), true, tool_name);
-  }
-  assert.equal(denied(await hook("pre-tool-use", root, { tool_name: "mcp__graphward__get_engineering_context", tool_input: { task: "Read" } })), false);
-  for (const tool of ["take_screenshot", "take_snapshot", "evaluate_script", "performance_start_trace", "performance_stop_trace", "take_heapsnapshot", "get_network_request"]) {
-    for (const key of tool === "get_network_request" ? ["requestFilePath", "responseFilePath"] : ["filePath"]) assert.equal(denied(await hook("pre-tool-use", root, { tool_name: `mcp__chrome_devtools__${tool}`, tool_input: { [key]: "src/index.ts" } })), true, `${tool}/${key}`);
-  }
-  assert.equal(denied(await hook("pre-tool-use", root, { tool_name: "mcp__chrome_devtools__take_screenshot", tool_input: {} })), false);
-});
-
 test("safe source reads stay allowed while dynamic, output and network mutations stay gated", () => {
   assert.equal(isReadOnlyShellCommand("nl -ba src/index.ts | sed -n '1,80p'"), true);
   for (const command of ["sort $FLAGS src/index.ts", "git diff $OPTIONS", "file -C", "git diff -o out.txt", "git fetch", "curl -X DELETE https://example.test", "curl --data x https://example.test", "curl --config local", "curl --quote 'DELE remote.txt' ftp://example.test", "git grep --open-files-in-pager=sh pattern", "git config --list --edit", "less -o output.txt input.txt", "sed -n '1p;w out' src/index.ts"]) assert.equal(isReadOnlyShellCommand(command), false, command);

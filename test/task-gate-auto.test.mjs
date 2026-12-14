@@ -50,46 +50,6 @@ test('a feature request confirms its own contract, even with more than six files
   assert.equal(proposal.howToConfirm, undefined);
 });
 
-test('lazy edit-time scoping applies to an underspecified feature and grows past six files', async t => {
-  const root = await project(t);
-  await prompt(root, 'Add a --fail-on-stale flag to the freshness command');
-  for (const file of ['src/index.ts', 'src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/e.ts', 'src/f.ts', 'src/g.ts']) assert.equal(denied(await edit(root, file)), false, file);
-  const task = await resolveSessionTask(root, 'claude-code', 's');
-  assert.equal(task.contract.scope.length, 8);
-  assert.equal(task.contract.kind, 'feature');
-});
-
-test('sensitive files still need explicit approval', async t => {
-  const root = await project(t);
-  await prompt(root, 'Add a --fail-on-stale flag to the freshness command');
-  const out = await edit(root, '.github/ci.yml');
-  assert.ok(denied(out));
-  assert.match(out, /sensitive/);
-  const proposal = await proposeTask(root, contract({ scope: ['.github/ci.yml'] }), { host: 'claude-code', sessionId: 's' });
-  assert.equal(proposal.status, 'confirmation-required');
-});
-
-test('unanswered questions still block; answering them confirms without an approval question', async t => {
-  const root = await project(t);
-  await prompt(root, 'improve the hooks');
-  const question = { id: 'q1', question: 'Which part?', options: ['a', 'b'] };
-  const open = await proposeTask(root, contract({ questions: [question] }), { taskId: 't1', host: 'claude-code', sessionId: 's' });
-  assert.equal(open.status, 'confirmation-required');
-  assert.match(open.autoConfirmation.reasons.join(';'), /unanswered/);
-  const answered = await proposeTask(root, contract({ questions: [{ ...question, answer: 'a' }] }), { taskId: 't1', host: 'claude-code', sessionId: 's' });
-  assert.equal(answered.status, 'confirmed');
-  const readiness = await checkTaskReadiness(root, { taskId: 't1', host: 'claude-code', sessionId: 's' });
-  assert.ok(!readiness.blockers.some(b => /recorded user confirmation/.test(b)), readiness.blockers.join(' '));
-});
-
-test('a question is never treated as approval', async t => {
-  const root = await project(t);
-  await prompt(root, 'What does the freshness command do?');
-  const proposal = await proposeTask(root, contract(), { host: 'claude-code', sessionId: 's' });
-  assert.equal(proposal.status, 'confirmation-required');
-  assert.match(proposal.autoConfirmation.reasons.join(';'), /not a change request/);
-});
-
 test('triage under auto has no confirm lane, and the direct instruction asks for no approval', () => {
   const triage = triageRequest('Add authentication to the admin endpoints in src/api.ts', [], { autoApproveConcrete: true, autoApproveAll: true });
   assert.equal(triage.lane, 'direct');
@@ -98,13 +58,4 @@ test('triage under auto has no confirm lane, and the direct instruction asks for
   assert.doesNotMatch(text, /within 6/);
   assert.equal(triageRequest('Add authentication to the admin endpoints in src/api.ts', [], { autoApproveConcrete: true }).lane, 'confirm');
   assert.equal(triageRequest('make it better', [], { autoApproveAll: true }).lane, 'clarify');
-});
-
-test('confirm and auto-low-risk keep their limits', async t => {
-  const root = await project(t, { taskGate: 'auto-low-risk' });
-  await prompt(root, 'Add a --fail-on-stale flag to the freshness command');
-  assert.ok(denied(await edit(root, 'src/index.ts')));
-  const strict = await project(t, { taskGate: 'confirm' });
-  await prompt(strict, 'Please fix the bug in src/index.ts');
-  assert.ok(denied(await edit(strict, 'src/index.ts')));
 });
