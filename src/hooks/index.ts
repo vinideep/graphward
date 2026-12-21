@@ -130,6 +130,8 @@ export interface HookConfig {
   promptContext?: "auto" | "off";
   /** With stopVerify "auto": start Stop's affected tests in the background once edits go quiet. Default "auto". */
   earlyVerify?: "auto" | "off";
+  /** After compaction (SessionStart, source "compact"): restore the task state from GraphWard's records. Default "auto". */
+  compactState?: "auto" | "off";
   /** With promptContext "auto": give each sub-agent the context pack for its own task (SubagentStart). Default "auto". */
   subagentContext?: "auto" | "off";
   /** After an edit that removes a function or changes its parameters, list the callers not yet updated. Default "auto". */
@@ -1292,6 +1294,14 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
 // ---------------------------------------------------------------------------
 
 async function onSessionStart(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
+  // After compaction the session goes on: keep its state (the spec turn, observed test runs) and
+  // give back what the summary may have lost. Resetting here used to drop the spec turn mid-task.
+  if (input.source === "compact") {
+    if (config.compactState === "off") return ALLOW;
+    const { taskStateNote } = await import("./task-state.js");
+    const note = await taskStateNote(root, input.session_id, isSourceFile).catch(() => undefined);
+    return note ? context(note) : ALLOW;
+  }
   await startReadOnlySession(root, input, host).catch(() => {});
   // Fresh session: clear any stale evidence from a previous session id collision.
   await writeState(root, input, { changedFiles: [], validationCommands: [] }).catch(() => {});
