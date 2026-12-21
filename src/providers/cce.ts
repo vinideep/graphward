@@ -511,7 +511,8 @@ export async function nativeScopedSearch(root: string, query: string, approvedPa
   return chunks.filter((chunk): chunk is RetrievedCodeChunk => Boolean(chunk));
 }
 
-type SearchOptions = { topK?: number; runner?: ProcessRunner; providerHome?: string; signal?: AbortSignal; cache?: boolean };
+/** `nativeOnly`: skip CCE whatever the policy (the model-free retrieval benchmark ranks natively). */
+type SearchOptions = { topK?: number; runner?: ProcessRunner; providerHome?: string; signal?: AbortSignal; cache?: boolean; nativeOnly?: boolean };
 
 export async function searchCodeContext(root: string, query: string, approvedPaths: string[], options: SearchOptions = {}): Promise<CodeRetrievalResult> {
   // Work started in parallel finishes before returning, on every path, so callers never see
@@ -525,7 +526,7 @@ async function searchCodeContextWith(root: string, query: string, approvedPaths:
   const topK = Math.max(1, Math.min(options.topK ?? 5, 50));
   const runner = options.runner ?? runProcess;
   const config = await loadGwConfig(root);
-  if (config.providers.policy === "native") {
+  if (config.providers.policy === "native" || options.nativeOnly) {
     return { chunks: await nativeScopedSearch(root, query, approvedPaths, topK), provider: "native", providerHealth: "disabled", fallbackUsed: false, staleRejected: 0, scopeRejected: 0, message: "Native lexical retrieval selected explicitly; no provider invoked." };
   }
   // Independent reads run together; the native ranking used for fusion starts now as well, so it

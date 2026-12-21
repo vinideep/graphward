@@ -116,7 +116,7 @@ async function pinnedSpans(root: string, prompt: string, query: string, graph: G
   return pinned;
 }
 
-export async function buildPromptContext(root: string, prompt: string, options: { budgetTokens?: number; topK?: number; signal?: AbortSignal; cceDeadlineMs?: number } = {}): Promise<PromptContext | undefined> {
+export async function buildPromptContext(root: string, prompt: string, options: { budgetTokens?: number; topK?: number; signal?: AbortSignal; cceDeadlineMs?: number; nativeOnly?: boolean } = {}): Promise<PromptContext | undefined> {
   const started = Date.now();
   const budget = Math.max(200, options.budgetTokens ?? 1200);
   const cceController = new AbortController();
@@ -130,7 +130,7 @@ export async function buildPromptContext(root: string, prompt: string, options: 
   let pinned: Span[];
   try {
     [retrieval, pinned] = await Promise.all([
-      searchCodeContext(root, query, [], { topK: options.topK ?? 6, signal: cceController.signal }),
+      searchCodeContext(root, query, [], { topK: options.topK ?? 6, signal: cceController.signal, nativeOnly: options.nativeOnly }),
       pinnedSpans(root, prompt, query, graph).catch(() => [] as Span[]),
     ]);
   } finally { clearTimeout(deadline); options.signal?.removeEventListener("abort", forward); }
