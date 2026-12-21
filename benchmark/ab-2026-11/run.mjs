@@ -216,6 +216,7 @@ async function one(scratch, arm, taskId, rep) {
   const common = ["--model", MODEL, "--output-format", "stream-json", "--verbose",
     "--permission-mode", "bypassPermissions", "--setting-sources", "project,local",
     "--strict-mcp-config", "--max-budget-usd", BUDGET];
+  if (process.env.AB_EFFORT) common.push("--effort", process.env.AB_EFFORT);
   if (!persist) common.push("--no-session-persistence");
   if (mcpPath) common.push("--mcp-config", mcpPath);
   const invoke = (args) => new Promise((resolve) => {
@@ -263,12 +264,12 @@ async function one(scratch, arm, taskId, rep) {
   }
   const toolCounts = toolUses.reduce((a, n) => ({ ...a, [n]: (a[n] || 0) + 1 }), {});
   // An account usage/rate limit says nothing about the arm: record it as infrastructure, ungraded.
-  const infra = /hit your .{0,20}limit|usage limit|rate limit|overloaded/i.test(String(result.result || "")) && (result.is_error || !result.num_turns || result.num_turns <= 1);
+  const infra = /hit your .{0,20}limit|usage limit|rate limit|overloaded|failed to authenticate|authentication_failed|claude auth login/i.test(String(result.result || "")) && (result.is_error || !result.num_turns || result.num_turns <= 1);
   let grade;
-  if (infra) grade = { pass: false, score: 0, detail: "infra: usage or rate limit" };
+  if (infra) grade = { pass: false, score: 0, detail: "infra: usage, rate limit or sign-in" };
   else try { grade = task.grade(dir, result.result || ""); } catch (e) { grade = { pass: false, score: 0, detail: `grader error: ${e.message}` }; }
   const record = {
-    id, arm, task: taskId, rep: Number(rep), model: MODEL, exitCode: stream.code, prompts, infra,
+    id, arm, task: taskId, rep: Number(rep), model: MODEL, effort: process.env.AB_EFFORT, exitCode: stream.code, prompts, infra,
     ...(competitorSetupMs !== undefined ? { competitorSetupMs } : {}),
     subtype: result.subtype ?? null, isError: result.is_error ?? null,
     numTurns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, incomplete: metrics.incomplete,

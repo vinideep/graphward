@@ -717,46 +717,54 @@ export async function runVerification(root: string, options: VerifyOptions = {})
       // A pass may only be resumed for the bytes it ran on, so anything edited meanwhile discards it.
       if (resumable && !(await differingFiles(root, Object.keys(before), before)).length) await savePassedCheck(root, progressKey, run);
     }
+  } catch (error) {
+    await marker.clear();
+    throw error;
+  }
+  // The running marker stays until the record is on disk. A Stop waiting on this run (an early
+  // run, say) looks for the record as soon as the marker goes; clearing it first made Stop find
+  // neither and run the same tests again.
+  try {
+    const afterScope = inGitRepo ? await changedFiles(root) : await nonGitProjectFiles(root);
+    const files = await snapshot(new Set([...scope, ...afterScope]));
+    const changedDuringChecks = Object.keys(files).filter((file) => before[file] !== files[file]);
+    const headAfter = (await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null;
+    let runtimeAfter: string | undefined;
+    try { runtimeAfter = resolveRuntimeInvocation().generation; } catch { /* Invalid or replaced runtime cannot validate this execution. */ }
+    const verdict = runs.length > 0 && runs.length === commands.length && runs.every((run) => run.exitCode === 0 && !run.timedOut && !run.error) && changedDuringChecks.length === 0 && headAfter === head && runtimeAfter === runtimeGeneration && specificationBefore === await checkSpecificationHash(root) ? "pass" : "fail";
+    const executionSpecification = {plannedCommands,timeoutMs,mode,...(selectedArgs ? {selectedArgs} : {}),...(affectedSelection ? {affectedTests:affectedSelection.tests,affectedDepth:affectedSelection.maxDepth} : {})};
+    const ranAndPassed = (command: string) => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error);
+    // An affected-scope run satisfies the requirement only through a complete selection: every
+    // non-test required command still ran, and the narrowed test command stands in for the suite.
+    const requiredChecksSatisfied = verdict === "pass" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
+      mode === "baseline" ? requiredCommands.every(ranAndPassed)
+      : !!affectedSelection && Object.values(affectedSelection.replacements ?? {}).some(Boolean) && requiredCommands.every(command => {
+        const replacements = affectedSelection!.replacements ?? {};
+        if (!(command in replacements)) return ranAndPassed(command);
+        const narrowed = replacements[command];
+        return narrowed === null || ranAndPassed(narrowed);
+      }));
+    // Outside Git an affected run with no baseline to measure against tested only the files it was
+    // told about, so it must not vouch for the rest of the folder.
+    const boundFiles = affectedSelection && !inGitRepo && !affectedSelection.baseline
+      ? Object.fromEntries(Object.entries(files).filter(([file]) => options.changedFiles?.includes(file))) : files;
+    const record: VerificationRecord = {
+      schemaVersion: RECEIPT_SCHEMA_VERSION, createdAt: new Date().toISOString(), head, projectRoot: await realpath(root),
+      commands: runs, plannedCommands, skippedCommands, files: boundFiles, gitAvailable: inGitRepo, verdict,
+      mode, selectionReason, changedDuringChecks,
+      provenance: options.provenance ?? "unknown", provenanceAssurance: "declared",
+      checkSpecificationHash: specificationBefore, runtimeGeneration,
+      requiredCommands, requiredChecksSatisfied, executionSpecification, executionSpecificationHash:hashContent(JSON.stringify(executionSpecification)),
+      ...(affectedSelection ? { affectedSelection } : {}),
+      ...(options.origin ? { origin: options.origin } : {}),
+    };
+    record.verificationHash = hashContent(JSON.stringify(record));
+    await writeRecord(root, record);
+    if (verdict === "pass") await clearProgress(root);
+    return { record, receipt: record, noCommands: runs.length === 0 };
   } finally {
     await marker.clear();
   }
-  const afterScope = inGitRepo ? await changedFiles(root) : await nonGitProjectFiles(root);
-  const files = await snapshot(new Set([...scope, ...afterScope]));
-  const changedDuringChecks = Object.keys(files).filter((file) => before[file] !== files[file]);
-  const headAfter = (await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null;
-  let runtimeAfter: string | undefined;
-  try { runtimeAfter = resolveRuntimeInvocation().generation; } catch { /* Invalid or replaced runtime cannot validate this execution. */ }
-  const verdict = runs.length > 0 && runs.length === commands.length && runs.every((run) => run.exitCode === 0 && !run.timedOut && !run.error) && changedDuringChecks.length === 0 && headAfter === head && runtimeAfter === runtimeGeneration && specificationBefore === await checkSpecificationHash(root) ? "pass" : "fail";
-  const executionSpecification = {plannedCommands,timeoutMs,mode,...(selectedArgs ? {selectedArgs} : {}),...(affectedSelection ? {affectedTests:affectedSelection.tests,affectedDepth:affectedSelection.maxDepth} : {})};
-  const ranAndPassed = (command: string) => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error);
-  // An affected-scope run satisfies the requirement only through a complete selection: every
-  // non-test required command still ran, and the narrowed test command stands in for the suite.
-  const requiredChecksSatisfied = verdict === "pass" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
-    mode === "baseline" ? requiredCommands.every(ranAndPassed)
-    : !!affectedSelection && Object.values(affectedSelection.replacements ?? {}).some(Boolean) && requiredCommands.every(command => {
-      const replacements = affectedSelection!.replacements ?? {};
-      if (!(command in replacements)) return ranAndPassed(command);
-      const narrowed = replacements[command];
-      return narrowed === null || ranAndPassed(narrowed);
-    }));
-  // Outside Git an affected run with no baseline to measure against tested only the files it was
-  // told about, so it must not vouch for the rest of the folder.
-  const boundFiles = affectedSelection && !inGitRepo && !affectedSelection.baseline
-    ? Object.fromEntries(Object.entries(files).filter(([file]) => options.changedFiles?.includes(file))) : files;
-  const record: VerificationRecord = {
-    schemaVersion: RECEIPT_SCHEMA_VERSION, createdAt: new Date().toISOString(), head, projectRoot: await realpath(root),
-    commands: runs, plannedCommands, skippedCommands, files: boundFiles, gitAvailable: inGitRepo, verdict,
-    mode, selectionReason, changedDuringChecks,
-    provenance: options.provenance ?? "unknown", provenanceAssurance: "declared",
-    checkSpecificationHash: specificationBefore, runtimeGeneration,
-    requiredCommands, requiredChecksSatisfied, executionSpecification, executionSpecificationHash:hashContent(JSON.stringify(executionSpecification)),
-    ...(affectedSelection ? { affectedSelection } : {}),
-    ...(options.origin ? { origin: options.origin } : {}),
-  };
-  record.verificationHash = hashContent(JSON.stringify(record));
-  await writeRecord(root, record);
-  if (verdict === "pass") await clearProgress(root);
-  return { record, receipt: record, noCommands: runs.length === 0 };
 }
 
 // ---------------------------------------------------------------------------
