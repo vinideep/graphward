@@ -62,3 +62,4 @@
 | TKT-034 | ticket | Quote every new output line before the final yes (spec round 9) | FEAT-014 | done | — | P1 |
 | TKT-035 | ticket | Send a spec-lane turn built without questions back once at Stop | FEAT-014 | done | — | P1 |
 | TKT-036 | ticket | Close the measured gaps before the goal check | FEAT-014 | done | — | P1 |
+| TKT-037 | ticket | Build the December improvement plan (verification reuse, competitor arms, retrieval benchmark, callers, sub-agents, compaction, graph ranking, SCIP, edit audit) | FEAT-014 | done | — | P1 |

@@ -124,3 +124,21 @@ The rank is by how much each gap matters to the goal, judged per task type (≥3
 1. The P1 items: faster verification, the competitor arm, the retrieval benchmark. They fix the one known pass-rule failure and make "better than the others" measurable.
 2. Run the goal check (`benchmark/GOAL-CHECK-2026-12.md`), with the competitor arm added.
 3. The P2 items, then P3, each checked first on the model-free benchmarks and then by your agent runs.
+
+## Status, 21 December 2026 (TKT-037)
+
+All nine items are built, each in its own commit on `feat/output-wording-question`. None has been checked with agent runs yet; that is the goal check's job (`benchmark/GOAL-CHECK-2026-12.md`, sections B–F).
+
+| Item | Commit | What was built | Checked so far |
+|---|---|---|---|
+| P1 faster verification | `c19288d` | Stop reuses the agent's own passing test run on the same bytes. The affected tests start in the background once edits pause for 4 s. | Unit tests only |
+| P1 competitor arm | `d0cca9f` | `cmp-<name>` arms from `competitors.json`, with setup timed apart | Harness test |
+| P1 retrieval benchmark | `787b095` | `benchmark/retrieval`: 69 items from past commits, tune and held-out halves, about 5 s | It runs; the baseline is recorded |
+| P2 edit note per function | `b72d59f` | After an edit, the call sites in other files that still use a changed or removed function | Unit tests |
+| P2 sub-agents | `83dbb0d` | SubagentStart gives each sub-agent the context pack for its own task | Unit tests |
+| P2 compaction | `2af2fcf` | SessionStart after compaction restores the request, answers, changed files, verification status and stale callers | Unit tests |
+| P3 graph ranking | `f2cf53f` | Personalised PageRank over imports and calls, blended at 0.35; tests come after source | Tune half: recall 57→63%, hit@1 49→57%. Held out: recall 62→65%, hit@1 50→44% (one item of 18) |
+| P3 SCIP call edges | `89a1aef` | Reads `index.scip` when an indexer wrote one; skips files newer than the index | Unit tests with a hand-encoded index; no indexer was installed here |
+| P4 audit on changed lines | `6b49466` | The model-free rules run after each JS/TS edit and report only findings on changed lines | Unit tests; about 0.2–0.4 s per edit |
+
+Open: the agent-run effect of each item, and whether the P4 cost per edit shows in wall time on edit-heavy tasks.

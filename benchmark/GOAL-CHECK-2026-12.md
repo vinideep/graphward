@@ -1,6 +1,6 @@
 # Goal check, December 2026: benchmark requirements
 
-This is the benchmark to run against the fixes of 21 December 2026 (TKT-036). It answers one question: does GraphWard now meet the product goal against plain Claude Code on every kind of work?
+This is the benchmark to run against the fixes of 21 December 2026 (TKT-036 and TKT-037). It answers one question: does GraphWard now meet the product goal against plain Claude Code on every kind of work?
 
 ## The goal, as a pass rule
 
@@ -14,13 +14,21 @@ A task type passes only if all three hold. The goal is met when every task type 
 
 ## What to test
 
-- **Snapshot:** branch `feat/output-wording-question` at `5c76b33` or later. Run `npm run build` once before preparing.
+- **Snapshot:** branch `feat/output-wording-question` at `6b49466` or later. Run `npm run build` once before preparing.
 - **Models:** `claude-sonnet-5-5` and `claude-fable-5-2`. Haiku and Opus 5.5 are optional; they matched Sonnet's savings in round 15.
 - **What changed since the last benchmark:**
   1. **Routing:** proposals in the body ("I suggest adding…", "Should we support…") and output changes ("Report X. Right now it…") now reach the spec lane. "In `<file>`, make…" is now read as a change.
   2. **Ask before building:** in a spec-lane request with nothing asked, the first edit is sent back once and the agent asks then. Before, it was sent back at Stop, after the build (round 9b: $0.22 against $0.15).
   3. **Settings:** "an option in the config" and "configurable" now raise the setting questions.
   4. **Context pack:** symbols and files named in the prompt are listed first. A module the request names ("freshness") is ranked up. Each line shows the line that matched.
+- **Added by TKT-037** (the improvement plan, docs/plans/2026-12-next-improvements.md):
+  5. **Stop reuses the agent's own test run.** If the agent's passing run covered the affected tests on the same bytes, Stop does not run them again. The affected tests also start in the background once edits pause for 4 s. This should cut wall time on t2, t3, t4 and o4, the tasks that edit code.
+  6. **Callers left behind.** After an edit changes a function's parameters or removes it, the agent is told which call sites in other files still use the old form. This matters for t3 (rename).
+  7. **Sub-agents get a context pack** for their own task. This matters where the agent starts Explore sub-agents, which Fable does more often.
+  8. **After compaction**, the task state comes back from GraphWard's records. This only matters on runs long enough to compact.
+  9. **The pack is ranked by graph distance**, and tests come after source. On the retrieval benchmark's tune half, recall rose from 57% to 63% and hit@1 from 49% to 57% (see E below).
+  10. **SCIP call edges**, when an index exists. They are not used in these suites unless you add an `index.scip`.
+  11. **Audit rules on changed lines** after each JS/TS edit. This costs about 0.2–0.4 s per edit; watch that edit-heavy tasks do not get slower.
 
 ## Before you start
 
@@ -130,6 +138,32 @@ Run them like step B with `AB_TASKS=<the new ids>`, both models, 1 run each, the
 
 - **Pass:** at least 30% fewer tokens than baseline at equal accuracy. Round 5 measured −40% on t5–t7.
 
+## E. Retrieval (model-free, about 5 seconds, no cost)
+
+```bash
+node benchmark/retrieval/run.mjs
+```
+
+- This scores the context pack alone, with no agent, against the files 69 past commits changed. Record the held-out row.
+- **Compare with the held-out row before graph ranking:** recall 62%, hit@1 50%, any hit 78%, precision 20%, MRR 0.60. At `6b49466` it read 65%, 44%, 83%, 23%, 0.60. The held-out half has 18 items, so one item moves hit@1 by about 6 points.
+- **Pass:** held-out recall and any-hit not lower than before graph ranking.
+- I tuned on the tune half only. I saw the held-out row once before tuning (the baseline) and once after (the numbers above).
+
+## F. Against competitor tools (optional, A/B harness)
+
+The goal compares against plain Claude Code. To also see where GraphWard stands against similar tools, run their arms on the same tasks.
+
+1. Copy `benchmark/ab-2026-11/competitors.example.json` to `benchmark/ab-2026-11/competitors.json`. The copy is git-ignored. Check each entry against the tool's current README.
+   - Claude Context needs an embedding key and a Milvus or Zilliz store. Export them before the run; the file keeps them as `${VAR}`.
+   - Serena and codebase-memory need `uvx` or their binaries.
+2. Run the B tasks with the competitor arms added:
+   ```bash
+   AB_MODEL=claude-sonnet-5-5 AB_ARMS=baseline,graphward,cmp-serena,cmp-claude-context AB_REPS=1 AB_REUSE_INDEX=1 caffeinate -i node benchmark/ab-2026-11/matrix.mjs $S 3
+   ```
+3. Each run records the competitor's setup time apart from the agent's time as `competitorSetupMs`, the same way GraphWard's index time is kept apart.
+
+- **Pass (per task type):** GraphWard's tokens and wall time are no worse than the best competitor's, at equal or better accuracy.
+
 ## What to send back
 
 For each suite, send:
@@ -147,5 +181,7 @@ From that I can fill in the pass table per task type and point at the next fixes
 | B | 9 tasks × 2 arms × 2 models = 36 | plus 3-run top-ups where close; o1–o4 add 16 |
 | C | 4+ scenarios × 3 arms × 2 models = 24+ | plus top-ups |
 | D | 4–5 tasks × 2 arms × 2 models = 16–20 | |
+| E | 0 model runs | free |
+| F | 9 tasks × 1 run × each competitor arm per model | optional; Sonnet only is enough for a first look |
 
 Measured Sonnet costs per run were $0.10–$0.55 (rounds 8–15). Fable's is unknown until you run the first two.

@@ -49,6 +49,20 @@ Results depend on integration, context coverage, requirements quality and meanin
 
 **Kept light by default.** The MCP server lists 15 core tools instead of 31. Agents that load every tool schema up front use about 55% fewer tokens for them. The other tools still answer when called by name. To list them all, add `"mcp": { "tools": "all" }` to `.graphward/gw.config.json`. On projects with more than 400 source files, setup builds the semantic search index in the background and uses built-in search until the index is ready.
 
+### During a Claude Code session
+
+The hooks add the following. Each can be turned off in `hooks` in `.graphward/gw.config.json`.
+
+| When | What the agent gets | Setting |
+|---|---|---|
+| Each prompt | A short context pack: the files, lines and tests for the request. Files the prompt names come first. Search hits are then ranked by graph distance from them (imports and calls), and tests come after source. | `promptContext` |
+| A sub-agent starts | The same pack for the sub-agent's own task. | `subagentContext` |
+| After compaction | The task state from GraphWard's records: the request, the user's answers word for word, changed files, verification status and callers not yet updated. | `compactState` |
+| After an edit that changes a function's parameters or removes it | The call sites in other files that still use the old form. | `callerCheck` |
+| After a JS/TS edit | Audit rule findings on the lines the edit changed, such as boolean sort comparators, un-awaited async calls, unit slips, and missing permission or tenant checks that sibling code has. Costs about 0.2–0.4 s per edit. | `editAudit` |
+| After an edit | The affected tests start in the background once edits pause for 4 s, so Stop usually finds them done. | `earlyVerify` |
+| At Stop | The agent's own passing test run is reused when it covered the affected tests on the same bytes, instead of being run again. | (always) |
+
 ## Advanced reference
 
 Everything below is for advanced use; `graphward` and the five commands above cover normal use.
@@ -337,6 +351,8 @@ Artifacts are inspectable files; some provider/runtime storage is binary. Deleti
 
 Dependency extraction supports TypeScript/JavaScript, Python, Go, Rust, Ruby, Java and Kotlin to varying depths. Compiler-backed TypeScript/JavaScript paths resolve aliases and semantic calls when configuration is available; lexical extraction and optional tree-sitter parsers provide other coverage.
 
+**SCIP indexes.** If a SCIP indexer has written `index.scip` at the repository root or under `.graphward/scip/`, every graph build reads its call edges. Indexers include scip-python, scip-typescript, scip-java, rust-analyzer (`rust-analyzer scip .`) and scip-go. These edges are resolved with the language's type information, so `obj.method()` in Python and calls in Java, Rust and Go are found, which name matching misses. Files edited after the index was written are skipped until the indexer runs again. GraphWard does not run the indexers. Turn this off with `"graph": { "scip": "off" }`.
+
 Dynamic calls/imports, unsupported languages, incomplete configuration and unresolved relationships remain gaps. Missing edges do not prove a module is unaffected. Confidence is estimated, not empirically calibrated coding accuracy.
 
 ## Troubleshooting
@@ -394,5 +410,10 @@ node scripts/evaluate-efficiency-runs.mjs --spec frozen-efficiency-spec.json --r
 ```
 
 `graphward telemetry` reports observational cohorts. Missing token categories, unsupported host formats, and unknown child transcript accounting remain incomplete. Explicit authorized child manifests and complete category accounting are required by `usageFromTelemetry` before a sample can enter a complete efficiency comparison; no raw prompt content is stored in the telemetry log.
+
+Two benchmarks in this checkout need no model:
+
+- `node benchmark/retrieval/run.mjs --split tune` scores the per-prompt context pack against the files 69 past commits changed, in about 5 seconds. It reports recall, hit@1, precision and MRR. Tune on the tune half only; see [benchmark/retrieval/README.md](benchmark/retrieval/README.md).
+- The agent A/B harness (`benchmark/ab-2026-11/run.mjs`) also runs competitor tools as arms named `cmp-<name>`, set up from `benchmark/ab-2026-11/competitors.json`. Copy `competitors.example.json` to start; it has Claude Context, Serena, codebase-memory and the TypeScript LSP plugin.
 
 Schemas: [schemas/](schemas/). Further background: [WORKFLOW_GUIDE.md](WORKFLOW_GUIDE.md), [graphward-blueprint.md](graphward-blueprint.md). Use this README's current-candidate status/contracts when assessing behavior and qualification.

@@ -162,3 +162,10 @@ The maintainer approved a one-time Stop send-back for spec-lane turns built with
 The maintainer asked to fix the weak spots and leave the benchmarks to them.
 - Routing, an edit-time send-back, the setting detector and context-pack precision: `cd1f4f8`, `e4c5cb2`, `09b0e76`, `5c76b33`.
 - No model benchmark was run here. Requirements: benchmark/GOAL-CHECK-2026-12.md.
+
+## 2026-12-21 · TKT-037 done
+
+The maintainer asked for every item in docs/plans/2026-12-next-improvements.md at once.
+- Nine commits, from `c19288d` to `6b49466`. Each item can be turned off in config.
+- Retrieval benchmark: tune recall went from 57% to 63%, and held-out recall from 62% to 65%.
+- No model benchmark was run here. The goal check gains section E (retrieval) and section F (competitor arms).
