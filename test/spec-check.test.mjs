@@ -187,6 +187,10 @@ test('grounding: messages, settings and edits ask what the code already does (be
   assert.match(setting[0].question, /value it does not accept/);
   assert.deepEqual(setting[0].evidence[0], { path: 'src/config.ts', line: 2, note: 'export function load(v: string) { if (!["a", "b"].includes(v)) throw new Error(`format must be one of a, b`);' });
   assert.match(setting[1].question, /2 files read --json today/);
+  // A setting named only by its place (TKT-036).
+  for (const request of ['Add an option in the config file to always open reports in my browser.', 'Make the report width configurable.', 'A config key for the default editor would help.']) {
+    assert.match((await behaviourQuestions(root, request, files))[0]?.question ?? '', /value it does not accept/, request);
+  }
 
   const [edit] = await behaviourQuestions(root, 'Let me fix a typo in the title of an order without re-creating it.', files);
   assert.match(edit.why, /An? Order has id, title, status \(src\/order\.ts:1\)/);
