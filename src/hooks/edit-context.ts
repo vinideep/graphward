@@ -13,13 +13,14 @@ const MAX_IMPORTERS = 8;
 const MAX_TESTS = 6;
 const TEST_FILE = /(?:\.test\.|\.spec\.|(?:^|\/)(?:tests?|__tests__)\/)/;
 
-let cachedGraph: { mtimeMs: number; graph: DependencyGraph } | undefined;
+// Keyed by file as well as mtime: the warm hook process serves several projects.
+let cachedGraph: { file: string; mtimeMs: number; size: number; graph: DependencyGraph } | undefined;
 
 export async function loadGraph(root: string): Promise<DependencyGraph | undefined> {
   const file = path.join(root, GRAPH);
   try {
-    const { mtimeMs } = await stat(file);
-    if (cachedGraph?.mtimeMs !== mtimeMs) cachedGraph = { mtimeMs, graph: JSON.parse(await readFile(file, "utf8")) as DependencyGraph };
+    const { mtimeMs, size } = await stat(file);
+    if (cachedGraph?.file !== file || cachedGraph.mtimeMs !== mtimeMs || cachedGraph.size !== size) cachedGraph = { file, mtimeMs, size, graph: JSON.parse(await readFile(file, "utf8")) as DependencyGraph };
     return cachedGraph.graph;
   } catch {
     return undefined;

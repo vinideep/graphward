@@ -32,11 +32,21 @@ async function readStdin(): Promise<string> {
 }
 
 async function runHookFast(args: { event: string; host?: string; root?: string }): Promise<void> {
+  const stdin = await readStdin();
+  // The warm hook process answers most hooks without loading GraphWard here (daemon-client.ts).
+  const { askDaemon, startDaemon } = await import("../hooks/daemon-client.js");
+  const warm = await askDaemon({ v: 1, event: args.event, host: args.host, root: args.root, stdin, cwd: process.cwd(), projectDir: process.env.CLAUDE_PROJECT_DIR });
+  if (warm.response) {
+    if (warm.response.stdout) process.stdout.write(`${warm.response.stdout}\n`);
+    process.exitCode = warm.response.exitCode;
+    return;
+  }
+  if (warm.missing) startDaemon();
   const { runHook, normalizeInput, isHookEvent, isHookHost, resolveHookProjectRoot } = await import("../hooks/index.js");
   // Unknown event: fail safe (allow) rather than break the host session.
   if (!isHookEvent(args.event)) { process.exitCode = 0; return; }
   const host = args.host !== undefined && isHookHost(args.host) ? args.host : "claude-code";
-  const payload = normalizeInput(host, await readStdin());
+  const payload = normalizeInput(host, stdin);
   // The host passes the project directory as cwd; honour it unless a root was named explicitly.
   const root = args.root !== undefined ? path.resolve(args.root) : resolveHookProjectRoot(payload.cwd ?? process.cwd(), process.env.CLAUDE_PROJECT_DIR);
   const result = await runHook(args.event, root, payload, host);
