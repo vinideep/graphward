@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { searchCodeContext } from "../providers/cce.js";
+import { nativeScopedSearch, searchCodeContext } from "../providers/cce.js";
 import { requestIntent } from "../routing/catalog.js";
 
 /**
@@ -16,9 +16,16 @@ const DECLARATION = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*
 const TEST_PATH = /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/;
 const estimate = (text: string) => Math.ceil(text.length / 4);
 
-function signature(content: string): string {
+/**
+ * The one line shown for a span. A window starts a few lines before its match, so its first
+ * declaration is often a neighbour (`export const other37…` above `runAudit`): prefer the
+ * declaration, then any line, carrying most of the request's words.
+ */
+function signature(content: string, words: string[] = []): string {
   const lines = content.split("\n");
-  const line = lines.find(item => DECLARATION.test(item)) ?? lines.find(item => item.trim().length > 0) ?? "";
+  const hits = (item: string) => { const lower = item.toLowerCase(); return words.filter(word => lower.includes(word)).length; };
+  const best = (candidates: string[]) => candidates.reduce<string | undefined>((top, item) => hits(item) > (top === undefined ? 0 : hits(top)) ? item : top, undefined);
+  const line = best(lines.filter(item => DECLARATION.test(item))) ?? best(lines) ?? lines.find(item => DECLARATION.test(item)) ?? lines.find(item => item.trim().length > 0) ?? "";
   const trimmed = line.trim().replace(/\s+/g, " ");
   return trimmed.length > 110 ? `${trimmed.slice(0, 107)}...` : trimmed;
 }
@@ -61,6 +68,54 @@ export function retrievalQuery(prompt: string): string {
  */
 const DEFAULT_CCE_DEADLINE_MS = 6_000;
 
+interface Span { path: string; startLine: number; endLine: number; content: string }
+interface GraphFile { nodes: Array<{ id: string; kind?: string; label?: string; path?: string; metadata?: { line?: number; sourcePath?: string } }>; edges: Array<{ from: string; to: string; relation: string }> }
+
+/** A file path the prompt names ("src/cli/app.ts", `lib/x.py`). */
+const NAMED_PATH = /(?:^|[\s`'"(])((?:[\w.@-]+\/)+[\w.-]+\.[a-z]{1,5})(?=$|[\s`'"),:;]|\.(?:\s|$))/gi;
+/** An identifier the prompt names: backticked, camelCase, PascalCase with two humps, or snake_case. */
+const NAMED_SYMBOL = /`([A-Za-z_$][\w$]{3,})`|(?<![\w./-])([a-z]+(?:[A-Z][a-z0-9]*)+|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+|[a-z]+(?:_[a-z0-9]+)+)(?![\w(./-])/g;
+
+/**
+ * What the prompt names, pinned ahead of search results (TKT-036). Ranked retrieval missed named
+ * targets: "Fix … in nativeScopedSearch" listed cce.ts ranking helpers and schema.ts but not the
+ * function, and "In src/cli/app.ts make …" left app.ts out. A named symbol resolves through the
+ * graph's definitions; a named file gets its best-matching span.
+ */
+async function pinnedSpans(root: string, prompt: string, query: string, graph: GraphFile | undefined): Promise<Span[]> {
+  const pinned: Span[] = [];
+  const readLines = async (file: string) => (await readFile(path.join(root, file), "utf8")).split("\n");
+  if (graph) {
+    const names = new Set<string>();
+    for (const match of prompt.matchAll(NAMED_SYMBOL)) names.add(match[1] ?? match[2]);
+    for (const name of [...names].slice(0, 6)) {
+      const definitions = graph.nodes.filter(node => node.kind === "symbol" && node.label === name && node.metadata?.sourcePath && node.metadata.line);
+      // A name defined in many places (`load`, `index`) points nowhere in particular.
+      if (!definitions.length || definitions.length > 2) continue;
+      for (const node of definitions.sort((a, b) => Number(TEST_PATH.test(a.metadata!.sourcePath!)) - Number(TEST_PATH.test(b.metadata!.sourcePath!))).slice(0, 1)) {
+        const file = node.metadata!.sourcePath!, line = node.metadata!.line!;
+        try { const lines = await readLines(file); pinned.push({ path: file, startLine: line, endLine: Math.min(lines.length, line + 8), content: lines.slice(line - 1, line + 8).join("\n") }); } catch { /* moved since the graph was built */ }
+      }
+      if (pinned.length >= 3) break;
+    }
+  }
+  const paths = new Set<string>();
+  for (const match of prompt.matchAll(NAMED_PATH)) paths.add(match[1].replace(/^\.\//, ""));
+  for (const file of [...paths].slice(0, 3)) {
+    if (pinned.some(span => span.path === file)) continue;
+    try { if (!(await stat(path.join(root, file))).isFile()) continue; } catch { continue; }
+    // What the prompt quotes names the place in the file better than the whole sentence: for
+    // "make `gw audit` print…" the whole query picked printActions; "audit" finds the handler.
+    const quoted = [...prompt.matchAll(/`([^`\n]{2,60})`/g)].map(match => match[1]).filter(text => !text.includes("/")).join(" ");
+    const [best] = (quoted ? await nativeScopedSearch(root, quoted, [file], 1).catch(() => []) : []).concat(await nativeScopedSearch(root, query, [file], 1).catch(() => []));
+    if (best) { pinned.push({ path: best.path, startLine: best.startLine, endLine: best.endLine, content: best.content }); continue; }
+    const lines = await readLines(file).catch(() => [] as string[]);
+    const index = Math.max(0, lines.findIndex(item => DECLARATION.test(item)));
+    if (lines.length) pinned.push({ path: file, startLine: index + 1, endLine: Math.min(lines.length, index + 9), content: lines.slice(index, index + 9).join("\n") });
+  }
+  return pinned;
+}
+
 export async function buildPromptContext(root: string, prompt: string, options: { budgetTokens?: number; topK?: number; signal?: AbortSignal; cceDeadlineMs?: number } = {}): Promise<PromptContext | undefined> {
   const started = Date.now();
   const budget = Math.max(200, options.budgetTokens ?? 1200);
@@ -68,16 +123,24 @@ export async function buildPromptContext(root: string, prompt: string, options: 
   const forward = () => cceController.abort();
   options.signal?.addEventListener("abort", forward, { once: true });
   const deadline = setTimeout(() => cceController.abort(), Math.max(500, options.cceDeadlineMs ?? DEFAULT_CCE_DEADLINE_MS));
-  let retrieval: Awaited<ReturnType<typeof searchCodeContext>>;
-  try { retrieval = await searchCodeContext(root, retrievalQuery(prompt), [], { topK: options.topK ?? 6, signal: cceController.signal }); }
-  finally { clearTimeout(deadline); options.signal?.removeEventListener("abort", forward); }
-  if (options.signal?.aborted) return undefined;
-  if (!retrieval.chunks.length) return undefined;
-  const chunks = retrieval.chunks;
-  const files = [...new Set(chunks.map(chunk => chunk.path))];
-
-  let graph: { nodes: Array<{ id: string; path?: string }>; edges: Array<{ from: string; to: string; relation: string }> } | undefined;
+  const query = retrievalQuery(prompt);
+  let graph: GraphFile | undefined;
   try { graph = JSON.parse(await readFile(path.join(root, ".graphward/graph/dependency-graph.json"), "utf8")); } catch { graph = undefined; }
+  let retrieval: Awaited<ReturnType<typeof searchCodeContext>>;
+  let pinned: Span[];
+  try {
+    [retrieval, pinned] = await Promise.all([
+      searchCodeContext(root, query, [], { topK: options.topK ?? 6, signal: cceController.signal }),
+      pinnedSpans(root, prompt, query, graph).catch(() => [] as Span[]),
+    ]);
+  } finally { clearTimeout(deadline); options.signal?.removeEventListener("abort", forward); }
+  if (options.signal?.aborted) return undefined;
+  const overlaps = (chunk: Span) => pinned.some(span => span.path === chunk.path && chunk.startLine <= span.endLine && span.startLine <= chunk.endLine);
+  const chunks: Span[] = [...pinned, ...retrieval.chunks.filter(chunk => !overlaps(chunk)).slice(0, Math.max(3, (options.topK ?? 6) - pinned.length))];
+  if (!chunks.length) return undefined;
+  const files = [...new Set(chunks.map(chunk => chunk.path))];
+  const words = [...new Set((query.toLowerCase().match(/[a-z][a-z0-9_]{3,}/g) ?? []).map(word => word.slice(0, 6)))].filter(word => !/^(?:the|this|that|with|from|when|what|make|should|print|fix|add)/.test(word));
+
   const testLinks = new Map<string, number>();
   const callers = new Set<string>();
   if (graph) {
@@ -106,8 +169,8 @@ export async function buildPromptContext(root: string, prompt: string, options: 
   const header = `GraphWard context for this request (${retrieval.provider === "cce" ? "CCE + native hybrid" : "native lexical"} retrieval and the dependency graph, checked against current files). Open these spans directly instead of searching the whole repository:`;
   const lines = [header];
   let used = estimate(header);
-  for (const chunk of chunks) {
-    const line = `- ${chunk.path}:${chunk.startLine}-${chunk.endLine} — ${signature(chunk.content)}`;
+  for (const [index, chunk] of chunks.entries()) {
+    const line = `- ${chunk.path}:${chunk.startLine}-${chunk.endLine} — ${signature(chunk.content, words)}${index < pinned.length ? " (named in the request)" : ""}`;
     if (used + estimate(line) > budget) break;
     lines.push(line); used += estimate(line);
   }
@@ -123,5 +186,5 @@ export async function buildPromptContext(root: string, prompt: string, options: 
   list("Tests importing these files", tests);
   list("Direct importers", callers);
   const text = lines.join("\n");
-  return { text, tokens: estimate(text), files, pointers: chunks.map(chunk => ({ path: chunk.path, line: chunk.startLine, signature: signature(chunk.content) })), provider: retrieval.provider, elapsedMs: Date.now() - started };
+  return { text, tokens: estimate(text), files, pointers: chunks.map(chunk => ({ path: chunk.path, line: chunk.startLine, signature: signature(chunk.content, words) })), provider: retrieval.provider, elapsedMs: Date.now() - started };
 }

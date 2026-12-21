@@ -412,7 +412,7 @@ async function verifiedChunk(root: string, relative: string, startLine: number, 
 }
 
 /** Words that describe the request rather than the code, so they must not drive ranking. */
-const QUERY_STOPWORDS = new Set(("the and for that this with from which what where when how does into only its are was were has have had fix bug bugs find cause please make sure function functions file files code project report reports should must not all any one run running whose there then than also still use used using new add change changes decide decides whether current gets get set sets let like want need would could can will about after before every each some such them they their there here our your you why who whom being been more most other others same very just via per").split(" "));
+const QUERY_STOPWORDS = new Set(("the and for that this with from which what where when how does into only its are was were has have had fix bug bugs find cause please make sure function functions file files code project report reports should must not all any one run running whose there then than also still use used using new add change changes decide decides whether current gets get set sets let like want need would could can will about after before every each some such them they their there here our your you why who whom being been more most other others same very just via per speed faster slow slower quick quickly improve better big bigger large larger huge small lot lots implemented implement").split(" "));
 const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".rb", ".php", ".cs", ".kt", ".swift", ".scala", ".c", ".h", ".cc", ".cpp", ".hpp", ".vue", ".svelte", ".sql", ".sh"]);
 
 /** Lines longer than this are damped (prose in strings, generated text); weight falls as sqrt(LONG_LINE / length). */
@@ -461,7 +461,13 @@ export async function nativeScopedSearch(root: string, query: string, approvedPa
   const scored: Array<{ path: string; start: number; end: number; score: number }> = [];
   for (const { relative, lines } of files) {
     const lowerPath = relative.toLowerCase();
-    const pathScore = terms.reduce((score, term) => score + (lowerPath.includes(term) ? 0.5 * (idf.get(term) ?? 0) : 0), 0);
+    // A term that names a directory or the file itself ("freshness" → src/freshness/) marks the module
+    // the request is about, however common the word is in the rest of the code: without this, "Speed up
+    // the freshness report" ranked a regex mentioning "faster" above src/freshness (TKT-036).
+    const segments = lowerPath.replace(/\.[a-z0-9]+$/, "").split(/[/._-]/).filter(Boolean);
+    const pathScore = terms.reduce((score, term) => score
+      + (segments.some(segment => segment.startsWith(term) && segment.length - term.length <= 6) ? Math.max(1, idf.get(term) ?? 0)
+        : lowerPath.includes(term) ? 0.5 * (idf.get(term) ?? 0) : 0), 0);
     const extension = path.extname(relative).toLowerCase();
     const kindWeight = !CODE_EXTENSIONS.has(extension) ? 0.6 : /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\./.test(relative) ? 0.8 : 1;
     const present = lines.map(line => terms.filter(term => line.includes(term)));
