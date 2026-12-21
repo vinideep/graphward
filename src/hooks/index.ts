@@ -130,6 +130,8 @@ export interface HookConfig {
   promptContext?: "auto" | "off";
   /** With stopVerify "auto": start Stop's affected tests in the background once edits go quiet. Default "auto". */
   earlyVerify?: "auto" | "off";
+  /** After an edit: run the model-free audit rules and report findings on the changed lines. Default "auto". */
+  editAudit?: "auto" | "off";
   /** After compaction (SessionStart, source "compact"): restore the task state from GraphWard's records. Default "auto". */
   compactState?: "auto" | "off";
   /** With promptContext "auto": give each sub-agent the context pack for its own task (SubagentStart). Default "auto". */
@@ -881,6 +883,8 @@ interface SessionState {
   specPending?: { at: string; lane: string; asked?: boolean; request?: string };
   /** The latest prompt's spec/clarify triage for the whole turn: whether a source edit or a question followed, and whether Stop already sent the agent back. */
   specTurn?: { at: string; lane: string; request?: string; edited?: boolean; asked?: boolean; sentBack?: boolean };
+  /** Per edited file: digest of the last edit-audit note, so an unchanged finding is not repeated. */
+  auditNotes?: Record<string, string>;
   /** Sub-agent tasks seen in PreToolUse (Task/Agent) and not yet started, oldest first. */
   subagentTasks?: Array<{ type?: string; prompt: string; at: string }>;
   /** Per edited file: digest of the last stale-callers note, so an unchanged finding is not repeated. */
@@ -1029,6 +1033,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       specPending: parsed.specPending && typeof parsed.specPending.at === "string" ? parsed.specPending : undefined,
       specTurn: parsed.specTurn && typeof parsed.specTurn.at === "string" ? parsed.specTurn : undefined,
       callerNotes: parsed.callerNotes && typeof parsed.callerNotes === "object" ? parsed.callerNotes : undefined,
+      auditNotes: parsed.auditNotes && typeof parsed.auditNotes === "object" ? parsed.auditNotes : undefined,
       subagentTasks: Array.isArray(parsed.subagentTasks) ? parsed.subagentTasks.filter(task => task && typeof task.prompt === "string") : undefined,
       observedRuns: Array.isArray(parsed.observedRuns) ? parsed.observedRuns.filter(run => run && typeof run.command === "string" && run.hashes && typeof run.hashes === "object") : undefined,
     };
@@ -1489,6 +1494,18 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
       state.callerNotes = { ...(state.callerNotes ?? {}), [edited]: key };
       dirty = true;
       note = found;
+    }
+  }
+
+  // The model-free audit rules on the lines this edit changed (TKT-037).
+  if (edited && /\.(?:[cm]?[jt]sx?)$/.test(edited) && isSourceFile(edited) && (await loadHookConfig(root)).editAudit !== "off") {
+    const { editAuditNote } = await import("./edit-audit.js");
+    const found = await editAuditNote(root, edited).catch(() => undefined);
+    const key = found ? digest(found) : "";
+    if ((state.auditNotes?.[edited] ?? "") !== key) {
+      state.auditNotes = { ...(state.auditNotes ?? {}), [edited]: key };
+      dirty = true;
+      if (found) note = note ? `${note}\n${found}` : found;
     }
   }
 
