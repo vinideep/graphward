@@ -1112,16 +1112,39 @@ async function askReminder(root: string, input: HookInput): Promise<string | und
 
 /**
  * Once per request: the first source edit after a prompt triaged as an underspecified feature, when
- * no spec session was started or updated since. A note, never a block (no approval gate).
+ * no spec session was started or updated since.
+ * - Nothing asked yet: the edit is sent back once with a started session's round (TKT-036). In round 9b
+ *   the same send-back at Stop fixed the wording but cost a second build ($0.22 against $0.15); asking
+ *   before the first edit costs no rebuild. The user approves nothing, and the next edit goes through.
+ * - The agent already asked (without a session): a note.
  */
-async function specReminder(root: string, input: HookInput): Promise<string | undefined> {
+async function specReminder(root: string, input: HookInput): Promise<{ message: string; sendBack: boolean } | undefined> {
   if (!input.session_id) return undefined;
   const state = await readState(root, input);
   const pending = state.specPending;
+  const turn = state.specTurn;
+  if (turn && !turn.asked && !turn.sentBack) {
+    await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
+    if (await specSessionSince(root, turn.at)) return undefined;
+    return { message: await sendBackText(root, turn, "edit"), sendBack: true };
+  }
   if (!pending) return undefined;
   await writeState(root, input, { ...state, specPending: undefined });
   if (await specSessionSince(root, pending.at)) return undefined;
-  return `GraphWard: this is the first edit for a request triaged as ${pending.lane === "spec" ? "a feature it does not fully specify" : "underspecified"}, and no spec_session has been started. Unless the user said to proceed without questions, stop editing and settle the open decisions with the user first (spec_session start → add → next → AskUserQuestion), then continue.`;
+  return { message: `GraphWard: this is the first edit for a request triaged as ${pending.lane === "spec" ? "a feature it does not fully specify" : "underspecified"}, and no spec_session has been started. Unless the user said to proceed without questions, stop editing and settle the open decisions with the user first (spec_session start → add → next → AskUserQuestion), then continue.`, sendBack: false };
+}
+
+/** The send-back for a spec/clarify request nobody was asked about: before the first edit, or at Stop as a backup. */
+async function sendBackText(root: string, turn: NonNullable<SessionState["specTurn"]>, when: "edit" | "stop"): Promise<string> {
+  const what = turn.lane === "spec" ? "a feature it does not fully specify" : "an underspecified change";
+  const wording = "including the exact text of every new or changed output line (quote each line as you will print it and ask them to correct the wording)";
+  const intro = when === "edit"
+    ? `GraphWard: not yet. This request was triaged as ${what}, and nothing has been asked yet. Ask the user before you build, ${wording}, then make the change to their answers. If the user said to proceed without questions, say so and edit again. This send-back happens once; the next edit goes through.`
+    : `GraphWard: this request was triaged as ${what}, and it was built without asking the user anything. Before you finish, ask the user now and adjust the change to their answers, ${wording}. If the user said to proceed without questions, say so and stop. This send-back happens once.`;
+  const { specSessionAvailable } = await import("../mcp/presence.js");
+  if (!await specSessionAvailable(root)) return `${intro}\nAsk the open decisions in one AskUserQuestion call.`;
+  const round = turn.request ? await startSessionForAsk(root, turn.request, undefined).catch(() => undefined) : undefined;
+  return round ? `${intro}\n${round}` : `${intro}\nStart a spec_session (action start, the user's request verbatim), call next, and ask what it returns in one AskUserQuestion call.`;
 }
 
 /** Records that the spec/clarify-triaged turn edited source or asked the user something. */
@@ -1137,7 +1160,8 @@ async function noteSpecTurn(root: string, input: HookInput, what: "edited" | "as
  * the user anything (no AskUserQuestion, no spec session). In spec round 9 both spec-lane agents
  * ignored the lane and the first-edit note and shipped wording the maintainers had rejected, while a
  * plain agent that asked got it right. The agent is sent back to ask; the user approves nothing, and
- * a second Stop goes through.
+ * a second Stop goes through. Since TKT-036 the first edit is sent back instead; this is the backup
+ * for edits the pre-edit check could not see (a write hidden in a script file, a host without it).
  */
 async function specSendBack(root: string, input: HookInput): Promise<string | undefined> {
   if (!input.session_id) return undefined;
@@ -1146,12 +1170,7 @@ async function specSendBack(root: string, input: HookInput): Promise<string | un
   if (!turn || turn.sentBack || !turn.edited || turn.asked) return undefined;
   await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
   if (await specSessionSince(root, turn.at)) return undefined;
-  const what = turn.lane === "spec" ? "a feature it does not fully specify" : "an underspecified change";
-  const intro = `GraphWard: this request was triaged as ${what}, and it was built without asking the user anything. Before you finish, ask the user now and adjust the change to their answers, including the exact text of every new or changed output line (quote each line as you print it and ask them to correct the wording). If the user said to proceed without questions, say so and stop. This send-back happens once.`;
-  const { specSessionAvailable } = await import("../mcp/presence.js");
-  if (!await specSessionAvailable(root)) return `${intro}\nAsk the open decisions in one AskUserQuestion call.`;
-  const round = turn.request ? await startSessionForAsk(root, turn.request, undefined).catch(() => undefined) : undefined;
-  return round ? `${intro}\n${round}` : `${intro}\nStart a spec_session (action start, the user's request verbatim), call next, and ask what it returns in one AskUserQuestion call.`;
+  return sendBackText(root, turn, "stop");
 }
 
 async function writeState(root: string, input: HookInput, state: SessionState): Promise<void> {
@@ -1352,7 +1371,7 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
     const source = writes.filter(file => isInsideProject(root, path.resolve(root, file)) && isSourceFile(path.relative(root, path.resolve(root, file)).replace(/\\/g, "/")));
     if (source.length) await noteSpecTurn(root, input, "edited").catch(() => {});
     const reminder = source.length ? await specReminder(root, input).catch(() => undefined) : undefined;
-    return reminder ? context(reminder) : ALLOW;
+    return reminder ? (reminder.sendBack ? deny(reminder.message) : context(reminder.message)) : ALLOW;
   }
   if (effect.kind !== "edit") return ALLOW;
   const targetPath = input.tool_input?.file_path ?? effect.paths[0];
@@ -1360,14 +1379,15 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   const rel = path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, targetPath))).replace(/\\/g, "/");
   if (!isSourceFile(rel)) return ALLOW; // editing docs/config/intelligence is always fine
   await noteSpecTurn(root, input, "edited").catch(() => {});
+  const reminder = await specReminder(root, input).catch(() => undefined);
+  if (reminder?.sendBack) return deny(reminder.message);
   // Per-edit "documentation is stale" notes repeated five lines on every edit and the agent
   // learned to ignore them. Only strict mode (blockStaleEdits) still checks freshness here.
   if (!config.blockStaleEdits) {
-    const reminder = await specReminder(root, input).catch(() => undefined);
-    if (config.editContext === "off") return reminder ? context(reminder) : ALLOW;
+    if (config.editContext === "off") return reminder ? context(reminder.message) : ALLOW;
     const { editContextFor } = await import("./edit-context.js");
     const note = await editContextFor(root, rel, sessionId(input)).catch(() => undefined);
-    const message = [reminder, note].filter(Boolean).join("\n\n");
+    const message = [reminder?.message, note].filter(Boolean).join("\n\n");
     return message ? context(message) : ALLOW;
   }
 
@@ -1851,6 +1871,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         decision = await onPreToolUse(root, input, config, host); break;
       }
       case "post-tool-use": {
+        if (input.tool_name === 'AskUserQuestion') await noteSpecTurn(root, input, "asked").catch(() => {});
         if (input.tool_name === 'AskUserQuestion' && host === 'claude-code') {
           const { recordAskResponse } = await import("../spec/answers.js");
           await recordAskResponse(root, input.session_id, input.tool_input?.questions, input.tool_response, input.tool_input).catch(() => 0);
