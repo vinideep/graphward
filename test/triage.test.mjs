@@ -256,3 +256,13 @@ test('proposals in the body and output changes described against today reach the
   // Advice to file elsewhere is no feature to specify.
   assert.notEqual(lane('I would suggest filing a bug with the upstream project instead'), 'spec');
 });
+
+test('a request that forbids changes is a question, whatever verbs it uses', () => {
+  for (const prompt of [
+    'I want to change the signature of computeFreshness (in src/freshness/index.ts). Before I do, tell me exactly which files would be affected. Do not modify any files.',
+    "Rename readRecords to readVerificationRecords? Don't change anything yet, just list the callers.",
+    'Before we change the retry policy, list every caller of withRetry in src/.',
+  ]) assert.equal(triageRequest(prompt).lane, 'answer', prompt);
+  // Saying what must not change is not forbidding the change itself.
+  assert.notEqual(triageRequest('Add a --json flag to gw status. Do not change the existing text output.').lane, 'answer');
+});
