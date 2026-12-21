@@ -129,6 +129,8 @@ export interface HookConfig {
   promptContext?: "auto" | "off";
   /** With stopVerify "auto": start Stop's affected tests in the background once edits go quiet. Default "auto". */
   earlyVerify?: "auto" | "off";
+  /** After an edit that removes a function or changes its parameters, list the callers not yet updated. Default "auto". */
+  callerCheck?: "auto" | "off";
   /** Before the first edit of a source file in a session, name its importers and covering tests. Default "auto". */
   editContext?: "auto" | "off";
   /** Token budget for that pack (default 1 200). */
@@ -872,6 +874,8 @@ interface SessionState {
   specPending?: { at: string; lane: string; asked?: boolean; request?: string };
   /** The latest prompt's spec/clarify triage for the whole turn: whether a source edit or a question followed, and whether Stop already sent the agent back. */
   specTurn?: { at: string; lane: string; request?: string; edited?: boolean; asked?: boolean; sentBack?: boolean };
+  /** Per edited file: digest of the last stale-callers note, so an unchanged finding is not repeated. */
+  callerNotes?: Record<string, string>;
   /** The agent's own passing test runs this session (latest last), each bound to the bytes it saw. */
   observedRuns?: import("../verify/observed-run.js").ObservedRun[];
 }
@@ -1015,6 +1019,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
       specPending: parsed.specPending && typeof parsed.specPending.at === "string" ? parsed.specPending : undefined,
       specTurn: parsed.specTurn && typeof parsed.specTurn.at === "string" ? parsed.specTurn : undefined,
+      callerNotes: parsed.callerNotes && typeof parsed.callerNotes === "object" ? parsed.callerNotes : undefined,
       observedRuns: Array.isArray(parsed.observedRuns) ? parsed.observedRuns.filter(run => run && typeof run.command === "string" && run.hashes && typeof run.hashes === "object") : undefined,
     };
   } catch {
@@ -1452,8 +1457,25 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
   // Start the affected tests once the edits go quiet, so Stop usually finds them done.
   if (/^(Edit|Write|NotebookEdit|MultiEdit)$/.test(tool) && state.changedFiles.length) await startEarlyVerify(root).catch(() => {});
 
+  // An edit that removed a function or changed its parameters: list the callers it left behind.
+  let note: string | undefined;
+  const edited = /^(Edit|Write|NotebookEdit|MultiEdit)$/.test(tool) && input.tool_input?.file_path ? path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, input.tool_input.file_path))).replace(/\\/g, "/") : undefined;
+  if (edited && /\.(?:[cm]?[jt]sx?|py)$/.test(edited) && isSourceFile(edited) && (await loadHookConfig(root)).callerCheck !== "off") {
+    const found = await (async () => {
+      const { staleCallSites } = await import("./signature-guard.js");
+      const { loadGraph } = await import("./edit-context.js");
+      return staleCallSites(root, edited, await loadGraph(root) as never);
+    })().catch(() => undefined);
+    const key = found ? digest(found) : "";
+    if ((state.callerNotes?.[edited] ?? "") !== key) {
+      state.callerNotes = { ...(state.callerNotes ?? {}), [edited]: key };
+      dirty = true;
+      note = found;
+    }
+  }
+
   if (dirty) await writeState(root, input, state).catch(() => {});
-  return ALLOW; // tracking is invisible
+  return note ? context(note) : ALLOW; // tracking is otherwise invisible
 }
 
 /**
