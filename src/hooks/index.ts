@@ -27,7 +27,7 @@ import { withLock } from "../manifest/lock.js";
 import type ts from "typescript";
 import { createRequire } from "node:module";
 
-export type HookEvent = "session-start" | "user-prompt-submit" | "pre-tool-use" | "post-tool-use" | "stop";
+export type HookEvent = "session-start" | "user-prompt-submit" | "pre-tool-use" | "post-tool-use" | "stop" | "subagent-start";
 
 export const HOOK_EVENTS: readonly HookEvent[] = [
   "session-start",
@@ -35,6 +35,7 @@ export const HOOK_EVENTS: readonly HookEvent[] = [
   "pre-tool-use",
   "post-tool-use",
   "stop",
+  "subagent-start",
 ];
 
 export function isHookEvent(value: string): value is HookEvent {
@@ -129,6 +130,8 @@ export interface HookConfig {
   promptContext?: "auto" | "off";
   /** With stopVerify "auto": start Stop's affected tests in the background once edits go quiet. Default "auto". */
   earlyVerify?: "auto" | "off";
+  /** With promptContext "auto": give each sub-agent the context pack for its own task (SubagentStart). Default "auto". */
+  subagentContext?: "auto" | "off";
   /** After an edit that removes a function or changes its parameters, list the callers not yet updated. Default "auto". */
   callerCheck?: "auto" | "off";
   /** Before the first edit of a source file in a session, name its importers and covering tests. Default "auto". */
@@ -205,6 +208,8 @@ export function claudeCodeHookSettings(): string {
         PostToolUse: [
           { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|AskUserQuestion|ExitPlanMode|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("post-tool-use") }] },
         ],
+        // A sub-agent starts without the prompt's context pack; this gives it one for its own task.
+        SubagentStart: [{ hooks: [{ type: "command", command: hookCommand("subagent-start") }] }],
         // In-hook affected verification (hooks.stopVerify = "auto") needs more than the 60 s default.
         Stop: [{ hooks: [{ type: "command", command: hookCommand("stop"), timeout: STOP_HOOK_TIMEOUT_SECONDS }] }],
       },
@@ -874,6 +879,8 @@ interface SessionState {
   specPending?: { at: string; lane: string; asked?: boolean; request?: string };
   /** The latest prompt's spec/clarify triage for the whole turn: whether a source edit or a question followed, and whether Stop already sent the agent back. */
   specTurn?: { at: string; lane: string; request?: string; edited?: boolean; asked?: boolean; sentBack?: boolean };
+  /** Sub-agent tasks seen in PreToolUse (Task/Agent) and not yet started, oldest first. */
+  subagentTasks?: Array<{ type?: string; prompt: string; at: string }>;
   /** Per edited file: digest of the last stale-callers note, so an unchanged finding is not repeated. */
   callerNotes?: Record<string, string>;
   /** The agent's own passing test runs this session (latest last), each bound to the bytes it saw. */
@@ -1020,6 +1027,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       specPending: parsed.specPending && typeof parsed.specPending.at === "string" ? parsed.specPending : undefined,
       specTurn: parsed.specTurn && typeof parsed.specTurn.at === "string" ? parsed.specTurn : undefined,
       callerNotes: parsed.callerNotes && typeof parsed.callerNotes === "object" ? parsed.callerNotes : undefined,
+      subagentTasks: Array.isArray(parsed.subagentTasks) ? parsed.subagentTasks.filter(task => task && typeof task.prompt === "string") : undefined,
       observedRuns: Array.isArray(parsed.observedRuns) ? parsed.observedRuns.filter(run => run && typeof run.command === "string" && run.hashes && typeof run.hashes === "object") : undefined,
     };
   } catch {
@@ -1254,7 +1262,7 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
   }
 
   // Claude Code and Codex share this contract.
-  const hookEventName = { "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit", "pre-tool-use": "PreToolUse", "post-tool-use": "PostToolUse", stop: "Stop" }[event];
+  const hookEventName = { "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit", "pre-tool-use": "PreToolUse", "post-tool-use": "PostToolUse", stop: "Stop", "subagent-start": "SubagentStart" }[event];
   switch (decision.kind) {
     case "context":
       return {
@@ -1574,6 +1582,35 @@ export async function runEarlyVerify(root: string, quietMs = EARLY_QUIET_MS): Pr
   });
   if (record.verdict === "pass" && depth < fullDepth) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? []).catch(() => {});
   return "ran";
+}
+
+/** Remembers a sub-agent's task until its SubagentStart event, which carries only the agent type. */
+async function noteSubagentTask(root: string, input: HookInput): Promise<void> {
+  const state = await readState(root, input);
+  const type = typeof input.tool_input?.subagent_type === "string" ? input.tool_input.subagent_type : undefined;
+  const task = { ...(type ? { type } : {}), prompt: String(input.tool_input?.prompt).slice(0, 4000), at: new Date().toISOString() };
+  // Ten minutes is far longer than the gap between a Task call and its sub-agent's start.
+  const recent = (state.subagentTasks ?? []).filter(item => Date.now() - Date.parse(item.at) < 10 * 60_000);
+  await writeState(root, input, { ...state, subagentTasks: [...recent, task].slice(-8) });
+}
+
+/**
+ * SubagentStart: the sub-agent gets the context pack for its own task, as the main agent got one
+ * for the user's prompt. Explore and general-purpose sub-agents otherwise search from nothing, and
+ * stronger models hand them more of the work. The task text comes from the Task/Agent call that
+ * started it: the oldest pending one of the same agent type, else the oldest pending one.
+ */
+async function onSubagentStart(root: string, input: HookInput, config: HookConfig): Promise<HookDecision> {
+  if (config.promptContext !== "auto" || config.subagentContext === "off") return ALLOW;
+  const state = await readState(root, input);
+  const pending = state.subagentTasks ?? [];
+  if (!pending.length) return ALLOW;
+  const type = typeof input.agent_type === "string" ? input.agent_type : undefined;
+  const index = Math.max(0, pending.findIndex(task => type !== undefined && task.type === type));
+  const [task] = pending.splice(index, 1);
+  await writeState(root, input, { ...state, subagentTasks: pending }).catch(() => {});
+  const pack = await promptContextFor(root, task.prompt, config);
+  return pack ? context(pack.text.replace(/^GraphWard context for this request/, "GraphWard context for your task")) : ALLOW;
 }
 
 /** Context pack for a prompt, or undefined when not wanted, empty, failing or too slow. Never throws. */
@@ -2008,8 +2045,10 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             await writeState(root, input, { ...state, observedPrompt: promptDigest });
           }
         }
+        if ((input.tool_name === "Task" || input.tool_name === "Agent") && typeof input.tool_input?.prompt === "string") await noteSubagentTask(root, input).catch(() => {});
         decision = await onPreToolUse(root, input, config, host); break;
       }
+      case "subagent-start": decision = await onSubagentStart(root, input, config); break;
       case "post-tool-use": {
         if (input.tool_name === 'AskUserQuestion') await noteSpecTurn(root, input, "asked").catch(() => {});
         if (input.tool_name === 'AskUserQuestion' && host === 'claude-code') {
