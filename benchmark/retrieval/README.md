@@ -44,6 +44,24 @@ Tune ranking changes on the tune half only, and judge them on the held-out half.
 
 ## Results
 
-| Version | Tune recall | Tune hit@1 | Tune any hit | Tune MRR |
-|---|---|---|---|---|
-| 2026-12-21, before graph ranking (`d0cca9f`) | 57% | 49% | 82% | 0.62 |
+| Version | Split | Recall | Hit@1 | Any hit | Precision | MRR |
+|---|---|---|---|---|---|---|
+| 2026-12-21, before graph ranking (`d0cca9f`) | tune | 57% | 49% | 82% | 28% | 0.62 |
+| | held-out | 62% | 50% | 78% | 20% | 0.60 |
+| Tests after source, graph ranking at 0.35 | tune | 63% | 57% | 84% | 32% | 0.67 |
+| | held-out | 65% | 44% | 83% | 23% | 0.60 |
+
+The held-out half has only 18 items: the hit@1 drop is one item. The held-out baseline was seen once, when the benchmark was first run; ranking was tuned on the tune half only.
+
+Ranking variants on the tune half (`GW_RANK_TESTS_LAST`, `GW_RANK_GRAPH` override the defaults):
+
+| Tests last | Graph weight | Recall | Hit@1 | Any hit | Precision |
+|---|---|---|---|---|---|
+| no | 0 | 57% | 49% | 82% | 27% |
+| yes | 0 | 60% | 57% | 82% | 29% |
+| yes | 0.2 | 61% | 57% | 82% | 32% |
+| **yes** | **0.35** | **63%** | **57%** | **84%** | **32%** |
+| yes | 0.5 | 62% | 57% | 84% | 33% |
+| yes | 0.7 | 61% | 57% | 84% | 33% |
+
+Also tried: adding the graph's 2–4 best files that search missed gave no gain and cost 35–70 ms per prompt.

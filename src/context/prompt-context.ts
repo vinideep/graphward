@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { nativeScopedSearch, searchCodeContext } from "../providers/cce.js";
 import { requestIntent } from "../routing/catalog.js";
+import { personalisedRank } from "./graph-rank.js";
 
 /**
  * Compact, budgeted context for a prompt (hooks.promptContext = "auto"). The benchmark showed
@@ -116,6 +117,36 @@ async function pinnedSpans(root: string, prompt: string, query: string, graph: G
   return pinned;
 }
 
+const knob = (name: string, fallback: number) => { const value = Number(process.env[name]); return Number.isFinite(value) && process.env[name] !== undefined && process.env[name] !== "" ? value : fallback; };
+
+/**
+ * Orders word-matched spans for the pack. Tests come after source: the pack lists the tests that
+ * import its files on their own line, and test files quoting the request's words crowded source
+ * out of the pointers. Then a personalised PageRank over the file graph, seeded by the named files
+ * and the word matches, lifts spans in files connected to the seeds above files that only share
+ * words. Tuned on the retrieval benchmark's tune half (benchmark/retrieval): weight 0.35 and tests
+ * last took recall from 57% to 63% and hit@1 from 49% to 57%. Adding the graph's best files that
+ * search missed gained nothing and cost 35–70 ms, so it is not done.
+ * GW_RANK_GRAPH and GW_RANK_TESTS_LAST override the two settings for benchmark runs.
+ */
+function rankCandidates(candidates: Span[], pinned: Span[], graph: GraphFile | undefined): Span[] {
+  const testsLast = knob("GW_RANK_TESTS_LAST", 1) > 0;
+  const weight = knob("GW_RANK_GRAPH", 0.35);
+  const lexical = new Map<Span, number>(candidates.map((chunk, index) => [chunk, 1 / (index + 1)]));
+  let order = [...candidates];
+  if (graph && weight > 0) {
+    const seeds = new Map<string, number>();
+    for (const span of pinned) seeds.set(span.path, (seeds.get(span.path) ?? 0) + 2);
+    for (const [index, chunk] of candidates.entries()) if (!TEST_PATH.test(chunk.path)) seeds.set(chunk.path, Math.max(seeds.get(chunk.path) ?? 0, 1 / (index + 1)));
+    const rank = personalisedRank(graph, seeds, { isExcluded: file => TEST_PATH.test(file) });
+    const top = Math.max(...rank.values(), 0) || 1;
+    const score = (chunk: Span) => (1 - weight) * (lexical.get(chunk) ?? 0) + weight * ((rank.get(chunk.path) ?? 0) / top);
+    order = order.map((chunk, index) => ({ chunk, index, value: score(chunk) })).sort((a, b) => b.value - a.value || a.index - b.index).map(item => item.chunk);
+  }
+  if (testsLast) order = [...order.filter(chunk => !TEST_PATH.test(chunk.path)), ...order.filter(chunk => TEST_PATH.test(chunk.path))];
+  return order;
+}
+
 export async function buildPromptContext(root: string, prompt: string, options: { budgetTokens?: number; topK?: number; signal?: AbortSignal; cceDeadlineMs?: number; nativeOnly?: boolean } = {}): Promise<PromptContext | undefined> {
   const started = Date.now();
   const budget = Math.max(200, options.budgetTokens ?? 1200);
@@ -130,13 +161,14 @@ export async function buildPromptContext(root: string, prompt: string, options: 
   let pinned: Span[];
   try {
     [retrieval, pinned] = await Promise.all([
-      searchCodeContext(root, query, [], { topK: options.topK ?? 6, signal: cceController.signal, nativeOnly: options.nativeOnly }),
+      searchCodeContext(root, query, [], { topK: (options.topK ?? 6) * 2, signal: cceController.signal, nativeOnly: options.nativeOnly }),
       pinnedSpans(root, prompt, query, graph).catch(() => [] as Span[]),
     ]);
   } finally { clearTimeout(deadline); options.signal?.removeEventListener("abort", forward); }
   if (options.signal?.aborted) return undefined;
   const overlaps = (chunk: Span) => pinned.some(span => span.path === chunk.path && chunk.startLine <= span.endLine && span.startLine <= chunk.endLine);
-  const chunks: Span[] = [...pinned, ...retrieval.chunks.filter(chunk => !overlaps(chunk)).slice(0, Math.max(3, (options.topK ?? 6) - pinned.length))];
+  const ranked = rankCandidates(retrieval.chunks.filter(chunk => !overlaps(chunk)), pinned, graph);
+  const chunks: Span[] = [...pinned, ...ranked.slice(0, Math.max(3, (options.topK ?? 6) - pinned.length))];
   if (!chunks.length) return undefined;
   const files = [...new Set(chunks.map(chunk => chunk.path))];
   const words = [...new Set((query.toLowerCase().match(/[a-z][a-z0-9_]{3,}/g) ?? []).map(word => word.slice(0, 6)))].filter(word => !/^(?:the|this|that|with|from|when|what|make|should|print|fix|add)/.test(word));
