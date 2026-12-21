@@ -127,6 +127,8 @@ export interface HookConfig {
    * (file:line pointers, tests, direct importers) to real requests. Unset/"off" adds nothing.
    */
   promptContext?: "auto" | "off";
+  /** With stopVerify "auto": start Stop's affected tests in the background once edits go quiet. Default "auto". */
+  earlyVerify?: "auto" | "off";
   /** Before the first edit of a source file in a session, name its importers and covering tests. Default "auto". */
   editContext?: "auto" | "off";
   /** Token budget for that pack (default 1 200). */
@@ -848,7 +850,7 @@ export function isSourceFile(relPath: string): boolean {
  * gate used exactly this pattern and was satisfied by `rm -rf build`.
  */
 const VALIDATION_PATTERN =
-  /\b(jest|vitest|mocha|pytest|tox|nox|unittest|eslint|ruff|flake8|pylint|tsc|typecheck|type-check|mypy|pyright|cargo\s+(test|check|clippy)|go\s+(test|vet)|gradle|mvn|rspec|phpunit|dotnet\s+test|npm\s+(test|run\s+\S+)|pnpm\s+\S+|yarn\s+\S+)\b/i;
+  /\b(node\s+--test|deno\s+test|bun\s+test|jest|vitest|mocha|pytest|tox|nox|unittest|eslint|ruff|flake8|pylint|tsc|typecheck|type-check|mypy|pyright|cargo\s+(test|check|clippy)|go\s+(test|vet)|gradle|mvn|rspec|phpunit|dotnet\s+test|npm\s+(test|run\s+\S+)|pnpm\s+\S+|yarn\s+\S+)\b/i;
 
 export function looksLikeValidationCommand(command: string): boolean {
   return VALIDATION_PATTERN.test(command);
@@ -870,6 +872,8 @@ interface SessionState {
   specPending?: { at: string; lane: string; asked?: boolean; request?: string };
   /** The latest prompt's spec/clarify triage for the whole turn: whether a source edit or a question followed, and whether Stop already sent the agent back. */
   specTurn?: { at: string; lane: string; request?: string; edited?: boolean; asked?: boolean; sentBack?: boolean };
+  /** The agent's own passing test runs this session (latest last), each bound to the bytes it saw. */
+  observedRuns?: import("../verify/observed-run.js").ObservedRun[];
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
@@ -1011,6 +1015,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
       specPending: parsed.specPending && typeof parsed.specPending.at === "string" ? parsed.specPending : undefined,
       specTurn: parsed.specTurn && typeof parsed.specTurn.at === "string" ? parsed.specTurn : undefined,
+      observedRuns: Array.isArray(parsed.observedRuns) ? parsed.observedRuns.filter(run => run && typeof run.command === "string" && run.hashes && typeof run.hashes === "object") : undefined,
     };
   } catch {
     return { changedFiles: [], validationCommands: [] };
@@ -1440,11 +1445,113 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
         state.validationCommands.push(trimmed);
         dirty = true;
       }
+      const observed = await observePassingRun(root, command, input.tool_response, state).catch(() => undefined);
+      if (observed) { state.observedRuns = [...(state.observedRuns ?? []), observed].slice(-5); dirty = true; }
     }
   }
+  // Start the affected tests once the edits go quiet, so Stop usually finds them done.
+  if (/^(Edit|Write|NotebookEdit|MultiEdit)$/.test(tool) && state.changedFiles.length) await startEarlyVerify(root).catch(() => {});
 
   if (dirty) await writeState(root, input, state).catch(() => {});
   return ALLOW; // tracking is invisible
+}
+
+/**
+ * The agent's own test run, when the host shows it passed: bound to the changed source files' bytes
+ * at that moment. Stop reuses it instead of running the same tests again (see verify/observed-run.ts).
+ */
+async function observePassingRun(root: string, command: string, response: unknown, state: SessionState): Promise<import("../verify/observed-run.js").ObservedRun | undefined> {
+  const observed = await import("../verify/observed-run.js");
+  if (!observed.responseSucceeded(response) || !observed.testSummaryPassed(observed.responseText(response))) return undefined;
+  const verify = await import("../verify/index.js");
+  const files = (await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : state.changedFiles).filter(isSourceFile);
+  return { command: command.slice(0, 2000), hashes: await verify.hashFiles(root, files), at: new Date().toISOString() };
+}
+
+/** Test depths and time budget the Stop hook verifies with; the early run uses the same. */
+export function stopRunSettings(config: HookConfig): { fullDepth: number; directDepth: number; budget: number } {
+  const fullDepth = typeof config.affectedTestDepth === "number" ? config.affectedTestDepth : 2;
+  const directDepth = Math.min(fullDepth, typeof config.stopTestDepth === "number" && config.stopTestDepth >= 1 ? config.stopTestDepth : 1);
+  const budget = typeof config.stopVerifyTimeoutMs === "number" && config.stopVerifyTimeoutMs > 0 ? config.stopVerifyTimeoutMs : DEFAULT_STOP_VERIFY_MS;
+  return { fullDepth, directDepth, budget };
+}
+
+/** What Stop would run for `candidates`: direct tests first, the whole selection when a file has none. */
+export async function stopPlan(root: string, candidates: string[], config: HookConfig): Promise<{ plan: import("../verify/index.js").AffectedRunPlan; depth: number; required: string[]; changed: string[] }> {
+  const verify = await import("../verify/index.js");
+  const { fullDepth, directDepth } = stopRunSettings(config);
+  const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
+  const changed = await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
+  let depth = directDepth;
+  let plan = await verify.planAffectedRun(root, required, changed, depth);
+  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await verify.planAffectedRun(root, required, changed, depth); }
+  return { plan, depth, required, changed };
+}
+
+/** Whether one of the agent's passing runs this session covers what Stop would run, on today's bytes. */
+async function observedRunCovers(root: string, state: SessionState, candidates: string[], config: HookConfig): Promise<boolean> {
+  const runs = [...(state.observedRuns ?? [])].reverse();
+  if (!runs.length) return false;
+  const verify = await import("../verify/index.js");
+  const current = await verify.hashFiles(root, candidates);
+  const fresh = runs.filter(run => candidates.every(file => run.hashes[file] === current[file]));
+  if (!fresh.length) return false;
+  const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
+  if (!plan.ok) return false;
+  const { commandCovers } = await import("../verify/observed-run.js");
+  const covers = fresh.some(run => commandCovers(root, run.command, { commands: plan.commands, tests: plan.selection.tests, replacements: plan.selection.replacements }, required, verify.isLintCommand));
+  if (covers && depth < stopRunSettings(config).fullDepth) await startWiderRun(root, required, changed, stopRunSettings(config).fullDepth, plan.selection.tests).catch(() => {});
+  return covers;
+}
+
+const EARLY_DISABLED = () => process.env.GRAPHWARD_NO_BACKGROUND_VERIFY === "1" || (!!process.env.NODE_TEST_CONTEXT && process.env.GRAPHWARD_BACKGROUND_VERIFY !== "1");
+
+/**
+ * After an edit, a detached `gw verify` (origin "early") waits until the edits go quiet and then runs
+ * exactly what Stop would. Every edit starts one; all but the last find newer bytes and exit.
+ */
+async function startEarlyVerify(root: string): Promise<void> {
+  if (EARLY_DISABLED()) return;
+  const config = await loadHookConfig(root);
+  if (config.stopVerify !== "auto" || config.verifyScope !== "affected" || config.earlyVerify === "off" || !config.requireValidationOnStop) return;
+  const verify = await import("../verify/index.js");
+  const invocation = resolveRuntimeInvocation();
+  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, [verify.VERIFY_ORIGIN_ENV]: "early" } });
+  child.on("error", () => {});
+  child.unref();
+}
+
+/** How long an early run waits for the edits to stop before it starts. */
+export const EARLY_QUIET_MS = 4_000;
+
+/**
+ * The early run itself (`gw verify` with GRAPHWARD_VERIFY_ORIGIN=early). Waits for quiet, steps aside
+ * for a live run, and skips bytes a passing record already covers.
+ */
+export async function runEarlyVerify(root: string, quietMs = EARLY_QUIET_MS): Promise<"ran" | "superseded" | "covered" | "unplanned" | "off"> {
+  const config = await loadHookConfig(root);
+  if (config.stopVerify !== "auto" || config.verifyScope !== "affected" || config.earlyVerify === "off") return "off";
+  const verify = await import("../verify/index.js");
+  const sources = async () => (await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : []).filter(isSourceFile);
+  const before = await verify.hashFiles(root, await sources());
+  await new Promise(resolve => setTimeout(resolve, quietMs));
+  const files = await sources();
+  if (JSON.stringify(await verify.hashFiles(root, files)) !== JSON.stringify(before)) return "superseded";
+  // One run at a time: a live run on these bytes decides them; a newer edit's run will follow.
+  if (await verify.runningVerification(root)) return "superseded";
+  const trivial = await (await import("../verify/trivial-change.js")).commentOnlyChanges(root, files);
+  const candidates = files.filter(file => !trivial.has(file));
+  if (!candidates.length || (await verify.coverageFor(root, candidates)).covered) return "covered";
+  const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
+  if (!plan.ok) return "unplanned";
+  const { budget, fullDepth } = stopRunSettings(config);
+  const { record } = await verify.runVerification(root, {
+    commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
+    affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
+    timeoutMs: budget, budgetMs: budget, affectedDepth: depth, origin: "early",
+  });
+  if (record.verdict === "pass" && depth < fullDepth) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? []).catch(() => {});
+  return "ran";
 }
 
 /** Context pack for a prompt, or undefined when not wanted, empty, failing or too slow. Never throws. */
@@ -1527,15 +1634,10 @@ async function unreportedBackgroundFailure(root: string, files: string[]): Promi
 
 async function verifyAtStop(root: string, candidates: string[], config: HookConfig): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string }> {
   const verify = await import("../verify/index.js");
-  const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
-  const changed = await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
-  const fullDepth = typeof config.affectedTestDepth === "number" ? config.affectedTestDepth : 2;
-  const directDepth = Math.min(fullDepth, typeof config.stopTestDepth === "number" && config.stopTestDepth >= 1 ? config.stopTestDepth : 1);
   // Direct tests first: they catch a broken module in seconds. A file only tested through another
   // module has no direct test, so the whole selection runs at Stop as before.
-  let depth = directDepth;
-  let plan = await verify.planAffectedRun(root, required, changed, depth);
-  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await verify.planAffectedRun(root, required, changed, depth); }
+  const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
+  const { fullDepth, budget } = stopRunSettings(config);
   if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.` };
   const failure = (record: import("../verify/index.js").VerificationRecord, cached: boolean) => {
     const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
@@ -1547,7 +1649,6 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
       "Fix the failure, then finish again: the Stop hook re-runs the affected tests itself. You do not need to run the test suite or `gw verify`.",
     ].filter(Boolean).join("\n");
   };
-  const budget = typeof config.stopVerifyTimeoutMs === "number" && config.stopVerifyTimeoutMs > 0 ? config.stopVerifyTimeoutMs : DEFAULT_STOP_VERIFY_MS;
   // A run that timed out or saw files change says nothing about the code: it is "not verified",
   // never a failure, whether it just ran or is reused below.
   const inconclusive = (record: import("../verify/index.js").VerificationRecord): string | undefined => {
@@ -1650,8 +1751,23 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   const verify = await import("../verify/index.js");
   // A verify on exactly these bytes is already running. Blocking cannot make it finish sooner; a
   // later Stop is judged by the record it writes. This ends the turn, it does not verify it.
-  const running = await verify.runningVerification(root);
-  const editedSince = running ? await verify.differingFiles(root, candidates, running.files) : [];
+  let running = await verify.runningVerification(root);
+  let editedSince = running ? await verify.differingFiles(root, candidates, running.files) : [];
+  // An early run (started when the edits went quiet) on these bytes is Stop's own run started
+  // sooner: wait for it within the Stop budget and use its record. One on older bytes is stopped.
+  if (running?.origin === "early") {
+    if (!editedSince.length) {
+      const until = Date.now() + stopRunSettings(config).budget;
+      while (Date.now() < until && (await verify.runningVerification(root))?.token === running.token) await new Promise(resolve => setTimeout(resolve, 250));
+    } else {
+      try { process.kill(running.pid, "SIGTERM"); } catch { /* already gone */ }
+      const until = Date.now() + 5_000;
+      while (Date.now() < until && (await verify.runningVerification(root))?.token === running.token) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if ((await coverageFor(root, candidates)).covered) return ALLOW;
+    running = await verify.runningVerification(root);
+    editedSince = running ? await verify.differingFiles(root, candidates, running.files) : [];
+  }
   if (running && !editedSince.length) {
     const minutes = Math.max(0, Math.round((Date.now() - Date.parse(running.startedAt)) / 60_000));
     return notice(`GraphWard: not verified yet. A verification of this change is still running (${minutes} min, process ${running.pid}); its result decides whether the change is verified.`);
@@ -1672,6 +1788,8 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   // Only hosts whose rendered Stop timeout exceeds the in-hook budget. On Antigravity this matters
   // most: it moves a long `gw verify` to the background and the agent polls it on every turn.
   if (config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host)) {
+    // The agent already ran these tests on these bytes and the host saw them pass.
+    if (await observedRunCovers(root, state, candidates, config).catch(() => false)) return ALLOW;
     const auto = await verifyAtStop(root, candidates, config);
     if (auto.kind === "pass") return ALLOW;
     if (auto.kind === "fail") return blockOnce(auto.message);
