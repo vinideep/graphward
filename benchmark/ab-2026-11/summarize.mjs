@@ -5,10 +5,12 @@ import path from "node:path";
 
 const [scratch, outJson] = process.argv.slice(2);
 const dir = path.join(scratch, "results");
+const KNOWN = ["baseline", "graphward", "graphward-nohooks", "graphward-nopack"];
+// Known arms first, then any competitor arms (cmp-<name>) found in the results.
 const recs = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(path.join(dir, f), "utf8")));
+const ARMS = [...KNOWN, ...[...new Set(recs.map((r) => r.arm))].filter((a) => !KNOWN.includes(a)).sort()];
 const tokens = (u) => (u ? (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.output_tokens || 0) : 0);
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
-const ARMS = ["baseline", "graphward", "graphward-nohooks"];
 const tasks = [...new Set(recs.map((r) => r.task))].sort();
 
 const row = (rs) => ({

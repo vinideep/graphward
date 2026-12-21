@@ -1,0 +1,35 @@
+{
+  "_readme": "Competitor arms for the A/B and spec harnesses. Copy to competitors.json (or point AB_COMPETITORS at a copy), check each entry against the tool's current README, then run an arm named cmp-<key>, e.g. AB_ARMS=baseline,graphward,cmp-serena. '{dir}' becomes the run's project path. Keep secrets as ${VAR}: Claude Code expands them from your environment. 'setup' runs before the agent starts and is timed separately (competitorSetupMs). Keys starting with '_' are ignored.",
+  "claude-context": {
+    "_source": "https://github.com/zilliztech/claude-context (hybrid BM25 + vector search; needs an embedding key and a Milvus or Zilliz Cloud store)",
+    "mcpServers": {
+      "claude-context": {
+        "command": "npx",
+        "args": ["-y", "@zilliz/claude-context-mcp@latest"],
+        "env": { "OPENAI_API_KEY": "${OPENAI_API_KEY}", "MILVUS_ADDRESS": "${MILVUS_ADDRESS}", "MILVUS_TOKEN": "${MILVUS_TOKEN}" }
+      }
+    },
+    "claudeMd": "Before searching the code, index this codebase at {dir} with the claude-context index_codebase tool if it is not indexed yet, then use search_code.\n"
+  },
+  "serena": {
+    "_source": "https://github.com/oraios/serena (language-server symbol tools)",
+    "mcpServers": {
+      "serena": {
+        "command": "uvx",
+        "args": ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server", "--context", "ide-assistant", "--project", "{dir}"]
+      }
+    },
+    "setup": ["uvx --from git+https://github.com/oraios/serena serena project index {dir}"]
+  },
+  "codebase-memory": {
+    "_source": "https://github.com/DeusData/codebase-memory-mcp (tree-sitter graph in SQLite; install the binary first)",
+    "mcpServers": {
+      "codebase-memory": { "command": "codebase-memory-mcp", "args": [] }
+    },
+    "claudeMd": "Index this repository ({dir}) with the codebase-memory index_repository tool before exploring it.\n"
+  },
+  "lsp-typescript": {
+    "_source": "https://code.claude.com/docs/en/plugins/code-intelligence (official LSP plugin; the language server binary must be on PATH and the plugin installed once with /plugin)",
+    "settings": { "enabledPlugins": { "typescript-lsp@claude-plugins-official": true } }
+  }
+}

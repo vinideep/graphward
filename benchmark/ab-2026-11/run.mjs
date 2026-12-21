@@ -3,7 +3,8 @@
 //   node run.mjs prepare <scratchDir>                 # snapshot HEAD + build once
 //   node run.mjs one <scratchDir> <arm> <task> <rep>  # one headless run + grade
 // Arms: baseline (no GraphWard files, no MCP), graphward (full install: CLAUDE.md, skills,
-// hooks, MCP), graphward-nohooks (same minus Claude Code hooks).
+// hooks, MCP), graphward-nohooks (same minus Claude Code hooks), cmp-<name> (plain Claude Code plus
+// another context tool, defined in the AB_COMPETITORS file; see competitors.example.json).
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync, spawn } from "node:child_process";
 import path from "node:path";
@@ -78,8 +79,59 @@ export function prepare(scratch) {
   console.log("prepared", base);
 }
 
+/**
+ * A competitor arm: plain Claude Code (no GraphWard files) plus another tool, as its own docs set it
+ * up. Entries live in the JSON file AB_COMPETITORS names (competitors.example.json shows the shape):
+ *   mcpServers  written to .mcp.json; "{dir}" becomes the run's project path. Keep secrets as
+ *               "${VAR}": Claude Code expands them from the environment, so none reach the disk.
+ *   setup       shell commands run in the project before the agent starts (an index build); their
+ *               time is recorded as competitorSetupMs, apart from the agent's wall time.
+ *   settings    merged into .claude/settings.json (plugins such as the LSP ones, enabledPlugins).
+ *   claudeMd    written to CLAUDE.md, when the tool's setup asks for instructions there.
+ */
+export function competitor(arm) {
+  const name = arm.slice("cmp-".length);
+  const file = process.env.AB_COMPETITORS || path.join(path.dirname(fileURLToPath(import.meta.url)), "competitors.json");
+  if (!existsSync(file)) throw new Error(`arm ${arm}: no competitor file at ${file} (set AB_COMPETITORS; see competitors.example.json)`);
+  const entry = JSON.parse(readFileSync(file, "utf8"))[name];
+  if (!entry) throw new Error(`arm ${arm}: no entry "${name}" in ${file}`);
+  return entry;
+}
+
+const fill = (value, dir) => typeof value === "string" ? value.split("{dir}").join(dir) : Array.isArray(value) ? value.map(item => fill(item, dir)) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fill(item, dir)])) : value;
+
+function applyCompetitor(dir, arm) {
+  const entry = competitor(arm);
+  let mcpPath = null;
+  if (entry.mcpServers && Object.keys(entry.mcpServers).length) {
+    mcpPath = path.join(dir, ".mcp.json");
+    writeFileSync(mcpPath, JSON.stringify({ mcpServers: fill(entry.mcpServers, dir) }, null, 2));
+  }
+  if (entry.settings) {
+    const sp = path.join(dir, ".claude/settings.json");
+    mkdirSync(path.dirname(sp), { recursive: true });
+    const current = existsSync(sp) ? JSON.parse(readFileSync(sp, "utf8")) : {};
+    writeFileSync(sp, JSON.stringify({ ...current, ...fill(entry.settings, dir) }, null, 2));
+  }
+  if (entry.claudeMd) writeFileSync(path.join(dir, "CLAUDE.md"), fill(entry.claudeMd, dir));
+  return mcpPath;
+}
+
+/** Runs a competitor's setup commands in the project; returns their time in ms. */
+export function competitorSetup(dir, arm) {
+  const started = Date.now();
+  for (const command of competitor(arm).setup ?? []) {
+    const result = spawnSync(fill(command, dir), { cwd: dir, shell: true, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60_000 });
+    if (result.status !== 0) throw new Error(`${arm} setup failed: ${fill(command, dir)}\n${(result.stderr || result.stdout || "").slice(-800)}`);
+  }
+  return Date.now() - started;
+}
+
 export function applyArm(dir, arm) {
-  if (arm === "baseline") { for (const f of GW_FILES) rmSync(path.join(dir, f), { recursive: true, force: true }); return null; }
+  if (arm === "baseline" || arm.startsWith("cmp-")) {
+    for (const f of GW_FILES) rmSync(path.join(dir, f), { recursive: true, force: true });
+    return arm === "baseline" ? null : applyCompetitor(dir, arm);
+  }
   const mcpPath = path.join(dir, ".mcp.json");
   const mcp = JSON.parse(readFileSync(mcpPath, "utf8"));
   // Only GraphWard's server: other entries (an npx package, a CCE server bound to the original
@@ -147,13 +199,16 @@ async function one(scratch, arm, taskId, rep) {
   const reuse = process.env.AB_FIXED_DIR || process.env.AB_REUSE_INDEX;
   const cacheRoot = process.env.AB_CACHE_DIR || scratch;
   const cceCache = path.join(cacheRoot, "cce-cache");
-  if (reuse && arm !== "baseline" && existsSync(cceCache)) cpSync(cceCache, path.join(dir, ".graphward/providers/cce"), { recursive: true });
+  if (reuse && arm.startsWith("graphward") && existsSync(cceCache)) cpSync(cceCache, path.join(dir, ".graphward/providers/cce"), { recursive: true });
   const graphCache = path.join(cacheRoot, "graph-cache");
-  if (reuse && arm !== "baseline" && existsSync(graphCache)) cpSync(graphCache, path.join(dir, ".graphward/graph"), { recursive: true });
+  if (reuse && arm.startsWith("graphward") && existsSync(graphCache)) cpSync(graphCache, path.join(dir, ".graphward/graph"), { recursive: true });
   if (task.setup) { task.setup(dir); if (existsSync(path.join(dir, "scripts/build.mjs"))) run(dir, process.execPath, ["scripts/build.mjs"]); }
   run(dir, "git", ["init", "-q"]);
   run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
   run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", "snapshot"]);
+  // After the snapshot commit, so a competitor's index files are not part of the change the
+  // graders and GraphWard's hooks see; they stay untracked, as a user's local index would be.
+  const competitorSetupMs = arm.startsWith("cmp-") ? competitorSetup(dir, arm) : undefined;
 
   // The full GraphWard arm needs session persistence so a simulated user can paste the
   // task-contract approval challenge as a second prompt (what a human does interactively).
@@ -214,6 +269,7 @@ async function one(scratch, arm, taskId, rep) {
   else try { grade = task.grade(dir, result.result || ""); } catch (e) { grade = { pass: false, score: 0, detail: `grader error: ${e.message}` }; }
   const record = {
     id, arm, task: taskId, rep: Number(rep), model: MODEL, exitCode: stream.code, prompts, infra,
+    ...(competitorSetupMs !== undefined ? { competitorSetupMs } : {}),
     subtype: result.subtype ?? null, isError: result.is_error ?? null,
     numTurns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, incomplete: metrics.incomplete,
     durationMs: result.duration_ms ?? null, wallMs, usage: result.usage ?? null,
