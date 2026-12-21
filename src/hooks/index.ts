@@ -1314,9 +1314,13 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   // The stale-document summary cost ~300 ms and several hundred tokens per session, and agents
   // were told to re-verify docs they never needed. It is shown only in strict mode now.
   if (!config.blockStaleEdits) {
-    return existsSync(path.join(root, ".graphward/knowledge-base")) ? ALLOW : context(
-      "GraphWard: no persisted intelligence found. Run `initialize-graphward` to document this codebase so future work reuses it instead of re-exploring.",
-    );
+    if (existsSync(path.join(root, ".graphward/knowledge-base"))) return ALLOW;
+    // Once a day per project: repeated in every session it was ~40 tokens of noise the agent
+    // never acted on (benchmark round 16), and a short session cannot run the initializer anyway.
+    const nudged = path.join(root, ".graphward/.hooks-state/init-nudge");
+    try { if (Date.now() - (await stat(nudged)).mtimeMs < 24 * 3_600_000) return ALLOW; } catch { /* never shown */ }
+    try { await mkdir(path.dirname(nudged), { recursive: true }); await writeFile(nudged, new Date().toISOString()); } catch { /* best effort */ }
+    return context("GraphWard: no persisted intelligence found. Run `initialize-graphward` to document this codebase so future work reuses it instead of re-exploring.");
   }
   const report = await computeFreshness(root, config.freshnessThreshold);
   if (report.scores.length === 0) {
@@ -1418,6 +1422,10 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   // learned to ignore them. Only strict mode (blockStaleEdits) still checks freshness here.
   if (!config.blockStaleEdits) {
     if (config.editContext === "off") return reminder ? context(reminder.message) : ALLOW;
+    // A comment-only edit (a typo fix) cannot break an importer or a test: no edit context.
+    const toolInput = input.tool_input as { old_string?: unknown; new_string?: unknown; replace_all?: unknown; edits?: unknown } | undefined;
+    const proposed = Array.isArray(toolInput?.edits) ? toolInput.edits as Array<{ old_string?: unknown; new_string?: unknown; replace_all?: unknown }> : toolInput && "old_string" in toolInput ? [toolInput] : [];
+    if (proposed.length && await (await import("../verify/trivial-change.js")).proposedEditIsCommentOnly(root, rel, proposed).catch(() => false)) return reminder ? context(reminder.message) : ALLOW;
     const { editContextFor } = await import("./edit-context.js");
     const note = await editContextFor(root, rel, sessionId(input)).catch(() => undefined);
     const message = [reminder?.message, note].filter(Boolean).join("\n\n");
@@ -2014,7 +2022,15 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         const { explicitFeature } = await import("../aidlc/triage.js");
         const featureRequest = explicitFeature(rawPrompt);
         const promptText = featureRequest ?? rawPrompt;
-        const pack = config.promptContext === "auto" && promptText ? await promptContextFor(root, promptText, config) : undefined;
+        // A trivial request names its own target (a file and the text to change), so its pack would be
+        // dropped below anyway: decide that first and skip the search. Triage needs the pack only to
+        // word clarifying questions, which a trivial request never gets.
+        let trivialRequest = false;
+        if (config.promptTriage === "auto" && promptText && !observed.confirmed && featureRequest === undefined) {
+          const { triageRequest } = await import("../aidlc/triage.js");
+          trivialRequest = triageRequest(rawPrompt, []).trivial;
+        }
+        const pack = config.promptContext === "auto" && promptText && !trivialRequest ? await promptContextFor(root, promptText, config) : undefined;
         let guidance: string | undefined;
         let packText = pack?.text;
         if (config.promptTriage === "auto" && promptText && !observed.confirmed) {
