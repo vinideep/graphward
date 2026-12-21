@@ -232,3 +232,27 @@ test('issue titles that state the change reach the spec lane; chat reads and que
     'It would help to know which file defines triageRequest',
   ]) assert.equal(lane(read), 'answer', read);
 });
+
+test('proposals in the body and output changes described against today reach the spec lane; reads do not (TKT-036)', () => {
+  const lane = prompt => triageRequest(prompt, [], { autoApproveConcrete: true, autoApproveAll: true, gateOff: true }).lane;
+  for (const request of [
+    // An output verb in the title, then what the program prints today.
+    'Show the elapsed time in `gw verify`. Currently it prints only PASS or FAIL, so I cannot tell which run was slow.',
+    'Print a summary line at the end of gw sync\n\nRight now the command just exits silently when nothing changed.',
+    'List skipped files in the freshness report. By default the report leaves them out entirely.',
+    // Proposals and needs stated in the body.
+    'Claims export\n\nThe export writes every claim. I suggest adding a filter by status.',
+    'Stale graph warnings take a lot of room in the prompt note. Need some option to hide them.',
+    'Context pack for monorepos\n\nShould we support one pack per workspace package?',
+    'Supporting --json when --quiet is set',
+    'Audit export to CSV would be a very useful addition for reviews.',
+  ]) assert.equal(lane(request), 'spec', request);
+  for (const read of [
+    'Show me what gw verify prints currently',
+    'List the files that currently import loadGwConfig',
+    'Report the number of TODOs in src/hooks',
+    'Should we support Windows paths here, or is that already handled? What do you think?',
+  ]) assert.equal(lane(read), 'answer', read);
+  // Advice to file elsewhere is no feature to specify.
+  assert.notEqual(lane('I would suggest filing a bug with the upstream project instead'), 'spec');
+});
