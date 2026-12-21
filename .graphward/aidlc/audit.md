@@ -156,3 +156,9 @@ The maintainer asked to start the output-wording question with fresh real issues
 The maintainer approved a one-time Stop send-back for spec-lane turns built without questions; the user approves nothing.
 - `77bccdc`: Stop blocks once when a spec or clarify prompt ends with source edits, no AskUserQuestion and no spec session.
 - s16 GraphWard, n=2: 0.50 → 0.75. Both runs asked after the send-back and got the exact message; cost $0.22 against $0.15.
+
+## 2026-12-21 · TKT-036 done
+
+The maintainer asked to fix the weak spots and leave the benchmarks to them.
+- Routing, an edit-time send-back, the setting detector and context-pack precision: `cd1f4f8`, `e4c5cb2`, `09b0e76`, `5c76b33`.
+- No model benchmark was run here. Requirements: benchmark/GOAL-CHECK-2026-12.md.

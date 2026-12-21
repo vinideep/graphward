@@ -1,0 +1,151 @@
+# Goal check, December 2026: benchmark requirements
+
+This is the benchmark to run against the fixes of 21 December 2026 (TKT-036). It answers one question: does GraphWard now meet the product goal against plain Claude Code on every kind of work?
+
+## The goal, as a pass rule
+
+Compare GraphWard with plain Claude Code on the same tasks and the same model. For **each task type** separately:
+
+1. **Saving:** at least 30% fewer tokens **or** at least 30% less wall time.
+2. **No accuracy loss:** the mean hidden-test score is not lower than plain Claude Code's.
+3. **Nothing much worse:** no metric (tokens, cost, wall time) is more than 10% worse.
+
+A task type passes only if all three hold. The goal is met when every task type passes on both models.
+
+## What to test
+
+- **Snapshot:** branch `feat/output-wording-question` at `5c76b33` or later. Run `npm run build` once before preparing.
+- **Models:** `claude-sonnet-5-5` and `claude-fable-5-2`. Haiku and Opus 5.5 are optional; they matched Sonnet's savings in round 15.
+- **What changed since the last benchmark:**
+  1. **Routing:** proposals in the body ("I suggest adding…", "Should we support…") and output changes ("Report X. Right now it…") now reach the spec lane. "In `<file>`, make…" is now read as a change.
+  2. **Ask before building:** in a spec-lane request with nothing asked, the first edit is sent back once and the agent asks then. Before, it was sent back at Stop, after the build (round 9b: $0.22 against $0.15).
+  3. **Settings:** "an option in the config" and "configurable" now raise the setting questions.
+  4. **Context pack:** symbols and files named in the prompt are listed first. A module the request names ("freshness") is ranked up. Each line shows the line that matched.
+
+## Before you start
+
+- **Do not build or edit this repository while runs are going.** Run copies call this repository's `dist/` for their hooks, so a build mid-run changes the arm being measured.
+- **Disk:** about 70 MB per run with `AB_REUSE_INDEX=1`. Run copies are deleted after grading unless `AB_KEEP_RUNS=1`. Keep runs for the spec suite (step C), because the send-back check reads their hook log.
+- **Concurrency:** at most 3 runs at once for Sonnet, 1–2 for Fable. More slows the test runs and skews wall time for both arms.
+- **Sleep:** run under `caffeinate -i`, or the Mac's sleep kills runs.
+- **Usage limits:** a run cut short by a usage or rate limit records `apiError` and exits with code 3. `summarize.mjs` leaves such runs out and lists them; re-run them after the reset. Stop the batch at the first one rather than burning the rest.
+- **Budget:** run 2 Fable runs first and check their cost before launching the rest; Fable's cost per run has not been measured here.
+
+## A. Triage routing (model-free, about 1 second, no cost)
+
+```bash
+node benchmark/triage/run.mjs --misses
+```
+
+- Record the held-out row: accuracy, spec recall, question→edit rate, fix→spec rate.
+- **Compare with the last held-out result (TKT-032):** accuracy 81%, spec recall 88%, fix→spec 2%, question→edit 29% (2 of 7 questions).
+- **Pass:** held-out accuracy and spec recall not lower; question→edit and fix→spec not higher.
+- I did not read the held-out half for these changes. The tune half went from 78.4% to 80.6% (spec recall 74 → 80 of 95).
+
+## B. Task types on this repository (A/B harness)
+
+Tasks t1–t9 cover impact questions, a bug fix, a rename, a feature, three exploration questions, a typo and a vague request.
+
+```bash
+S=/path/to/scratch/goal-b-sonnet
+node benchmark/ab-2026-11/run.mjs prepare $S
+AB_MODEL=claude-sonnet-5-5 AB_ARMS=baseline,graphward AB_REPS=1 AB_REUSE_INDEX=1 caffeinate -i node benchmark/ab-2026-11/matrix.mjs $S 3
+node benchmark/ab-2026-11/summarize.mjs $S
+```
+
+- Repeat with `AB_MODEL=claude-fable-5-2` in its own scratch directory, at concurrency 1–2.
+- **Then add runs where the result is close:** for any task type within 10 points of a pass/fail line, raise to 3 runs with `AB_REPS=3` (the matrix skips runs already in `results/`).
+- **Outside repository (optional but recommended):** the o1–o4 tasks on another project. Use `AB_GIT_SOURCE=<path to a git project>` and `AB_TASKS=o1_impact,o2_explore_limits,o3_explore_content,o4_bugfix`. Only tracked files are copied, so `.env` never reaches the sandbox.
+- **Group the tasks by type** for the pass rule:
+
+| Task type | Tasks |
+|---|---|
+| Questions about impact | t1, o1 |
+| Exploration | t5, t6, t7, o2, o3 |
+| Bug fix | t2, o4 |
+| Rename | t3 |
+| Feature (clear) | t4 |
+| Trivial edit | t8 |
+| Vague request | t9 |
+
+## C. Underspecified features (spec harness), with fresh scenarios
+
+Every existing scenario has been seen. s1–s14 were used for tuning. s15 and s16 were looked at when writing these fixes: the new "Report… Right now…" routing rule matches s15's shape. **Use new scenarios s17 and up** to judge the routing and the ask-before-build change.
+
+### Writing a fresh scenario
+
+Add each one to `benchmark/spec-2026-12/scenarios.mjs` in the same shape as s15 (`source`, `prompt`, `persona`, `requirements`, `codeFacts`, `hiddenTest`).
+
+- **Selection rule, decided before you look at results:** the newest merged pull requests in public projects that:
+  - close an issue labelled as an enhancement;
+  - settle the exact text of a new or changed output line, a setting, or an exit code;
+  - map onto a GraphWard command.
+
+  Write the prompt from the issue text, not from the merged code.
+- **At least 4 scenarios:**
+  - two wording-heavy ones (new or changed messages);
+  - one setting ("an option in the config…");
+  - one refusal or exit code.
+- **At least one prompt should be phrased in a way none of s1–s16 used,** for example a proposal in the body or a request that opens with a file name.
+- **Each requirement is marked** `source: "user"` (only the user can know it) or `source: "code"` (the code answers it).
+- **The hidden test must:**
+  - fail on the unchanged snapshot;
+  - pass on a throwaway prototype that you write and then delete;
+  - match the merged wording exactly, with placeholders where the issue leaves values open.
+
+### Running it
+
+```bash
+S=/path/to/scratch/goal-c-sonnet
+AB_REINSTALL=1 node benchmark/spec-2026-12/run.mjs prepare $S
+# three arms per scenario: plain, plain told "Ask me whatever you need", GraphWard
+AB_KEEP_RUNS=1 node benchmark/spec-2026-12/run.mjs one $S baseline s17_<name> 1
+AB_KEEP_RUNS=1 SPEC_PROMPT=ask node benchmark/spec-2026-12/run.mjs one $S baseline s17_<name> 1
+AB_KEEP_RUNS=1 node benchmark/spec-2026-12/run.mjs one $S graphward s17_<name> 1
+node benchmark/spec-2026-12/summarize.mjs $S
+```
+
+- Start with 1 run per cell on Sonnet. Use 3 runs per cell where GraphWard and plain + ask differ by less than 15 points. Then repeat on Fable.
+- **Pass:** GraphWard's hidden-test mean is at least plain + ask's, and the rule in "The goal, as a pass rule" holds against plain + ask.
+- **Check the ask-before-build change in each GraphWard run's kept copy:**
+
+```bash
+grep '"event":"pre-tool-use"' <run dir>/.graphward/.hooks-state/events.jsonl | grep '"decision":"deny"'
+grep '"event":"stop"' <run dir>/.graphward/.hooks-state/events.jsonl
+```
+
+- **Expected in GraphWard spec-lane runs:**
+  - questions asked before the first edit;
+  - at most one send-back per request, and none at Stop;
+  - cost close to plain + ask's (round 8: $0.35 vs $0.34). The $0.22 against $0.15 pattern from round 9b should be gone.
+
+## D. Context precision (exploration prompts that name things)
+
+This measures change 4 above. Add 3–5 fresh tasks to `benchmark/ab-2026-11/tasks.mjs`, each with a grader that checks the answer's file:line:
+- two that name a function in backticks;
+- one that names a file;
+- one that names a module by a word ("…the freshness report…").
+
+Run them like step B with `AB_TASKS=<the new ids>`, both models, 1 run each, then 3 where close.
+
+- **Pass:** at least 30% fewer tokens than baseline at equal accuracy. Round 5 measured −40% on t5–t7.
+
+## What to send back
+
+For each suite, send:
+- the scratch directory path, or the `summarize.mjs` output;
+- the model and the snapshot commit;
+- the runs left out for `apiError`.
+
+From that I can fill in the pass table per task type and point at the next fixes.
+
+## Rough size
+
+| Suite | Runs at 1 per cell | Notes |
+|---|---|---|
+| A | 0 model runs | free |
+| B | 9 tasks × 2 arms × 2 models = 36 | plus 3-run top-ups where close; o1–o4 add 16 |
+| C | 4+ scenarios × 3 arms × 2 models = 24+ | plus top-ups |
+| D | 4–5 tasks × 2 arms × 2 models = 16–20 | |
+
+Measured Sonnet costs per run were $0.10–$0.55 (rounds 8–15). Fable's is unknown until you run the first two.
