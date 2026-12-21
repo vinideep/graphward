@@ -89,7 +89,7 @@ export interface VerificationRecord {
     baseline?: string };
   executionSpecificationHash?: string;
   /** "background": the wider affected run the Stop hook started after the direct tests passed. */
-  origin?: "background";
+  origin?: "background" | "early";
 }
 
 /** Set on the detached `gw verify` the Stop hook starts for the wider affected tests. */
@@ -123,7 +123,7 @@ export interface VerifyOptions {
   onProgress?: (message: string) => void;
   /** With `affected`: import depth for test selection (default hooks.affectedTestDepth, else 2). */
   affectedDepth?: number;
-  origin?: "background";
+  origin?: "background" | "early";
 }
 
 // ---------------------------------------------------------------------------
@@ -695,7 +695,7 @@ export async function runVerification(root: string, options: VerifyOptions = {})
   const deadline = options.budgetMs ? Date.now() + options.budgetMs : undefined;
   await ensureGitignored(root).catch(() => {});
   const nested = process.env[VERIFYING_ENV] === await realpath(root);
-  const marker = nested ? { update: async () => {}, clear: async () => {} } : await markRunning(root, plannedCommands, before);
+  const marker = nested ? { update: async () => {}, clear: async () => {} } : await markRunning(root, plannedCommands, before, options.origin);
   try {
     for (const command of commands) {
       const args = command === "npm test" ? selectedArgs : undefined;

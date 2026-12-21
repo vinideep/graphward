@@ -3,7 +3,7 @@
 ## Counters
 - next-epic: 5
 - next-feature: 15
-- next-ticket: 34
+- next-ticket: 37
 
 ## Status Rollup
 | ID | Type | Title | Parent | Status | Approval | Priority |
@@ -59,3 +59,7 @@
 | TKT-031 | ticket | Behaviour questions and held-out round 7 | FEAT-014 | done | — | P1 |
 | TKT-032 | ticket | Route issue titles that state the change | FEAT-012 | done | — | P0 |
 | TKT-033 | ticket | Three runs per cell on s7–s14 (spec round 8) | FEAT-014 | done | — | P1 |
+| TKT-034 | ticket | Quote every new output line before the final yes (spec round 9) | FEAT-014 | done | — | P1 |
+| TKT-035 | ticket | Send a spec-lane turn built without questions back once at Stop | FEAT-014 | done | — | P1 |
+| TKT-036 | ticket | Close the measured gaps before the goal check | FEAT-014 | done | — | P1 |
+| TKT-037 | ticket | Build the December improvement plan (verification reuse, competitor arms, retrieval benchmark, callers, sub-agents, compaction, graph ranking, SCIP, edit audit) | FEAT-014 | done | — | P1 |

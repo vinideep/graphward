@@ -75,6 +75,8 @@ test('a session confirms only at full coverage; skipping needs a reason; decisio
   for (const category of Object.keys(CATEGORIES).filter(id => id !== 'scope')) await skip(root, slug, { category }, 'not-applicable', 'a rename has no such concern');
   step = nextStep(await loadSession(root, slug));
   assert.equal(step.readyToConfirm, true);
+  // Exact wording is the requirement asking agents miss most: the final yes must quote new output lines.
+  assert.match(step.instruction, /quote in that same question the exact text of each such line/);
   assert.match(step.summary, /Keep the old name as an alias\? → Yes, for one release \[you, unverified\]/, 'no hook log here, so the answer is marked unverified');
   const confirmed = await confirmSession(root, slug);
   assert.ok(confirmed.confirmedAt);
@@ -168,14 +170,15 @@ test('hooks record the user words and remind the first edit once when the questi
   const first = await edit();
   assert.match(first.stdout, /no spec_session has been started/);
   assert.doesNotMatch((await edit()).stdout ?? '', /no spec_session/, 'only once');
-  // Editing through the shell (a python heredoc) gets the same reminder.
+  // Editing through the shell (a python heredoc) with nothing asked is sent back once (TKT-036).
   await runHook('user-prompt-submit', root, { session_id: 's10', prompt: 'Add a `gw claims remove` command so I can delete claims I added by mistake.', cwd: root }, 'claude-code');
   const shell = await runHook('pre-tool-use', root, { session_id: 's10', tool_name: 'Bash', tool_input: { command: "python3 - <<'EOF'\np='src/claims.ts'\ns=open(p).read()\nopen(p,'w').write(s + '//')\nEOF" }, cwd: root }, 'claude-code');
-  assert.match(shell.stdout, /no spec_session has been started/);
+  assert.equal(JSON.parse(shell.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(shell.stdout, /nothing has been asked yet/);
   // Spec benchmark round 6 (s7): the same edit followed by read-only commands got no reminder.
   await runHook('user-prompt-submit', root, { session_id: 's11', prompt: 'Add a `gw claims remove` command so I can delete claims I added by mistake.', cwd: root }, 'claude-code');
   const wrapped = await runHook('pre-tool-use', root, { session_id: 's11', tool_name: 'Bash', tool_input: { command: "python3 - <<'EOF'\np='src/claims.ts'\ns=open(p).read()\nopen(p,'w').write(s + '//')\nEOF\ncat package.json | grep build; ls src" }, cwd: root }, 'claude-code');
-  assert.match(wrapped.stdout, /no spec_session has been started/);
+  assert.match(wrapped.stdout, /nothing has been asked yet/);
 });
 
 test('asking without a spec session is sent back once, and the spec note carries the contract questions', async t => {
@@ -219,4 +222,53 @@ test('asking without a spec session is sent back once, and the spec note carries
   // A request outside the spec lane is never sent back.
   await runHook('user-prompt-submit', root, { session_id: 'a3', prompt: 'Fix the typo in src/claims.ts', cwd: root }, 'claude-code');
   assert.doesNotMatch((await runHook('pre-tool-use', root, { session_id: 'a3', tool_name: 'AskUserQuestion', tool_input: { questions: [] } }, 'claude-code')).stdout ?? '', /deny/);
+});
+
+test('a spec-lane request is sent back once before its first edit when nothing was asked; Stop is the backup', async t => {
+  const root = await project(t);
+  const { runHook } = await import('../dist/hooks/index.js');
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, 'src/claims.ts'), 'export const claims = [];\n');
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptTriage: 'auto', promptContext: 'off', taskGate: 'off' } }));
+  const { recordServerPresence } = await import('../dist/mcp/presence.js');
+  await recordServerPresence(root, 'test');
+  const FEATURE = 'Add a way to fix a typo in a claim I already added.';
+  const submit = id => runHook('user-prompt-submit', root, { session_id: id, prompt: FEATURE, cwd: root }, 'claude-code');
+  const edit = async id => (await runHook('pre-tool-use', root, { session_id: id, tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/claims.ts') } }, 'claude-code')).stdout ?? '';
+  const ask = (id, event = 'pre-tool-use') => runHook(event, root, { session_id: id, tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'By id?', options: [{ label: 'Yes' }, { label: 'No' }] }] }, tool_response: { answers: { 'By id?': 'Yes' } } }, 'claude-code');
+  const stop = async id => (await runHook('stop', root, { session_id: id, cwd: root }, 'claude-code')).stdout ?? '';
+  const SENT_BACK = /nothing has been asked yet|built without asking the user anything/;
+
+  // Nothing asked: the first edit is sent back with a ready round and the wording rule.
+  await submit('b1');
+  const first = JSON.parse(await edit('b1')).hookSpecificOutput;
+  assert.equal(first.permissionDecision, 'deny');
+  assert.match(first.permissionDecisionReason, /nothing has been asked yet/);
+  assert.match(first.permissionDecisionReason, /exact text of every new or changed output line/);
+  assert.match(first.permissionDecisionReason, /started spec session "[^"]+"/);
+  assert.doesNotMatch(await edit('b1'), /"deny"/, 'the next edit goes through');
+  assert.doesNotMatch(await stop('b1'), SENT_BACK, 'and Stop does not send it back again');
+
+  // Asked first (before or after the tool ran), or not a spec-lane request: no send-back.
+  await submit('b2'); await ask('b2');
+  assert.doesNotMatch(await edit('b2'), /"deny"/);
+  await submit('b3'); await ask('b3', 'post-tool-use');
+  assert.doesNotMatch(await edit('b3'), /"deny"/);
+  await runHook('user-prompt-submit', root, { session_id: 'b4', prompt: 'Fix the typo in src/claims.ts', cwd: root }, 'claude-code');
+  assert.doesNotMatch(await edit('b4'), /"deny"/);
+  assert.doesNotMatch(await stop('b4'), SENT_BACK);
+  // A new prompt is judged afresh.
+  await runHook('user-prompt-submit', root, { session_id: 'b1', prompt: 'Add a way to merge two claims.', cwd: root }, 'claude-code');
+  assert.match(await edit('b1'), /nothing has been asked yet/);
+
+  // Backup: an edit the pre-edit check did not send back (recorded, not sent back) is sent back at Stop, once.
+  // "A session since the prompt" compares millisecond times: keep this prompt after the sessions above.
+  await new Promise(resolve => setTimeout(resolve, 25));
+  await submit('b5');
+  const statePath = path.join(root, '.graphward/.hooks-state/b5.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  await writeFile(statePath, JSON.stringify({ ...state, specTurn: { ...state.specTurn, edited: true } }));
+  assert.match(await stop('b5'), /built without asking the user anything/);
+  assert.doesNotMatch(await stop('b5'), SENT_BACK, 'once');
 });

@@ -13,7 +13,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { prepare, applyArm, run } from "../ab-2026-11/run.mjs";
+import { prepare, applyArm, competitorSetup, run } from "../ab-2026-11/run.mjs";
 import { runMetrics } from "../ab-2026-11/metrics.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
 import { answerQuestions, replyToMessage } from "./simuser.mjs";
@@ -82,6 +82,8 @@ async function one(scratch, arm, scenarioId, rep) {
   run(dir, "git", ["init", "-q"]);
   run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
   run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", "snapshot"]);
+  // A competitor arm (cmp-<name>, see ../ab-2026-11/competitors.example.json) builds its index now.
+  const competitorSetupMs = arm.startsWith("cmp-") ? competitorSetup(dir, arm) : undefined;
 
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--model", MODEL, "--permission-mode", "bypassPermissions", "--permission-prompt-tool", "stdio",
@@ -167,6 +169,7 @@ async function one(scratch, arm, scenarioId, rep) {
   const record = {
     id, arm, scenario: scenarioId, rep: Number(rep), model: MODEL, simModel: process.env.SPEC_SIM_MODEL || "claude-sonnet-5-5",
     promptMode: process.env.SPEC_PROMPT || "plain", exitCode, apiError, wallMs,
+    ...(competitorSetupMs !== undefined ? { competitorSetupMs } : {}),
     turns: metrics.turns, costUsd: metrics.cost, incomplete: metrics.incomplete, usage: metrics.usage, simCostUsd: Number(simCost.toFixed(4)),
     askCalls, userTurns, questionsAsked: questions.length,
     codeAnswerableAsked: questions.filter((q) => q.codeAnswerable).length,

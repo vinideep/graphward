@@ -1,0 +1,642 @@
+{
+  "description": "Retrieval corpus: a commit subject as the request, the non-test source files it changed as the expected pack files. Built by build-corpus.mjs; the held-out half is frozen by its hash.",
+  "repo": "engineering-intelligence-OS",
+  "head": "d0cca9fccf14ff2de3a5f35a074c0942ac8c1a14",
+  "heldOut": {
+    "sha256": "1df14e4d5c97f74dfe52c9675b983fe54ac55433e45bb2cb98d4756439398cf9",
+    "count": 18
+  },
+  "items": [
+    {
+      "id": "5c76b33212",
+      "split": "heldout",
+      "prompt": "pin what the prompt names; rank the module a request names",
+      "expected": [
+        "src/context/prompt-context.ts",
+        "src/providers/cce.ts"
+      ]
+    },
+    {
+      "id": "e4c5cb2cc8",
+      "split": "heldout",
+      "prompt": "send a spec-lane request back before its first edit, not after the build",
+      "expected": [
+        "src/hooks/index.ts"
+      ]
+    },
+    {
+      "id": "cd1f4f8bd9",
+      "split": "heldout",
+      "prompt": "route proposals stated in the body and output changes to the spec lane",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/routing/catalog.ts"
+      ]
+    },
+    {
+      "id": "77bccdc4a8",
+      "split": "heldout",
+      "prompt": "send a spec-lane turn built without questions back once at Stop",
+      "expected": [
+        "src/hooks/index.ts"
+      ]
+    },
+    {
+      "id": "cc378faa94",
+      "split": "heldout",
+      "prompt": "the final yes quotes every new or changed output line",
+      "expected": [
+        "src/aidlc/triage.ts"
+      ]
+    },
+    {
+      "id": "263f47c310",
+      "split": "tune",
+      "prompt": "route issue titles that state the change to the spec lane",
+      "expected": [
+        "src/aidlc/triage.ts"
+      ]
+    },
+    {
+      "id": "86ab408bb6",
+      "split": "tune",
+      "prompt": "ask behaviour questions grounded in existing code; add held-out s12–s14",
+      "expected": [
+        "src/hooks/index.ts"
+      ]
+    },
+    {
+      "id": "256663104e",
+      "split": "heldout",
+      "prompt": "remind wrapped shell edits; route question-shaped requests",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/hooks/index.ts"
+      ]
+    },
+    {
+      "id": "55c4fd001a",
+      "split": "tune",
+      "prompt": "route real request wording; add a model-free routing benchmark",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/routing/catalog.ts"
+      ]
+    },
+    {
+      "id": "c3e423a914",
+      "split": "heldout",
+      "prompt": "prove needs a test that runs and fails; lock the findings log",
+      "expected": [
+        "src/audit/findings.ts"
+      ]
+    },
+    {
+      "id": "2c5a5da234",
+      "split": "heldout",
+      "prompt": "stop rebuilding the TypeScript program for every JS file it cannot load",
+      "expected": [
+        "src/graph/parsers/typescript-compiler.ts"
+      ]
+    },
+    {
+      "id": "b9d3496700",
+      "split": "heldout",
+      "prompt": "unawaited-async no longer flags router.post as a call to an async post",
+      "expected": [
+        "src/audit/rules.ts"
+      ]
+    },
+    {
+      "id": "e760992aa6",
+      "split": "tune",
+      "prompt": "audit plan routes review, proof and search to model tiers",
+      "expected": [
+        "src/audit/index.ts",
+        "src/audit/plan.ts",
+        "src/mcp/consolidated.ts"
+      ]
+    },
+    {
+      "id": "ce6a4ee8dc",
+      "split": "heldout",
+      "prompt": "audit answers survive reworded questions, quoted picks and asking before recording",
+      "expected": [
+        "src/audit/findings.ts"
+      ]
+    },
+    {
+      "id": "9befd63b2f",
+      "split": "heldout",
+      "prompt": "send-back keeps the agent's options and needs a live spec_session server",
+      "expected": [
+        "src/hooks/index.ts",
+        "src/mcp/index.ts",
+        "src/mcp/presence.ts"
+      ]
+    },
+    {
+      "id": "bd14a7e18e",
+      "split": "tune",
+      "prompt": "/graphward feature forces the spec lane; flag proposed values the code already uses",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/hooks/index.ts"
+      ]
+    },
+    {
+      "id": "707fb94820",
+      "split": "tune",
+      "prompt": "send-back starts the spec session; wish wording mid-request reaches the spec lane",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/hooks/index.ts",
+        "src/routing/catalog.ts"
+      ]
+    },
+    {
+      "id": "bf925aa712",
+      "split": "tune",
+      "prompt": "questions go through the spec session; spec note carries contract questions",
+      "expected": [
+        "src/hooks/index.ts"
+      ]
+    },
+    {
+      "id": "ea885b9515",
+      "split": "tune",
+      "prompt": "contract questions, batched spec_session calls, capability triage, held-out spec scenarios",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/mcp/consolidated.ts",
+        "src/routing/catalog.ts"
+      ]
+    },
+    {
+      "id": "26a09e5ece",
+      "split": "tune",
+      "prompt": "spec reminder also fires for source edits made through the shell",
+      "expected": [
+        "src/hooks/index.ts"
+      ]
+    },
+    {
+      "id": "675c9a6e6c",
+      "split": "tune",
+      "prompt": "spec answers come from the user; graph questions, spec check, tickets",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/hooks/index.ts",
+        "src/mcp/consolidated.ts",
+        "src/routing/catalog.ts"
+      ]
+    },
+    {
+      "id": "e171618a81",
+      "split": "tune",
+      "prompt": "spec_session asks grounded questions before features are built",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/mcp/consolidated.ts",
+        "src/mcp/tool-profile.ts"
+      ]
+    },
+    {
+      "id": "8214131af6",
+      "split": "tune",
+      "prompt": "test failure reports name the failing tests",
+      "expected": [
+        "src/verify/index.ts"
+      ]
+    },
+    {
+      "id": "012e710291",
+      "split": "tune",
+      "prompt": "route plan and research requests correctly; don't re-ask on follow-ups",
+      "expected": [
+        "src/aidlc/triage.ts",
+        "src/routing/catalog.ts"
+      ]
+    },
+    {
+      "id": "707e5223ed",
+      "split": "tune",
+      "prompt": "context note ranks the implementing code above text restating the request",
+      "expected": [
+        "src/context/prompt-context.ts",
+        "src/providers/cce.ts"
+      ]
+    },
+    {
+      "id": "0412775fe6",
+      "split": "tune",
+      "prompt": "pre-existing lint errors no longer block Stop",
+      "expected": [
+        "src/hooks/index.ts",
+        "src/verify/index.ts"
+      ]
+    },
+    {
+      "id": "597c1ee55e",
+      "split": "tune",
+      "prompt": "new installs get the recommended config; stop test runners using GraphWard's source copy",
+      "expected": [
+        "src/config/index.ts",
+        "src/orchestrators/setup.ts",
+        "src/providers/cce.ts",
+        "src/providers/workspace.ts"
+      ]
+    },
+    {
+      "id": "331d4a4812",
+      "split": "tune",
+      "prompt": "skip Stop verification for comment-only changes",
+      "expected": [
+        "src/hooks/index.ts",
+        "src/verify/trivial-change.ts"
+      ]
+    },
+    {
+      "id": "0026e6d5c4",
+      "split": "tune",
+      "prompt": "resolve repeated Stop hook blocking in Antigravity",
+      "expected": [
+        "src/hooks/index.ts"
+      ]
+    },
+    {
+      "id": "0c10eaef58",
+      "split": "tune",
+      "prompt": "incremental graph freshness, cached file hashes and a faster file walk",
+      "expected": [
+        "src/graph/index.ts",
+        "src/project-files/index.ts",
+        "src/providers/file-hash-cache.ts",
+        "src/providers/workspace.ts"
+      ]
+    },
+    {
+      "id": "a4c46e3bcd",
+      "split": "tune",
+      "prompt": "let a stale MCP server delegate to the rebuilt GraphWard instead of refusing",
+      "expected": [
+        "src/mcp/index.ts"
+      ]
+    },
+    {
+      "id": "3c1958b22b",
+      "split": "tune",
+      "prompt": "stop graph rebuilds from falsely marking the repo brief stale",
+      "expected": [
+        "src/brief/index.ts",
+        "src/freshness/index.ts"
+      ]
+    },
+    {
+      "id": "e152e50413",
+      "split": "tune",
+      "prompt": "unblock gw verify and widen safe pre-task discovery commands",
+      "expected": [
+        "src/adapters/index.ts",
+        "src/aidlc/task-contract.ts",
+        "src/hooks/index.ts",
+        "src/mcp/consolidated.ts"
+      ]
+    },
+    {
+      "id": "b255b9521c",
+      "split": "tune",
+      "prompt": "stop gate allows a clean tree after committing verified work",
+      "expected": [
+        "src/hooks/index.ts",
+        "src/verify/index.ts"
+      ]
+    },
+    {
+      "id": "41b68643bc",
+      "split": "heldout",
+      "prompt": "improve IDE detection logic and documentation",
+      "expected": [
+        "src/orchestrators/setup.ts"
+      ]
+    },
+    {
+      "id": "f67b943e53",
+      "split": "tune",
+      "prompt": "improve Claude Code file validation and user guidance",
+      "expected": [
+        "src/cli/index.ts",
+        "src/orchestrators/setup.ts",
+        "src/validation/index.ts"
+      ]
+    },
+    {
+      "id": "f9959959d2",
+      "split": "tune",
+      "prompt": "enhance IDE detection and installation process",
+      "expected": [
+        "src/cli/index.ts",
+        "src/orchestrators/setup.ts",
+        "src/validation/index.ts"
+      ]
+    },
+    {
+      "id": "aa99d297bd",
+      "split": "tune",
+      "prompt": "add support for auto-approving MCP servers in settings",
+      "expected": [
+        "src/hooks/index.ts",
+        "src/installer/json-merge.ts"
+      ]
+    },
+    {
+      "id": "8535608df3",
+      "split": "tune",
+      "prompt": "enhance Codex agent integration and update timestamps",
+      "expected": [
+        "src/adapters/index.ts"
+      ]
+    },
+    {
+      "id": "5e6f8ab424",
+      "split": "tune",
+      "prompt": "update CLI commands and enhance documentation for GraphWard",
+      "expected": [
+        "src/cli/index.ts"
+      ]
+    },
+    {
+      "id": "31f7d2acca",
+      "split": "tune",
+      "prompt": "robust source path normalization for graphify and overwrite brew link for python3.12",
+      "expected": [
+        "src/graph/provider-evidence.ts"
+      ]
+    },
+    {
+      "id": "c45ba50de2",
+      "split": "tune",
+      "prompt": "handle Windows path case/short-name comparison and restrict macOS CCE Python to supported versions",
+      "expected": [
+        "src/graph/provider-evidence.ts",
+        "src/providers/manager.ts",
+        "src/providers/project-status.ts"
+      ]
+    },
+    {
+      "id": "b97cca994d",
+      "split": "tune",
+      "prompt": "resolve benchmark dry run conflicts and cross-platform provider smoke failures",
+      "expected": [
+        "src/providers/cce.ts",
+        "src/providers/manager.ts",
+        "src/providers/workspace.ts"
+      ]
+    },
+    {
+      "id": "bc67844761",
+      "split": "tune",
+      "prompt": "Enhance engineering intelligence skills and documentation",
+      "expected": [
+        "src/templates.ts",
+        "src/token-optimizer.ts"
+      ]
+    },
+    {
+      "id": "0317a615b8",
+      "split": "tune",
+      "prompt": "added important canonical skills",
+      "expected": [
+        "src/adapters/index.ts",
+        "src/templates.ts",
+        "src/token-optimizer.ts",
+        "src/visualizer/index.ts"
+      ]
+    },
+    {
+      "id": "64d5214e07",
+      "split": "tune",
+      "prompt": "Update version to 3.3.0 in package.json and enhance workflow functionality",
+      "expected": [
+        "src/adapters/index.ts"
+      ]
+    },
+    {
+      "id": "c903fab634",
+      "split": "tune",
+      "prompt": "Update README and adapter logic to include new paths for OpenAI Codex and enhance workflow handling",
+      "expected": [
+        "src/adapters/index.ts"
+      ]
+    },
+    {
+      "id": "afd261ad67",
+      "split": "tune",
+      "prompt": "P1: decouple the skill catalog, make every skill reachable, require tool-backing",
+      "expected": [
+        "src/token-optimizer.ts",
+        "src/visualizer/index.ts"
+      ]
+    },
+    {
+      "id": "30ff3a3b6a",
+      "split": "tune",
+      "prompt": "P0.3: stop the dependency graph asserting things that are false",
+      "expected": [
+        "src/graph/builders/dependency.ts",
+        "src/graph/index.ts",
+        "src/graph/parsers/imports.ts",
+        "src/graph/parsers/scan.ts"
+      ]
+    },
+    {
+      "id": "4fd46f4e8c",
+      "split": "tune",
+      "prompt": "P0.2: replace the Stop gate's word-matching with real verification receipts",
+      "expected": [
+        "src/cli/index.ts",
+        "src/hooks/index.ts",
+        "src/verify/index.ts"
+      ]
+    },
+    {
+      "id": "db6e77ff16",
+      "split": "tune",
+      "prompt": "P0.1: put frontmatter back at byte 0; remove path aliases",
+      "expected": [
+        "src/adapters/index.ts",
+        "src/token-optimizer.ts"
+      ]
+    },
+    {
+      "id": "c66dc0b31b",
+      "split": "tune",
+      "prompt": "Consolidate API skills: merge api-snapshot-testing into api-backward-compatibility (43 → 42)",
+      "expected": [
+        "src/adapters/index.ts",
+        "src/templates.ts",
+        "src/visualizer/index.ts"
+      ]
+    },
+    {
+      "id": "21f842145d",
+      "split": "tune",
+      "prompt": "Phase 4: consolidate the four sync engines into one (46 → 43 skills)",
+      "expected": [
+        "src/adapters/index.ts",
+        "src/templates.ts",
+        "src/token-optimizer.ts",
+        "src/visualizer/index.ts"
+      ]
+    },
+    {
+      "id": "68416c3c4f",
+      "split": "tune",
+      "prompt": "Phase 1: code-enforced hooks for freshness and validation",
+      "expected": [
+        "src/adapters/index.ts",
+        "src/cli/index.ts",
+        "src/hooks/index.ts",
+        "src/validation/index.ts"
+      ]
+    },
+    {
+      "id": "d466b0baec",
+      "split": "tune",
+      "prompt": "Phase 0: add CI, fix stale skill count, sync lockfile",
+      "expected": [
+        "src/adapters/index.ts",
+        "src/token-optimizer.ts"
+      ]
+    },
+    {
+      "id": "53058ed61d",
+      "split": "tune",
+      "prompt": "mark answer fields mustKeep, pack details/callers, config + escape-hatch budgets",
+      "expected": [
+        "src/cli/index.ts",
+        "src/mcp/index.ts",
+        "src/orchestrators/ask.ts"
+      ]
+    },
+    {
+      "id": "b9d9faf5bf",
+      "split": "heldout",
+      "prompt": "deterministic relevance ranking for impact details and callers",
+      "expected": [
+        "src/graph/index.ts"
+      ]
+    },
+    {
+      "id": "b0fd441acd",
+      "split": "tune",
+      "prompt": "completeness guarantees — mustKeep fields, soft budget expansion, lossless packing",
+      "expected": [
+        "src/mcp/shaper.ts"
+      ]
+    },
+    {
+      "id": "17a12e9e40",
+      "split": "heldout",
+      "prompt": "simple-4 command surface — setup / ask / guard / health",
+      "expected": [
+        "src/cli/index.ts",
+        "src/orchestrators/ask.ts",
+        "src/orchestrators/health.ts",
+        "src/orchestrators/setup.ts"
+      ]
+    },
+    {
+      "id": "3f56ba306c",
+      "split": "tune",
+      "prompt": "deterministic ~370-token repo brief + get_brief MCP tool",
+      "expected": [
+        "src/brief/index.ts"
+      ]
+    },
+    {
+      "id": "a4b6899c0b",
+      "split": "heldout",
+      "prompt": "token-frugal responses — shaper, compact filtered tools, cache alignment",
+      "expected": [
+        "src/graph/builders/dependency.ts",
+        "src/graph/index.ts",
+        "src/mcp/index.ts",
+        "src/mcp/shaper.ts"
+      ]
+    },
+    {
+      "id": "b21d998b1b",
+      "split": "tune",
+      "prompt": "Agent Flight Recorder + self-invalidating knowledge",
+      "expected": [
+        "src/cli/index.ts",
+        "src/evidence/index.ts",
+        "src/flight/index.ts",
+        "src/mcp/index.ts"
+      ]
+    },
+    {
+      "id": "d679593734",
+      "split": "heldout",
+      "prompt": "computed knowledge-base drift verification + PR impact GitHub Action",
+      "expected": [
+        "src/verify/index.ts"
+      ]
+    },
+    {
+      "id": "854b4d7773",
+      "split": "tune",
+      "prompt": "find_symbol/who_calls tools, impact & who-calls & verify commands, auto-refresh",
+      "expected": [
+        "src/cli/index.ts",
+        "src/mcp/index.ts"
+      ]
+    },
+    {
+      "id": "0d472b819b",
+      "split": "tune",
+      "prompt": "function-level call graph + symbol-level impact analysis",
+      "expected": [
+        "src/graph/builders/dependency.ts",
+        "src/graph/index.ts",
+        "src/graph/parsers/symbols.ts"
+      ]
+    },
+    {
+      "id": "cf37269dac",
+      "split": "tune",
+      "prompt": "use explicit SDK export key to fix npm publish on Mac",
+      "expected": [
+        "src/mcp/index.ts"
+      ]
+    },
+    {
+      "id": "610f12a90d",
+      "split": "tune",
+      "prompt": "consolidate knowledge-base/ and .changes/ under .engineering-intelligence/",
+      "expected": [
+        "src/adapters/index.ts",
+        "src/mcp/index.ts",
+        "src/visualizer/index.ts"
+      ]
+    },
+    {
+      "id": "d8805ca016",
+      "split": "heldout",
+      "prompt": "drop stray leading slash in Rust crate-local module ids",
+      "expected": [
+        "src/graph/parsers/imports.ts"
+      ]
+    },
+    {
+      "id": "1bebc81dbf",
+      "split": "heldout",
+      "prompt": "expand language support + auto-map in init/sync workflows",
+      "expected": [
+        "src/graph/builders/dependency.ts",
+        "src/graph/parsers/imports.ts"
+      ]
+    }
+  ]
+}

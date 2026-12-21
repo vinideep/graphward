@@ -150,7 +150,9 @@ export async function contractQuestions(root: string, request: string, files: st
 
 const WARNING = /\b(?:warn(?:s|ed|ing|ings)?|notif(?:y|ies|ication)|feedback|complain\w*|alert)\b/i;
 const REFUSAL = /\b(?:refus\w*|reject\w*|disallow\w*|forbid\w*|den(?:y|ied)|(?:should|must|would) (?:fail|error|stop|abort))\b/i;
-const SETTING = /\b(?:config(?:uration)?|settings?|preferences?)\b[^.?!]{0,120}\b(?:default|set|specify|choose|pick|key|value)\b|\bdefault (?:\w+ ){0,2}(?:format|value|mode|behaviou?r|output)\b/i;
+// A setting named as such: "…in the config … default/value", "a default format", and (TKT-036) the forms
+// that name only the place: "an option in the config", "a config key", "make it configurable", "in my rc file".
+const SETTING = /\b(?:config(?:uration)?|settings?|preferences?)\b[^.?!]{0,120}\b(?:default|set|specify|choose|pick|key|value)\b|\bdefault (?:\w+ ){0,2}(?:format|value|mode|behaviou?r|output)\b|\b(?:option|setting|key|entry|field|flag|value) (?:in|to|for|inside) (?:the |my |your |our |a |its )?(?:config(?:uration)?|settings|preferences|\.?\w*rc)(?: file)?\b|\bconfig(?:uration)?(?: file)? (?:option|setting|key|entry|field)s?\b|\bconfigurable\b/i;
 const EDIT_EXISTING = /\b(?:edit\w*|overwrit\w*|clobber\w*|in place|amend\w*|modif(?:y|ies|ied|ying))\b|\b(?:fix|change|correct|update)(?:s|es|ed|ing)? (?:a |the |its |their )?(?:typo|statement|title|name|text|description|message|label)\b|\balready (?:exists?|present|there|recorded|added)\b/i;
 /** Fields that say whether a record was checked; editing the record usually makes them stale. */
 const CHECK_FIELD = /^(?:confidence|status|state|verified\w*|checked\w*|reviewed\w*|approved\w*|validated\w*|valid)$/i;

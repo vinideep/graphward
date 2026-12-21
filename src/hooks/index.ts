@@ -27,7 +27,7 @@ import { withLock } from "../manifest/lock.js";
 import type ts from "typescript";
 import { createRequire } from "node:module";
 
-export type HookEvent = "session-start" | "user-prompt-submit" | "pre-tool-use" | "post-tool-use" | "stop";
+export type HookEvent = "session-start" | "user-prompt-submit" | "pre-tool-use" | "post-tool-use" | "stop" | "subagent-start";
 
 export const HOOK_EVENTS: readonly HookEvent[] = [
   "session-start",
@@ -35,6 +35,7 @@ export const HOOK_EVENTS: readonly HookEvent[] = [
   "pre-tool-use",
   "post-tool-use",
   "stop",
+  "subagent-start",
 ];
 
 export function isHookEvent(value: string): value is HookEvent {
@@ -127,6 +128,16 @@ export interface HookConfig {
    * (file:line pointers, tests, direct importers) to real requests. Unset/"off" adds nothing.
    */
   promptContext?: "auto" | "off";
+  /** With stopVerify "auto": start Stop's affected tests in the background once edits go quiet. Default "auto". */
+  earlyVerify?: "auto" | "off";
+  /** After an edit: run the model-free audit rules and report findings on the changed lines. Default "auto". */
+  editAudit?: "auto" | "off";
+  /** After compaction (SessionStart, source "compact"): restore the task state from GraphWard's records. Default "auto". */
+  compactState?: "auto" | "off";
+  /** With promptContext "auto": give each sub-agent the context pack for its own task (SubagentStart). Default "auto". */
+  subagentContext?: "auto" | "off";
+  /** After an edit that removes a function or changes its parameters, list the callers not yet updated. Default "auto". */
+  callerCheck?: "auto" | "off";
   /** Before the first edit of a source file in a session, name its importers and covering tests. Default "auto". */
   editContext?: "auto" | "off";
   /** Token budget for that pack (default 1 200). */
@@ -201,6 +212,8 @@ export function claudeCodeHookSettings(): string {
         PostToolUse: [
           { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|AskUserQuestion|ExitPlanMode|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("post-tool-use") }] },
         ],
+        // A sub-agent starts without the prompt's context pack; this gives it one for its own task.
+        SubagentStart: [{ hooks: [{ type: "command", command: hookCommand("subagent-start") }] }],
         // In-hook affected verification (hooks.stopVerify = "auto") needs more than the 60 s default.
         Stop: [{ hooks: [{ type: "command", command: hookCommand("stop"), timeout: STOP_HOOK_TIMEOUT_SECONDS }] }],
       },
@@ -848,7 +861,7 @@ export function isSourceFile(relPath: string): boolean {
  * gate used exactly this pattern and was satisfied by `rm -rf build`.
  */
 const VALIDATION_PATTERN =
-  /\b(jest|vitest|mocha|pytest|tox|nox|unittest|eslint|ruff|flake8|pylint|tsc|typecheck|type-check|mypy|pyright|cargo\s+(test|check|clippy)|go\s+(test|vet)|gradle|mvn|rspec|phpunit|dotnet\s+test|npm\s+(test|run\s+\S+)|pnpm\s+\S+|yarn\s+\S+)\b/i;
+  /\b(node\s+--test|deno\s+test|bun\s+test|jest|vitest|mocha|pytest|tox|nox|unittest|eslint|ruff|flake8|pylint|tsc|typecheck|type-check|mypy|pyright|cargo\s+(test|check|clippy)|go\s+(test|vet)|gradle|mvn|rspec|phpunit|dotnet\s+test|npm\s+(test|run\s+\S+)|pnpm\s+\S+|yarn\s+\S+)\b/i;
 
 export function looksLikeValidationCommand(command: string): boolean {
   return VALIDATION_PATTERN.test(command);
@@ -868,6 +881,16 @@ interface SessionState {
   observedPrompt?: string;
   /** Set when triage sent the latest prompt to the spec/clarify lane; the first edit is reminded once. */
   specPending?: { at: string; lane: string; asked?: boolean; request?: string };
+  /** The latest prompt's spec/clarify triage for the whole turn: whether a source edit or a question followed, and whether Stop already sent the agent back. */
+  specTurn?: { at: string; lane: string; request?: string; edited?: boolean; asked?: boolean; sentBack?: boolean };
+  /** Per edited file: digest of the last edit-audit note, so an unchanged finding is not repeated. */
+  auditNotes?: Record<string, string>;
+  /** Sub-agent tasks seen in PreToolUse (Task/Agent) and not yet started, oldest first. */
+  subagentTasks?: Array<{ type?: string; prompt: string; at: string }>;
+  /** Per edited file: digest of the last stale-callers note, so an unchanged finding is not repeated. */
+  callerNotes?: Record<string, string>;
+  /** The agent's own passing test runs this session (latest last), each bound to the bytes it saw. */
+  observedRuns?: import("../verify/observed-run.js").ObservedRun[];
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
@@ -1008,6 +1031,11 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       stopBlock: typeof parsed.stopBlock === "string" ? parsed.stopBlock : undefined,
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
       specPending: parsed.specPending && typeof parsed.specPending.at === "string" ? parsed.specPending : undefined,
+      specTurn: parsed.specTurn && typeof parsed.specTurn.at === "string" ? parsed.specTurn : undefined,
+      callerNotes: parsed.callerNotes && typeof parsed.callerNotes === "object" ? parsed.callerNotes : undefined,
+      auditNotes: parsed.auditNotes && typeof parsed.auditNotes === "object" ? parsed.auditNotes : undefined,
+      subagentTasks: Array.isArray(parsed.subagentTasks) ? parsed.subagentTasks.filter(task => task && typeof task.prompt === "string") : undefined,
+      observedRuns: Array.isArray(parsed.observedRuns) ? parsed.observedRuns.filter(run => run && typeof run.command === "string" && run.hashes && typeof run.hashes === "object") : undefined,
     };
   } catch {
     return { changedFiles: [], validationCommands: [] };
@@ -1109,16 +1137,65 @@ async function askReminder(root: string, input: HookInput): Promise<string | und
 
 /**
  * Once per request: the first source edit after a prompt triaged as an underspecified feature, when
- * no spec session was started or updated since. A note, never a block (no approval gate).
+ * no spec session was started or updated since.
+ * - Nothing asked yet: the edit is sent back once with a started session's round (TKT-036). In round 9b
+ *   the same send-back at Stop fixed the wording but cost a second build ($0.22 against $0.15); asking
+ *   before the first edit costs no rebuild. The user approves nothing, and the next edit goes through.
+ * - The agent already asked (without a session): a note.
  */
-async function specReminder(root: string, input: HookInput): Promise<string | undefined> {
+async function specReminder(root: string, input: HookInput): Promise<{ message: string; sendBack: boolean } | undefined> {
   if (!input.session_id) return undefined;
   const state = await readState(root, input);
   const pending = state.specPending;
+  const turn = state.specTurn;
+  if (turn && !turn.asked && !turn.sentBack) {
+    await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
+    if (await specSessionSince(root, turn.at)) return undefined;
+    return { message: await sendBackText(root, turn, "edit"), sendBack: true };
+  }
   if (!pending) return undefined;
   await writeState(root, input, { ...state, specPending: undefined });
   if (await specSessionSince(root, pending.at)) return undefined;
-  return `GraphWard: this is the first edit for a request triaged as ${pending.lane === "spec" ? "a feature it does not fully specify" : "underspecified"}, and no spec_session has been started. Unless the user said to proceed without questions, stop editing and settle the open decisions with the user first (spec_session start → add → next → AskUserQuestion), then continue.`;
+  return { message: `GraphWard: this is the first edit for a request triaged as ${pending.lane === "spec" ? "a feature it does not fully specify" : "underspecified"}, and no spec_session has been started. Unless the user said to proceed without questions, stop editing and settle the open decisions with the user first (spec_session start → add → next → AskUserQuestion), then continue.`, sendBack: false };
+}
+
+/** The send-back for a spec/clarify request nobody was asked about: before the first edit, or at Stop as a backup. */
+async function sendBackText(root: string, turn: NonNullable<SessionState["specTurn"]>, when: "edit" | "stop"): Promise<string> {
+  const what = turn.lane === "spec" ? "a feature it does not fully specify" : "an underspecified change";
+  const wording = "including the exact text of every new or changed output line (quote each line as you will print it and ask them to correct the wording)";
+  const intro = when === "edit"
+    ? `GraphWard: not yet. This request was triaged as ${what}, and nothing has been asked yet. Ask the user before you build, ${wording}, then make the change to their answers. If the user said to proceed without questions, say so and edit again. This send-back happens once; the next edit goes through.`
+    : `GraphWard: this request was triaged as ${what}, and it was built without asking the user anything. Before you finish, ask the user now and adjust the change to their answers, ${wording}. If the user said to proceed without questions, say so and stop. This send-back happens once.`;
+  const { specSessionAvailable } = await import("../mcp/presence.js");
+  if (!await specSessionAvailable(root)) return `${intro}\nAsk the open decisions in one AskUserQuestion call.`;
+  const round = turn.request ? await startSessionForAsk(root, turn.request, undefined).catch(() => undefined) : undefined;
+  return round ? `${intro}\n${round}` : `${intro}\nStart a spec_session (action start, the user's request verbatim), call next, and ask what it returns in one AskUserQuestion call.`;
+}
+
+/** Records that the spec/clarify-triaged turn edited source or asked the user something. */
+async function noteSpecTurn(root: string, input: HookInput, what: "edited" | "asked"): Promise<void> {
+  if (!input.session_id) return;
+  const state = await readState(root, input);
+  if (!state.specTurn || state.specTurn[what]) return;
+  await writeState(root, input, { ...state, specTurn: { ...state.specTurn, [what]: true } });
+}
+
+/**
+ * Once per request, at Stop: a request triaged as an underspecified feature was built without asking
+ * the user anything (no AskUserQuestion, no spec session). In spec round 9 both spec-lane agents
+ * ignored the lane and the first-edit note and shipped wording the maintainers had rejected, while a
+ * plain agent that asked got it right. The agent is sent back to ask; the user approves nothing, and
+ * a second Stop goes through. Since TKT-036 the first edit is sent back instead; this is the backup
+ * for edits the pre-edit check could not see (a write hidden in a script file, a host without it).
+ */
+async function specSendBack(root: string, input: HookInput): Promise<string | undefined> {
+  if (!input.session_id) return undefined;
+  const state = await readState(root, input);
+  const turn = state.specTurn;
+  if (!turn || turn.sentBack || !turn.edited || turn.asked) return undefined;
+  await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
+  if (await specSessionSince(root, turn.at)) return undefined;
+  return sendBackText(root, turn, "stop");
 }
 
 async function writeState(root: string, input: HookInput, state: SessionState): Promise<void> {
@@ -1192,7 +1269,7 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
   }
 
   // Claude Code and Codex share this contract.
-  const hookEventName = { "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit", "pre-tool-use": "PreToolUse", "post-tool-use": "PostToolUse", stop: "Stop" }[event];
+  const hookEventName = { "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit", "pre-tool-use": "PreToolUse", "post-tool-use": "PostToolUse", stop: "Stop", "subagent-start": "SubagentStart" }[event];
   switch (decision.kind) {
     case "context":
       return {
@@ -1222,6 +1299,14 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
 // ---------------------------------------------------------------------------
 
 async function onSessionStart(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
+  // After compaction the session goes on: keep its state (the spec turn, observed test runs) and
+  // give back what the summary may have lost. Resetting here used to drop the spec turn mid-task.
+  if (input.source === "compact") {
+    if (config.compactState === "off") return ALLOW;
+    const { taskStateNote } = await import("./task-state.js");
+    const note = await taskStateNote(root, input.session_id, isSourceFile).catch(() => undefined);
+    return note ? context(note) : ALLOW;
+  }
   await startReadOnlySession(root, input, host).catch(() => {});
   // Fresh session: clear any stale evidence from a previous session id collision.
   await writeState(root, input, { changedFiles: [], validationCommands: [] }).catch(() => {});
@@ -1261,6 +1346,7 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
 
 async function onPreToolUse(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
   if (input.tool_name === "AskUserQuestion") {
+    await noteSpecTurn(root, input, "asked").catch(() => {});
     const reminder = await askReminder(root, input).catch(() => undefined);
     return reminder ? deny(reminder) : ALLOW;
   }
@@ -1316,22 +1402,25 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
     // The loose reading is fine here: at worst it adds one note while a spec is pending.
     const writes = effect.command !== undefined ? likelyShellWriteTargets(effect.command) : [];
     const source = writes.filter(file => isInsideProject(root, path.resolve(root, file)) && isSourceFile(path.relative(root, path.resolve(root, file)).replace(/\\/g, "/")));
+    if (source.length) await noteSpecTurn(root, input, "edited").catch(() => {});
     const reminder = source.length ? await specReminder(root, input).catch(() => undefined) : undefined;
-    return reminder ? context(reminder) : ALLOW;
+    return reminder ? (reminder.sendBack ? deny(reminder.message) : context(reminder.message)) : ALLOW;
   }
   if (effect.kind !== "edit") return ALLOW;
   const targetPath = input.tool_input?.file_path ?? effect.paths[0];
   if (!targetPath || !isInsideProject(root, targetPath)) return ALLOW;
   const rel = path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, targetPath))).replace(/\\/g, "/");
   if (!isSourceFile(rel)) return ALLOW; // editing docs/config/intelligence is always fine
+  await noteSpecTurn(root, input, "edited").catch(() => {});
+  const reminder = await specReminder(root, input).catch(() => undefined);
+  if (reminder?.sendBack) return deny(reminder.message);
   // Per-edit "documentation is stale" notes repeated five lines on every edit and the agent
   // learned to ignore them. Only strict mode (blockStaleEdits) still checks freshness here.
   if (!config.blockStaleEdits) {
-    const reminder = await specReminder(root, input).catch(() => undefined);
-    if (config.editContext === "off") return reminder ? context(reminder) : ALLOW;
+    if (config.editContext === "off") return reminder ? context(reminder.message) : ALLOW;
     const { editContextFor } = await import("./edit-context.js");
     const note = await editContextFor(root, rel, sessionId(input)).catch(() => undefined);
-    const message = [reminder, note].filter(Boolean).join("\n\n");
+    const message = [reminder?.message, note].filter(Boolean).join("\n\n");
     return message ? context(message) : ALLOW;
   }
 
@@ -1384,11 +1473,171 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
         state.validationCommands.push(trimmed);
         dirty = true;
       }
+      const observed = await observePassingRun(root, command, input.tool_response, state).catch(() => undefined);
+      if (observed) { state.observedRuns = [...(state.observedRuns ?? []), observed].slice(-5); dirty = true; }
+    }
+  }
+  // Start the affected tests once the edits go quiet, so Stop usually finds them done.
+  if (/^(Edit|Write|NotebookEdit|MultiEdit)$/.test(tool) && state.changedFiles.length) await startEarlyVerify(root).catch(() => {});
+
+  // An edit that removed a function or changed its parameters: list the callers it left behind.
+  let note: string | undefined;
+  const edited = /^(Edit|Write|NotebookEdit|MultiEdit)$/.test(tool) && input.tool_input?.file_path ? path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, input.tool_input.file_path))).replace(/\\/g, "/") : undefined;
+  if (edited && /\.(?:[cm]?[jt]sx?|py)$/.test(edited) && isSourceFile(edited) && (await loadHookConfig(root)).callerCheck !== "off") {
+    const found = await (async () => {
+      const { staleCallSites } = await import("./signature-guard.js");
+      const { loadGraph } = await import("./edit-context.js");
+      return staleCallSites(root, edited, await loadGraph(root) as never);
+    })().catch(() => undefined);
+    const key = found ? digest(found) : "";
+    if ((state.callerNotes?.[edited] ?? "") !== key) {
+      state.callerNotes = { ...(state.callerNotes ?? {}), [edited]: key };
+      dirty = true;
+      note = found;
+    }
+  }
+
+  // The model-free audit rules on the lines this edit changed (TKT-037).
+  if (edited && /\.(?:[cm]?[jt]sx?)$/.test(edited) && isSourceFile(edited) && (await loadHookConfig(root)).editAudit !== "off") {
+    const { editAuditNote } = await import("./edit-audit.js");
+    const found = await editAuditNote(root, edited).catch(() => undefined);
+    const key = found ? digest(found) : "";
+    if ((state.auditNotes?.[edited] ?? "") !== key) {
+      state.auditNotes = { ...(state.auditNotes ?? {}), [edited]: key };
+      dirty = true;
+      if (found) note = note ? `${note}\n${found}` : found;
     }
   }
 
   if (dirty) await writeState(root, input, state).catch(() => {});
-  return ALLOW; // tracking is invisible
+  return note ? context(note) : ALLOW; // tracking is otherwise invisible
+}
+
+/**
+ * The agent's own test run, when the host shows it passed: bound to the changed source files' bytes
+ * at that moment. Stop reuses it instead of running the same tests again (see verify/observed-run.ts).
+ */
+async function observePassingRun(root: string, command: string, response: unknown, state: SessionState): Promise<import("../verify/observed-run.js").ObservedRun | undefined> {
+  const observed = await import("../verify/observed-run.js");
+  if (!observed.responseSucceeded(response) || !observed.testSummaryPassed(observed.responseText(response))) return undefined;
+  const verify = await import("../verify/index.js");
+  const files = (await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : state.changedFiles).filter(isSourceFile);
+  return { command: command.slice(0, 2000), hashes: await verify.hashFiles(root, files), at: new Date().toISOString() };
+}
+
+/** Test depths and time budget the Stop hook verifies with; the early run uses the same. */
+export function stopRunSettings(config: HookConfig): { fullDepth: number; directDepth: number; budget: number } {
+  const fullDepth = typeof config.affectedTestDepth === "number" ? config.affectedTestDepth : 2;
+  const directDepth = Math.min(fullDepth, typeof config.stopTestDepth === "number" && config.stopTestDepth >= 1 ? config.stopTestDepth : 1);
+  const budget = typeof config.stopVerifyTimeoutMs === "number" && config.stopVerifyTimeoutMs > 0 ? config.stopVerifyTimeoutMs : DEFAULT_STOP_VERIFY_MS;
+  return { fullDepth, directDepth, budget };
+}
+
+/** What Stop would run for `candidates`: direct tests first, the whole selection when a file has none. */
+export async function stopPlan(root: string, candidates: string[], config: HookConfig): Promise<{ plan: import("../verify/index.js").AffectedRunPlan; depth: number; required: string[]; changed: string[] }> {
+  const verify = await import("../verify/index.js");
+  const { fullDepth, directDepth } = stopRunSettings(config);
+  const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
+  const changed = await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
+  let depth = directDepth;
+  let plan = await verify.planAffectedRun(root, required, changed, depth);
+  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await verify.planAffectedRun(root, required, changed, depth); }
+  return { plan, depth, required, changed };
+}
+
+/** Whether one of the agent's passing runs this session covers what Stop would run, on today's bytes. */
+async function observedRunCovers(root: string, state: SessionState, candidates: string[], config: HookConfig): Promise<boolean> {
+  const runs = [...(state.observedRuns ?? [])].reverse();
+  if (!runs.length) return false;
+  const verify = await import("../verify/index.js");
+  const current = await verify.hashFiles(root, candidates);
+  const fresh = runs.filter(run => candidates.every(file => run.hashes[file] === current[file]));
+  if (!fresh.length) return false;
+  const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
+  if (!plan.ok) return false;
+  const { commandCovers } = await import("../verify/observed-run.js");
+  const covers = fresh.some(run => commandCovers(root, run.command, { commands: plan.commands, tests: plan.selection.tests, replacements: plan.selection.replacements }, required, verify.isLintCommand));
+  if (covers && depth < stopRunSettings(config).fullDepth) await startWiderRun(root, required, changed, stopRunSettings(config).fullDepth, plan.selection.tests).catch(() => {});
+  return covers;
+}
+
+const EARLY_DISABLED = () => process.env.GRAPHWARD_NO_BACKGROUND_VERIFY === "1" || (!!process.env.NODE_TEST_CONTEXT && process.env.GRAPHWARD_BACKGROUND_VERIFY !== "1");
+
+/**
+ * After an edit, a detached `gw verify` (origin "early") waits until the edits go quiet and then runs
+ * exactly what Stop would. Every edit starts one; all but the last find newer bytes and exit.
+ */
+async function startEarlyVerify(root: string): Promise<void> {
+  if (EARLY_DISABLED()) return;
+  const config = await loadHookConfig(root);
+  if (config.stopVerify !== "auto" || config.verifyScope !== "affected" || config.earlyVerify === "off" || !config.requireValidationOnStop) return;
+  const verify = await import("../verify/index.js");
+  const invocation = resolveRuntimeInvocation();
+  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, [verify.VERIFY_ORIGIN_ENV]: "early" } });
+  child.on("error", () => {});
+  child.unref();
+}
+
+/** How long an early run waits for the edits to stop before it starts. */
+export const EARLY_QUIET_MS = 4_000;
+
+/**
+ * The early run itself (`gw verify` with GRAPHWARD_VERIFY_ORIGIN=early). Waits for quiet, steps aside
+ * for a live run, and skips bytes a passing record already covers.
+ */
+export async function runEarlyVerify(root: string, quietMs = EARLY_QUIET_MS): Promise<"ran" | "superseded" | "covered" | "unplanned" | "off"> {
+  const config = await loadHookConfig(root);
+  if (config.stopVerify !== "auto" || config.verifyScope !== "affected" || config.earlyVerify === "off") return "off";
+  const verify = await import("../verify/index.js");
+  const sources = async () => (await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : []).filter(isSourceFile);
+  const before = await verify.hashFiles(root, await sources());
+  await new Promise(resolve => setTimeout(resolve, quietMs));
+  const files = await sources();
+  if (JSON.stringify(await verify.hashFiles(root, files)) !== JSON.stringify(before)) return "superseded";
+  // One run at a time: a live run on these bytes decides them; a newer edit's run will follow.
+  if (await verify.runningVerification(root)) return "superseded";
+  const trivial = await (await import("../verify/trivial-change.js")).commentOnlyChanges(root, files);
+  const candidates = files.filter(file => !trivial.has(file));
+  if (!candidates.length || (await verify.coverageFor(root, candidates)).covered) return "covered";
+  const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
+  if (!plan.ok) return "unplanned";
+  const { budget, fullDepth } = stopRunSettings(config);
+  const { record } = await verify.runVerification(root, {
+    commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
+    affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
+    timeoutMs: budget, budgetMs: budget, affectedDepth: depth, origin: "early",
+  });
+  if (record.verdict === "pass" && depth < fullDepth) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? []).catch(() => {});
+  return "ran";
+}
+
+/** Remembers a sub-agent's task until its SubagentStart event, which carries only the agent type. */
+async function noteSubagentTask(root: string, input: HookInput): Promise<void> {
+  const state = await readState(root, input);
+  const type = typeof input.tool_input?.subagent_type === "string" ? input.tool_input.subagent_type : undefined;
+  const task = { ...(type ? { type } : {}), prompt: String(input.tool_input?.prompt).slice(0, 4000), at: new Date().toISOString() };
+  // Ten minutes is far longer than the gap between a Task call and its sub-agent's start.
+  const recent = (state.subagentTasks ?? []).filter(item => Date.now() - Date.parse(item.at) < 10 * 60_000);
+  await writeState(root, input, { ...state, subagentTasks: [...recent, task].slice(-8) });
+}
+
+/**
+ * SubagentStart: the sub-agent gets the context pack for its own task, as the main agent got one
+ * for the user's prompt. Explore and general-purpose sub-agents otherwise search from nothing, and
+ * stronger models hand them more of the work. The task text comes from the Task/Agent call that
+ * started it: the oldest pending one of the same agent type, else the oldest pending one.
+ */
+async function onSubagentStart(root: string, input: HookInput, config: HookConfig): Promise<HookDecision> {
+  if (config.promptContext !== "auto" || config.subagentContext === "off") return ALLOW;
+  const state = await readState(root, input);
+  const pending = state.subagentTasks ?? [];
+  if (!pending.length) return ALLOW;
+  const type = typeof input.agent_type === "string" ? input.agent_type : undefined;
+  const index = Math.max(0, pending.findIndex(task => type !== undefined && task.type === type));
+  const [task] = pending.splice(index, 1);
+  await writeState(root, input, { ...state, subagentTasks: pending }).catch(() => {});
+  const pack = await promptContextFor(root, task.prompt, config);
+  return pack ? context(pack.text.replace(/^GraphWard context for this request/, "GraphWard context for your task")) : ALLOW;
 }
 
 /** Context pack for a prompt, or undefined when not wanted, empty, failing or too slow. Never throws. */
@@ -1471,15 +1720,10 @@ async function unreportedBackgroundFailure(root: string, files: string[]): Promi
 
 async function verifyAtStop(root: string, candidates: string[], config: HookConfig): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string }> {
   const verify = await import("../verify/index.js");
-  const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
-  const changed = await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
-  const fullDepth = typeof config.affectedTestDepth === "number" ? config.affectedTestDepth : 2;
-  const directDepth = Math.min(fullDepth, typeof config.stopTestDepth === "number" && config.stopTestDepth >= 1 ? config.stopTestDepth : 1);
   // Direct tests first: they catch a broken module in seconds. A file only tested through another
   // module has no direct test, so the whole selection runs at Stop as before.
-  let depth = directDepth;
-  let plan = await verify.planAffectedRun(root, required, changed, depth);
-  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await verify.planAffectedRun(root, required, changed, depth); }
+  const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
+  const { fullDepth, budget } = stopRunSettings(config);
   if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.` };
   const failure = (record: import("../verify/index.js").VerificationRecord, cached: boolean) => {
     const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
@@ -1491,7 +1735,6 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
       "Fix the failure, then finish again: the Stop hook re-runs the affected tests itself. You do not need to run the test suite or `gw verify`.",
     ].filter(Boolean).join("\n");
   };
-  const budget = typeof config.stopVerifyTimeoutMs === "number" && config.stopVerifyTimeoutMs > 0 ? config.stopVerifyTimeoutMs : DEFAULT_STOP_VERIFY_MS;
   // A run that timed out or saw files change says nothing about the code: it is "not verified",
   // never a failure, whether it just ran or is reused below.
   const inconclusive = (record: import("../verify/index.js").VerificationRecord): string | undefined => {
@@ -1549,6 +1792,10 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
     } catch { /* best-effort */ }
   }
 
+  // Before verification: a feature built on guesses should be asked about, not verified first.
+  const sendBack = await specSendBack(root, input).catch(() => undefined);
+  if (sendBack) return block(sendBack);
+
   if (!config.requireValidationOnStop) return ALLOW;
   // A repeated Stop attempt is not validation evidence. The host may set
   // stop_hook_active after a block; keep evaluating the deterministic record.
@@ -1590,8 +1837,23 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   const verify = await import("../verify/index.js");
   // A verify on exactly these bytes is already running. Blocking cannot make it finish sooner; a
   // later Stop is judged by the record it writes. This ends the turn, it does not verify it.
-  const running = await verify.runningVerification(root);
-  const editedSince = running ? await verify.differingFiles(root, candidates, running.files) : [];
+  let running = await verify.runningVerification(root);
+  let editedSince = running ? await verify.differingFiles(root, candidates, running.files) : [];
+  // An early run (started when the edits went quiet) on these bytes is Stop's own run started
+  // sooner: wait for it within the Stop budget and use its record. One on older bytes is stopped.
+  if (running?.origin === "early") {
+    if (!editedSince.length) {
+      const until = Date.now() + stopRunSettings(config).budget;
+      while (Date.now() < until && (await verify.runningVerification(root))?.token === running.token) await new Promise(resolve => setTimeout(resolve, 250));
+    } else {
+      try { process.kill(running.pid, "SIGTERM"); } catch { /* already gone */ }
+      const until = Date.now() + 5_000;
+      while (Date.now() < until && (await verify.runningVerification(root))?.token === running.token) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if ((await coverageFor(root, candidates)).covered) return ALLOW;
+    running = await verify.runningVerification(root);
+    editedSince = running ? await verify.differingFiles(root, candidates, running.files) : [];
+  }
   if (running && !editedSince.length) {
     const minutes = Math.max(0, Math.round((Date.now() - Date.parse(running.startedAt)) / 60_000));
     return notice(`GraphWard: not verified yet. A verification of this change is still running (${minutes} min, process ${running.pid}); its result decides whether the change is verified.`);
@@ -1612,6 +1874,8 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   // Only hosts whose rendered Stop timeout exceeds the in-hook budget. On Antigravity this matters
   // most: it moves a long `gw verify` to the background and the agent polls it on every turn.
   if (config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host)) {
+    // The agent already ran these tests on these bytes and the host saw them pass.
+    if (await observedRunCovers(root, state, candidates, config).catch(() => false)) return ALLOW;
     const auto = await verifyAtStop(root, candidates, config);
     if (auto.kind === "pass") return ALLOW;
     if (auto.kind === "fail") return blockOnce(auto.message);
@@ -1777,7 +2041,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             if (input.session_id) {
               const state = await readState(root, input);
               const pending = triage.lane === "spec" || triage.lane === "clarify" ? { at: new Date().toISOString(), lane: triage.lane, request: promptText.slice(0, 4000) } : undefined;
-              if (pending || state.specPending) await writeState(root, input, { ...state, specPending: pending });
+              if (pending || state.specPending || state.specTurn) await writeState(root, input, { ...state, specPending: pending, specTurn: pending });
             }
             if (triage.trivial) packText = undefined; // the request already names its target
           }
@@ -1808,9 +2072,12 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
             await writeState(root, input, { ...state, observedPrompt: promptDigest });
           }
         }
+        if ((input.tool_name === "Task" || input.tool_name === "Agent") && typeof input.tool_input?.prompt === "string") await noteSubagentTask(root, input).catch(() => {});
         decision = await onPreToolUse(root, input, config, host); break;
       }
+      case "subagent-start": decision = await onSubagentStart(root, input, config); break;
       case "post-tool-use": {
+        if (input.tool_name === 'AskUserQuestion') await noteSpecTurn(root, input, "asked").catch(() => {});
         if (input.tool_name === 'AskUserQuestion' && host === 'claude-code') {
           const { recordAskResponse } = await import("../spec/answers.js");
           await recordAskResponse(root, input.session_id, input.tool_input?.questions, input.tool_response, input.tool_input).catch(() => 0);

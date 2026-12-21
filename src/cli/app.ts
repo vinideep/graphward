@@ -822,7 +822,9 @@ export async function main(): Promise<void> {
 
   if (options.command === "verify") {
     const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV, VERIFY_ORIGIN_ENV } = await import("../verify/index.js");
-    const { loadHookConfig } = await import("../hooks/index.js");
+    const { loadHookConfig, runEarlyVerify } = await import("../hooks/index.js");
+    // Started by the post-edit hook: wait for quiet, then run what Stop would. Never prints.
+    if (process.env[VERIFY_ORIGIN_ENV] === "early") { await runEarlyVerify(options.root).catch(() => undefined); if (readline) readline.close(); return; }
     const config = await loadHookConfig(options.root);
     const cf = await changedFiles(options.root);
     // Progress goes to stderr: a background run must show what it is doing before it finishes.

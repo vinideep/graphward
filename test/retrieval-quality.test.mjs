@@ -163,3 +163,29 @@ ANSWER_JSON: {"frontendFile": "frontend/...", "status": 0}`;
   assert.equal(retrievalQuery('Fix the crash in parseConfig. Make sure the project builds and the tests pass.'), 'Fix the crash in parseConfig.');
   assert.equal(retrievalQuery('Do not modify any files.'), 'Do not modify any files.', 'too little left: the whole prompt is used');
 });
+
+test('the pack pins the symbols and files the prompt names, and ranks a module named in the request (TKT-036)', async t => {
+  const filler = Array.from({ length: 40 }, (_, i) => `export const helper${i} = (value: number) => value + ${i};`).join('\n');
+  const root = await tree(t, {
+    '.graphward/gw.config.json': JSON.stringify({ providers: { policy: 'native' } }),
+    'src/search/rank.ts': `${filler}\nexport function scopedSearch(query: string) {\n  return query.split(" ");\n}\n`,
+    'src/ui/speedometer.ts': 'export const speed = (faster: boolean) => (faster ? "faster" : "slow"); // speed up, faster\n',
+    'src/freshness/index.ts': 'export interface FreshnessReport { stale: string[] }\nexport function computeFreshness(): FreshnessReport { return { stale: [] }; }\n',
+    'src/cli/app.ts': `${filler}\nexport function printActions(actions: string[]) { console.log(actions.join("\\n")); }\n${filler.replace(/helper/g, 'other')}\nexport async function runAudit(area: string) {\n  const findings = await scan(area); // audit findings\n  return findings;\n}\n`,
+  });
+  await mkdir(path.join(root, '.graphward/graph'), { recursive: true });
+  await writeFile(path.join(root, '.graphward/graph/dependency-graph.json'), JSON.stringify({ nodes: [
+    { id: 'symbol:src/search/rank#scopedSearch', kind: 'symbol', label: 'scopedSearch', path: 'src/search/rank', metadata: { line: 41, sourcePath: 'src/search/rank.ts' } },
+  ], edges: [] }));
+  const lines = pack => pack.text.split('\n').filter(line => line.startsWith('- '));
+
+  const symbol = await buildPromptContext(root, 'Fix the off-by-one in scopedSearch when the query is empty');
+  assert.match(lines(symbol)[0], /^- src\/search\/rank\.ts:41-\d+ — export function scopedSearch.*\(named in the request\)$/);
+
+  const file = await buildPromptContext(root, 'In src/cli/app.ts make `gw audit` print the findings count to stderr');
+  assert.match(lines(file)[0], /^- src\/cli\/app\.ts:\d+-\d+ — .*\(named in the request\)$/);
+  assert.match(file.text, /runAudit|audit findings/, 'the quoted command picks the span inside the named file');
+
+  const module = await buildPromptContext(root, 'Speed up the freshness report on big repos');
+  assert.match(lines(module)[0], /src\/freshness\/index\.ts/, 'the module the request names outranks words like "speed"');
+});

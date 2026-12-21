@@ -34,6 +34,8 @@ Requirements have one of two sources:
 | `s12_setup_config_location` | Show the config location and docs link after setup (jrnl-org/jrnl#1694) | 4 (3 user, 1 code) |
 | `s13_context_budget_warning` | Warn when an invalid `--budget` is ignored (cli/cli#3839) | 4 (user) |
 | `s14_visualize_browser` | A browser setting for `visualize --open` (cli/cli#858) | 4 (user) |
+| `s15_audit_findings_count` | A findings count for `graphward audit <area>` (jrnl-org/jrnl#1454) | 5 (user) |
+| `s16_gate_same_base` | Abort `gw gate --base` from the base branch (cli/cli#11903) | 4 (3 user, 1 code) |
 
 s4–s6 are held out: they were written after the contract questions in `src/spec/grounding.ts`, which were prompted by what s1 missed.
 
@@ -45,6 +47,8 @@ s7–s9 are real feature requests from another project, [jrnl](https://github.co
 s10–s11 come the same way from a second project, the [GitHub CLI](https://github.com/cli/cli). They were added after GraphWard's triage and send-back were changed in response to s7–s9 (round 5), so they are the held-out check for those changes. In s11 the requester proposed exit code 2, which the maintainers rejected because 2 was taken; in GraphWard 2 is the usage-error code, so the code itself answers that part.
 
 s12–s14 were chosen after the behaviour questions (round 7) were written, from the most recent merged pull requests that close an enhancement issue and map onto a GraphWard command. They are held out: do not tune on them.
+
+s15–s16 were chosen after the quoted-output rule (round 9) was written, from the newest merged pull requests that close an enhancement issue and settle the exact text of a new or changed output line. They are held out too.
 
 ## Metrics (per run)
 

@@ -97,6 +97,8 @@ export interface BuildGraphResult {
   edgeCount: number;
   fileCount: number;
   wasIncremental: boolean;
+  /** What a SCIP index added, when one was read. */
+  scip?: import("./parsers/scip-index.js").ScipMergeResult;
 }
 
 // Current git HEAD sha, or undefined for non-git dirs.
@@ -214,6 +216,13 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
     result.graph = reconciliation.graph;
     providerQuarantine = reconciliation;
   }
+  // Call edges a SCIP indexer resolved with type information (index.scip, .graphward/scip/*.scip).
+  const graphOptions = ((await loadGwConfig(root)).graph ?? {}) as { scip?: unknown };
+  let scip: BuildGraphResult["scip"];
+  if (graphOptions.scip !== "off") {
+    const { mergeScipCallEdges } = await import("./parsers/scip-index.js");
+    scip = await mergeScipCallEdges(root, result.graph).catch(() => undefined);
+  }
   result.nodeCount = result.graph.nodes.length;
   result.edgeCount = result.graph.edges.length;
 
@@ -246,6 +255,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
     edgeCount: result.edgeCount,
     fileCount: result.fileCount,
     wasIncremental,
+    ...(scip?.indexes.length ? { scip } : {}),
   };
 }
 

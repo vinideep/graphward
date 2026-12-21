@@ -15,7 +15,7 @@ const TEST_FILE = /(?:\.test\.|\.spec\.|(?:^|\/)(?:tests?|__tests__)\/)/;
 
 let cachedGraph: { mtimeMs: number; graph: DependencyGraph } | undefined;
 
-async function loadGraph(root: string): Promise<DependencyGraph | undefined> {
+export async function loadGraph(root: string): Promise<DependencyGraph | undefined> {
   const file = path.join(root, GRAPH);
   try {
     const { mtimeMs } = await stat(file);
@@ -53,11 +53,15 @@ export async function editContextFor(root: string, rel: string, session: string)
     await mkdir(path.dirname(seenFile), { recursive: true });
     await writeFile(seenFile, JSON.stringify([...seen, rel]));
   } catch { /* the note is advisory; repeating it is harmless */ }
-  if (!importers.length && !tests.length) return undefined;
+  // Which of its functions other files call, so a signature change is made knowing the cost.
+  const { calledFunctions } = await import("./signature-guard.js");
+  const called = calledFunctions(graph as never, rel).slice(0, 4);
+  if (!importers.length && !tests.length && !called.length) return undefined;
   const list = (items: string[], max: number) => `${items.slice(0, max).join(", ")}${items.length > max ? ` (+${items.length - max} more)` : ""}`;
   return [
     `GraphWard (${rel}):`,
     importers.length ? `imported by ${list(importers, MAX_IMPORTERS)}; keep their usage compatible.` : "no other module imports it.",
     tests.length ? `Covering tests: ${list(tests, MAX_TESTS)}; run these rather than the whole suite.` : "No test covers it yet.",
-  ].join(" ");
+    called.length ? `Called from other files: ${called.map(item => `${item.name} (${item.sites} call site${item.sites === 1 ? "" : "s"} in ${item.files} file${item.files === 1 ? "" : "s"})`).join(", ")}; changing their parameters means updating those calls.` : "",
+  ].filter(Boolean).join(" ");
 }

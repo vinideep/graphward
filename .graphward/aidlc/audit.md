@@ -143,3 +143,29 @@ The maintainer asked for three runs per cell on s7–s14 (GraphWard against plai
 - Hidden tests: plain + ask 96.3%, GraphWard 96.9%. No accuracy gap; every miss is exact output wording.
 - GraphWard took 52% less time (2.9 against 6.1 minutes); cost is level ($0.346 against $0.343).
 - The harness now flags runs cut short by an API error (`apiError`, exit 3) and the summary leaves them out.
+
+## 2026-12-14 · TKT-034 done
+
+The maintainer asked to start the output-wording question with fresh real issues.
+- The spec session now has the agent quote every new or changed output line before the final yes (`cc378fa`).
+- Held-out s15 (jrnl#1454) and s16 (cli/cli#11903) were added (`fb7bddf`).
+- Round 9, n=2: plain + ask 87.5%, GraphWard 35%. GraphWard asked nothing: s15 routed to the answer lane, and in s16 the agent ignored the spec lane. The rule was not exercised.
+
+## 2026-12-14 · TKT-035 done
+
+The maintainer approved a one-time Stop send-back for spec-lane turns built without questions; the user approves nothing.
+- `77bccdc`: Stop blocks once when a spec or clarify prompt ends with source edits, no AskUserQuestion and no spec session.
+- s16 GraphWard, n=2: 0.50 → 0.75. Both runs asked after the send-back and got the exact message; cost $0.22 against $0.15.
+
+## 2026-12-21 · TKT-036 done
+
+The maintainer asked to fix the weak spots and leave the benchmarks to them.
+- Routing, an edit-time send-back, the setting detector and context-pack precision: `cd1f4f8`, `e4c5cb2`, `09b0e76`, `5c76b33`.
+- No model benchmark was run here. Requirements: benchmark/GOAL-CHECK-2026-12.md.
+
+## 2026-12-21 · TKT-037 done
+
+The maintainer asked for every item in docs/plans/2026-12-next-improvements.md at once.
+- Nine commits, from `c19288d` to `6b49466`. Each item can be turned off in config.
+- Retrieval benchmark: tune recall went from 57% to 63%, and held-out recall from 62% to 65%.
+- No model benchmark was run here. The goal check gains section E (retrieval) and section F (competitor arms).

@@ -118,7 +118,7 @@ const CAPABILITY_REQUEST = new RegExp([
   /^\[?(?:feature(?: request| suggestion)?|proposal|request|rfc|enhancement|idea|feat)\]?\s*[:\-–]/.source,
   /^(?:please\s+)?(?:add|create|build|implement|introduce|write|generate|support|allow|let|enable|expose|extend|provide|configure|parallel[iz]e|honou?r|respect|warn|notify|send|reload|indicate|manage|align|accept|avoid|prevent)\s/.source,
   /(?:^|[.!?;]\s+)(?:please\s+)?(?:warn|notify|tell|let|allow|show|ask|prompt)\s+(?:me|us|users?|the user|people)\b(?! know\b)(?!\s+(?:who|what|where|which|how|why|all|the|a list|everything)\b)/.source,
-  /^make\b[^.?!]{1,60}\b(?:configurable|optional|customi[sz]able|possible|available|work with)\b/.source,
+  /^make\b[^.?!]{1,60}\b(?:configurable|optional|customi[sz]able|possible|available|work with|ready|compatible)\b/.source,
   /^(?:an? )?(?:option|ability|way|setting|flag|mode|support) (?:to|for)\b/.source,
   /\b(?:would|'d|will)(?: also| really| definitely)? be (?:so |very |really )?(?:nice|great|good|useful|helpful|handy|cool)\b|\bwould be (?:more |much more )?(?:logical|preferable|consistent|intuitive|convenient)\b|\b(?:i|we)(?: would|'d) love\b/.source,
   /\bshould (?:also )?(?:be )?(?:displayed|shown|printed|offered|prompted|available|possible|optional|configurable)\b/.source,
@@ -133,6 +133,20 @@ const CAPABILITY_REQUEST = new RegExp([
   /^(?![^\n]*\?)(?!(?:what|where|when|which|who|whom|why|how|should|shall|is|are|can|could|do|does|did|would|will)\b)[^.?!;,\n]{2,80}?\bshould (?:not |only |just |also |always |never )?(?:be )?(?!work\b|working\b|crash|fail|panic|error|throw|happen)[a-z]{3,}/.source,
   /^(?:an? |the )?(?:[^\s.?!]+ ){1,3}(?:option|flag|setting|mode|subcommand|command) (?:to|for|that)\b/.source,
   /\bwould (?:really |greatly |also |definitely )?help\b(?! (?:me |us )?(?:to )?(?:know|understand|see|find|figure|learn|decide)\b)/.source,
+  // Proposals in the body (TKT-036, tune half only): "I suggest adding…", "would be a valuable feature",
+  // "Should we support…", "Need some toggling option", "we can make it preserve…", a "Supporting X" title,
+  // and the benefit a change would bring ("would give clearer feedback").
+  /\bi(?: would|'d)? (?:suggest|propose) (?:adding|to add|supporting|making|allowing|introducing|changing|exposing|an? (?:new |separate )?(?:option|flag|setting|way|mode|command)|that (?:\w+ ){1,4}(?:should|could|be|is)\b)/.source,
+  /\bwould be (?:a |an )?(?:very |really |extremely |super )?(?:valuable|useful|nice|great|welcome|helpful|handy|good) (?:feature|addition|improvement|option|enhancement)\b/.source,
+  /(?:^|[.!?]\s+|\n\s*)should we (?:also )?(?:support|allow|offer|add|provide|expose)\b(?![^?\n]*\b(?:already|or not|instead)\b)/.source,
+  /\bneed (?:some|an?|the|another) (?:\w+ ){0,2}(?:option|setting|toggle|switch|flag|mode|button)\b/.source,
+  /\b(?:we|you) (?:can|could) make (?:it|this|them) (?!work\b)[a-z]{4,}/.source,
+  /^supporting\s/.source,
+  /\bwould (?:give|provide|make for) (?:a |much )?(?:clearer|better|nicer|more useful|more helpful)\b/.source,
+  // An output verb opening a title, then a description of what the program does today: a change to
+  // what the program prints ("Report the number of X. Right now it simply lists…"), not a request to
+  // show the agent's own findings. "Show me…" stays a read.
+  /^(?:report|show|display|print|log|count|list|indicate|surface|mention|include)\s+(?!(?:me|us)\b)[^\n?]{3,140}?(?:[.!:]\s|\s{2,}|\n)[\s\S]{0,300}?\b(?:right now|currently|at the moment|at present|as of now|by default)\b/.source,
   /^(?:when|whenever|if|once|after|before)\b[^,.;]{3,},\s*(?:please\s+)?(?:warn|add|show|print|log|let|allow|support|send|notify|ask|prompt|skip|use|create|make|display|offer|fail|exit|refuse|stop|return|emit|raise|report|keep|retry|include|offer)\b/.source,
 ].join("|"), "i");
 
@@ -167,7 +181,7 @@ export function requestSignals(prompt: string): RequestSignals {
   return { asksHowOrWhy, capability, defect, chore: CHORE.test(text) };
 }
 
-const SPEC_SESSION_STEPS ="start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
+const SPEC_SESSION_STEPS ="start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
