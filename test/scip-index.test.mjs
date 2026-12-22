@@ -112,3 +112,74 @@ test('documents edited after the index was written are skipped; graph.scip "off"
   assert.equal(off.scip, undefined);
   assert.equal(edge(await graphOf(root), 'symbol:src/App#App.main', 'symbol:src/App#App.helper'), undefined);
 });
+
+/** A stand-in scip-python on PATH: writes the Python index to --output and counts its runs. */
+async function fakeIndexer(t, root, { fail = false } = {}) {
+  const bin = path.join(root, '.bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(path.join(bin, 'index.bin'), pythonIndex);
+  const script = path.join(bin, 'scip-python');
+  await writeFile(script, `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path');
+fs.appendFileSync(${JSON.stringify(path.join(bin, 'runs'))}, 'x');
+if (${fail}) { console.error('scip-python: no python environment'); process.exit(2); }
+const out = process.argv[process.argv.indexOf('--output') + 1];
+fs.copyFileSync(${JSON.stringify(path.join(bin, 'index.bin'))}, out);
+`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; });
+  return { runs: async () => (await readFile(path.join(bin, 'runs'), 'utf8').catch(() => '')).length };
+}
+
+async function pythonOnly(t) {
+  const root = await project(t);
+  await rm(path.join(root, 'index.scip'));
+  await rm(path.join(root, '.graphward/scip'), { recursive: true });
+  await rm(path.join(root, 'src/App.java'));
+  return root;
+}
+
+test('explicit builds run an installed SCIP indexer once its sources change, and read what it wrote', async t => {
+  const root = await pythonOnly(t);
+  const indexer = await fakeIndexer(t, root);
+  // Hook-style builds never run indexers.
+  const plain = await buildGraph(root, { write: true, providerEvidence: false });
+  assert.equal(plain.scipIndexers, undefined);
+  assert.equal(await indexer.runs(), 0);
+
+  const result = await buildGraph(root, { write: true, providerEvidence: false, scipIndexers: true });
+  assert.equal(await indexer.runs(), 1);
+  assert.equal(result.scipIndexers.find(run => run.tool === 'scip-python')?.ok, true);
+  assert.equal(result.scipIndexers.find(run => run.tool === 'scip-java'), undefined, 'no Java files, no Java indexer');
+  assert.ok(edge(await graphOf(root), 'symbol:src/report#render', 'symbol:src/billing#compute')?.metadata.scip, 'the new index was read in the same build');
+
+  // Nothing changed: the index is current and the indexer does not run again.
+  const again = await buildGraph(root, { write: true, providerEvidence: false, scipIndexers: true });
+  assert.equal(again.scipIndexers.find(run => run.tool === 'scip-python')?.skipped, 'current');
+  assert.equal(await indexer.runs(), 1);
+
+  // A source edit makes it stale.
+  const later = new Date(Date.now() + 60_000);
+  await utimes(path.join(root, 'src/report.py'), later, later);
+  await buildGraph(root, { write: true, providerEvidence: false, scipIndexers: true });
+  assert.equal(await indexer.runs(), 2);
+
+  // graph.scip "read" uses indexes already written but never runs an indexer.
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, graph: { scip: 'read' } }));
+  await utimes(path.join(root, 'src/report.py'), new Date(Date.now() + 120_000), new Date(Date.now() + 120_000));
+  const read = await buildGraph(root, { write: true, providerEvidence: false, scipIndexers: true });
+  assert.equal(read.scipIndexers, undefined);
+  assert.equal(await indexer.runs(), 2);
+});
+
+test('a failing SCIP indexer leaves the graph built without it', async t => {
+  const root = await pythonOnly(t);
+  await fakeIndexer(t, root, { fail: true });
+  const result = await buildGraph(root, { write: true, providerEvidence: false, scipIndexers: true });
+  const run = result.scipIndexers.find(item => item.tool === 'scip-python');
+  assert.equal(run.ok, false);
+  assert.match(run.detail, /exit 2: scip-python: no python environment/);
+  assert.ok(result.nodeCount > 0);
+  assert.equal(result.scip, undefined, 'no index was written');
+});

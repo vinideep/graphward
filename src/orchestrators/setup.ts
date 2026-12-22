@@ -175,7 +175,7 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
 
   // 4. Build the real dependency + call graph (also regenerates the brief).
   try {
-    const g = await buildGraph(root, { providerEvidence: graphifyOk });
+    const g = await buildGraph(root, { providerEvidence: graphifyOk, scipIndexers: true });
     result.graph = { nodeCount: g.nodeCount, edgeCount: g.edgeCount, fileCount: g.fileCount };
     log(`Graph built: ${g.nodeCount} nodes, ${g.edgeCount} edges (${g.fileCount} files).`);
   } catch (e) {
