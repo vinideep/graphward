@@ -226,6 +226,8 @@ export function claudeCodeHookSettings(): string {
 }
 /** Hosts whose rendered Stop hook timeout leaves room for in-hook affected verification. */
 const IN_HOOK_VERIFY_HOSTS: ReadonlySet<HookHost> = new Set(["claude-code", "antigravity", "antigravity-cli"]);
+/** Stop runs the affected tests itself on this host, with this configuration. */
+const verifiesAtStop = (config: HookConfig, host: HookHost) => config.requireValidationOnStop && config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host);
 /** Rendered Claude Code and Antigravity Stop hook timeout; the in-hook verification budget stays below it. */
 export const STOP_HOOK_TIMEOUT_SECONDS = 300;
 const DEFAULT_STOP_VERIFY_MS = 60_000;
@@ -1728,7 +1730,7 @@ async function noteSubagentTask(root: string, input: HookInput): Promise<void> {
  * stronger models hand them more of the work. The task text comes from the Task/Agent call that
  * started it: the oldest pending one of the same agent type, else the oldest pending one.
  */
-async function onSubagentStart(root: string, input: HookInput, config: HookConfig): Promise<HookDecision> {
+async function onSubagentStart(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
   if (config.promptContext !== "auto" || config.subagentContext === "off") return ALLOW;
   const state = await readState(root, input);
   const pending = state.subagentTasks ?? [];
@@ -1737,12 +1739,12 @@ async function onSubagentStart(root: string, input: HookInput, config: HookConfi
   const index = Math.max(0, pending.findIndex(task => type !== undefined && task.type === type));
   const [task] = pending.splice(index, 1);
   await writeState(root, input, { ...state, subagentTasks: pending }).catch(() => {});
-  const pack = await promptContextFor(root, task.prompt, config);
+  const pack = await promptContextFor(root, task.prompt, config, host);
   return pack ? context(pack.text.replace(/^GraphWard context for this request/, "GraphWard context for your task")) : ALLOW;
 }
 
 /** Context pack for a prompt, or undefined when not wanted, empty, failing or too slow. Never throws. */
-async function promptContextFor(root: string, prompt: string, config: HookConfig): Promise<import("../context/prompt-context.js").PromptContext | undefined> {
+async function promptContextFor(root: string, prompt: string, config: HookConfig, host: HookHost): Promise<import("../context/prompt-context.js").PromptContext | undefined> {
   try {
     const { buildPromptContext, wantsPromptContext } = await import("../context/prompt-context.js");
     if (!wantsPromptContext(prompt)) return undefined;
@@ -1751,7 +1753,7 @@ async function promptContextFor(root: string, prompt: string, config: HookConfig
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => { controller.abort(); resolve(undefined); }, limit); });
-    const pack = await Promise.race([buildPromptContext(root, prompt, { budgetTokens: typeof config.promptContextTokens === "number" ? config.promptContextTokens : 1200, signal: controller.signal }), timeout]);
+    const pack = await Promise.race([buildPromptContext(root, prompt, { budgetTokens: typeof config.promptContextTokens === "number" ? config.promptContextTokens : 1200, signal: controller.signal, verifiesAtStop: verifiesAtStop(config, host) }), timeout]);
     if (timer) clearTimeout(timer);
     return pack;
   } catch { return undefined; }
@@ -1974,7 +1976,7 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   let autoNote: string | undefined;
   // Only hosts whose rendered Stop timeout exceeds the in-hook budget. On Antigravity this matters
   // most: it moves a long `gw verify` to the background and the agent polls it on every turn.
-  if (config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host)) {
+  if (verifiesAtStop(config, host)) {
     // The agent already ran these tests on these bytes and the host saw them pass.
     const own = await observedRunCovers(root, state, candidates, config).catch(() => ({ covers: false, passed: [] as string[] }));
     if (own.covers) return ALLOW;
@@ -2127,7 +2129,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           trivialRequest = triageRequest(rawPrompt, []).trivial;
         }
         // An answer needs no code search; a question the user asks back ("which files import it?") does.
-        const pack = config.promptContext === "auto" && promptText && !trivialRequest && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config) : undefined;
+        const pack = config.promptContext === "auto" && promptText && !trivialRequest && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config, host) : undefined;
         let guidance: string | undefined = reply;
         let packText = pack?.text;
         if (config.promptTriage === "auto" && promptText && !observed.confirmed && !reply) {
@@ -2171,6 +2173,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         }
         const backgroundFailure = await unreportedBackgroundFailure(root, []).catch(() => undefined);
         const note = [backgroundFailure, confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
+        if (packText && pack?.covered) await import("./edit-context.js").then(module => module.skipEditContext(root, pack.covered!, sessionId(input))).catch(() => {});
         decision = note ? context(note) : ALLOW; break;
       }
       case "pre-tool-use": {
@@ -2188,7 +2191,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         if ((input.tool_name === "Task" || input.tool_name === "Agent") && typeof input.tool_input?.prompt === "string") await noteSubagentTask(root, input).catch(() => {});
         decision = await onPreToolUse(root, input, config, host); break;
       }
-      case "subagent-start": decision = await onSubagentStart(root, input, config); break;
+      case "subagent-start": decision = await onSubagentStart(root, input, config, host); break;
       case "post-tool-use": {
         if (input.tool_name === 'AskUserQuestion') await noteSpecTurn(root, input, "asked").catch(() => {});
         if (input.tool_name === 'AskUserQuestion' && host === 'claude-code') {

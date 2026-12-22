@@ -552,6 +552,16 @@ async function narrowCommands(root: string, commands: string[], tests: string[],
 }
 
 /**
+ * One command that runs `tests` the way this project's own checks do (its build step included when a
+ * changed file is compiled), or undefined when the project has no command that takes test files.
+ */
+export async function commandForTests(root: string, tests: string[], changed: string[]): Promise<string | undefined> {
+  if (!tests.length || tests.some(file => !/^[A-Za-z0-9_.@+/-]+$/.test(file) || file.startsWith("-"))) return undefined;
+  const narrowed = Object.values(await narrowCommands(root, await requiredCheckCommands(root), tests, changed)).filter((command): command is string => !!command);
+  return narrowed.length ? narrowed.join(" && ").replace(/'([\w.@+/-]+)'/g, "$1") : undefined;
+}
+
+/**
  * Outside Git (an umbrella folder of repositories) there is no HEAD to diff against, so the change
  * set is every file that differs from the latest passing run of the same required checks. An
  * affected-scope pass counts only when it was itself measured against such a run.

@@ -70,6 +70,8 @@ export const NAMED_PATH = /(?:^|[\s`'"(])((?:[\w.@-]+\/)+[\w.-]+\.[a-z]{1,5})(?=
 export const NAMED_SYMBOL = /`([A-Za-z_$][\w$]{3,})`|(?<![\w./-])([a-z]+(?:[A-Z][a-z0-9]*)+|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+|[a-z]+(?:_[a-z0-9]+)+)(?![\w(/-]|\.\w)/g;
 /** Listed in full up to this many files; past it the list says how many it left out. */
 const MAX_USERS = 80;
+/** More files than this name the target: nothing is said about the ones no import leads to. */
+const MAX_MENTIONS = 300;
 /** More changed files than this since the graph was built: too stale to re-check in a prompt hook. */
 const MAX_RECHECK = 1500;
 
@@ -271,13 +273,14 @@ export async function impactList(root: string, prompt: string, graph: GraphFile)
   // function of the same name, or a use no import edge led to, is reported instead.
   const inCode = new RegExp(`(?<![\\w$])(?:${symbolNames.map(escape).join("|")})(?![\\w$])`);
   const unlinked: string[] = [];
-  for (const file of (others ?? []).slice(0, 60)) if (inCode.test(codeOnly(await textOf(file) ?? ""))) unlinked.push(file);
+  const checked = (others?.length ?? 0) <= MAX_MENTIONS ? others : undefined;
+  for (const file of checked ?? []) if (inCode.test(codeOnly(await textOf(file) ?? ""))) unlinked.push(file);
   return {
     targets: targets.map(({ name, file }) => ({ name, file })),
     names: [...allNames],
     users: [...users.values()].sort((a, b) => Number(a.test) - Number(b.test) || a.path.localeCompare(b.path)),
     checkedChanges: changed !== undefined,
-    mentions: others?.filter(file => !unlinked.includes(file)),
+    mentions: checked?.filter(file => !unlinked.includes(file)),
     ...(unlinked.length ? { unlinked } : {}),
   };
 }
@@ -333,14 +336,61 @@ export async function useSites(root: string, list: ImpactList, max = MAX_SITES):
   return sites.length ? sites : undefined;
 }
 
+export interface DefinitionText { path: string; line: number; lines: string[]; /** The definition goes on past `lines`. */ cut: boolean }
+/** A longer definition is cut: the agent opens it if the change reaches that far. */
+const MAX_DEFINITION = 24;
+
+/**
+ * Each target's definition as it is now, from its first line to the end of its block. A new
+ * signature changes the body too, and with one line shown every agent opened the file first.
+ */
+export async function definitionTexts(root: string, list: ImpactList, sites: UseSite[]): Promise<DefinitionText[]> {
+  const found: DefinitionText[] = [];
+  for (const target of list.targets) {
+    if (!target.name) continue;
+    const declares = new RegExp(`^\\s*(?:(?:export|default|declare|async|public|private|protected|static|pub)\\s+)*(?:function\\*?|class|interface|type|enum|const|let|var|def|fn|func)\\s+${escape(target.name)}(?![\\w$])`);
+    const site = sites.find(item => item.path === target.file && declares.test(item.text));
+    if (!site) continue;
+    const text = await readFile(path.join(root, site.path), "utf8").catch(() => undefined);
+    if (text === undefined) continue;
+    const all = text.split("\n");
+    const indent = (line: string) => line.length - line.trimStart().length;
+    const own = indent(all[site.line - 1]);
+    let end = site.line;
+    // A one-line definition ends where it starts; a block ends at the first closing line, or, in
+    // Python, before the first line, at the definition's own indent.
+    if (!/;\s*$|\}\s*$/.test(all[site.line - 1])) for (let index = site.line; index < all.length; index++) {
+      const line = all[index];
+      if (!line.trim()) continue;
+      if (indent(line) > own) { end = index + 1; continue; }
+      const closing = /^[{)}\]]/.test(line.trim());
+      if (closing) end = index + 1;
+      // `): Promise<void> {` closes a parameter list and opens the body.
+      if (!closing || !/[{(:]\s*$/.test(line)) break;
+    }
+    const cut = end - site.line + 1 > MAX_DEFINITION;
+    found.push({ path: site.path, line: site.line, lines: all.slice(site.line - 1, cut ? site.line - 1 + MAX_DEFINITION : end), cut });
+  }
+  return found;
+}
+
 /** The pack's lines for a change to every use: each file once, then its lines as they are now. */
-export function useSiteLines(list: ImpactList, sites: UseSite[]): string[] {
+export function useSiteLines(list: ImpactList, sites: UseSite[], definitions: DefinitionText[] = []): string[] {
   const names = [...new Set(list.targets.flatMap(target => target.name ? [target.name] : []))].join(" or ");
   const files = [...new Set(sites.map(site => site.path))];
-  const lines = [`Every line that defines, imports or uses ${names}: ${sites.length} in ${files.length} file(s), from the dependency graph and the current files. The list is complete, so there is no need to search again. One scripted replacement over these files (perl -pi -e works the same on macOS and Linux) saves opening each:`];
+  // Said only when git was asked: agents re-ran exactly this search because the note did not say so.
+  const searched = list.mentions ? ` A search of every source file for ${names} ${list.unlinked?.length || list.mentions.length ? "found only these and the files named at the end" : "found no other"}, so searching again gives the same list.` : " The list is complete, so there is no need to search again.";
+  const lines = [`Every line that defines, imports or uses ${names}: ${sites.length} in ${files.length} file(s), read from the files when this message was sent.${searched} One scripted replacement over these files (perl -pi -e works the same on macOS and Linux) saves opening each:`];
   for (const file of files) {
     lines.push(`- ${file}`);
-    for (const site of sites.filter(item => item.path === file)) lines.push(`  ${site.line}: ${site.text.length > 180 ? `${site.text.slice(0, 177)}...` : site.text}`);
+    const own = definitions.filter(item => item.path === file);
+    for (const site of sites.filter(item => item.path === file)) {
+      const definition = own.find(item => site.line >= item.line && site.line < item.line + item.lines.length);
+      if (!definition) { lines.push(`  ${site.line}: ${site.text.length > 180 ? `${site.text.slice(0, 177)}...` : site.text}`); continue; }
+      if (site.line !== definition.line) continue; // inside the definition shown
+      definition.lines.forEach((line, index) => lines.push(`  ${definition.line + index}: ${line.length > 400 ? `${line.slice(0, 397)}...` : line}`));
+      if (definition.cut) lines.push("  (the definition goes on)");
+    }
   }
   if (list.unlinked?.length) lines.push(unlinkedLine(list.unlinked));
   if (list.mentions?.length) lines.push(`- Only in comments, strings or test fixtures, not a use: ${list.mentions.slice(0, 12).join(", ")}${list.mentions.length > 12 ? ` (+${list.mentions.length - 12} more)` : ""}`);
