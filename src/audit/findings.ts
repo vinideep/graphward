@@ -1,3 +1,4 @@
+import { hostEnv } from "../process/host-env.js";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -331,7 +332,7 @@ export async function proveFinding(root: string, id: string, test: string, comma
   const cmd = command?.trim() || `node --test ${JSON.stringify(testPath)}`;
   // A test runner sets NODE_TEST_CONTEXT for its children; a nested `node --test` that inherits it
   // reports to that parent and exits 0 even when its tests fail.
-  const env = { ...process.env };
+  const env = { ...hostEnv() };
   delete env.NODE_TEST_CONTEXT;
   const run = spawnSync(cmd, { cwd: root, shell: true, encoding: "utf8", timeout: 300_000, env, maxBuffer: 32 * 1024 * 1024 });
   const full = `${run.stdout ?? ""}${run.stderr ?? ""}`;

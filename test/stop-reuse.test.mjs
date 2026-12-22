@@ -13,6 +13,10 @@ import { testSummaryPassed, andChain, commandCovers, responseSucceeded } from '.
 import { runHook, runEarlyVerify } from '../dist/hooks/index.js';
 import { readRecords, runningVerification, isLintCommand } from '../dist/verify/index.js';
 
+// When GraphWard's own Stop or early run executes this file, it sets these for its child processes.
+// The fixtures here are separate projects, so they must not see them.
+for (const name of ['GRAPHWARD_VERIFYING', 'GRAPHWARD_VERIFY_ORIGIN', 'GRAPHWARD_NO_BACKGROUND_VERIFY']) delete process.env[name];
+
 test('a test summary counts only with passes and no failure', () => {
   assert.equal(testSummaryPassed('TAP version 13\n# tests 3\n# pass 3\n# fail 0\n'), true, 'node --test TAP');
   assert.equal(testSummaryPassed('ℹ tests 2\nℹ pass 2\nℹ fail 0\n'), true, 'node --test spec reporter');

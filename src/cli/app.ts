@@ -1052,6 +1052,8 @@ export async function main(): Promise<void> {
       result = await buildGraph(options.root, {
         update: options.update_,
         files: options.files.length > 0 ? options.files : undefined,
+        // A hook-started background rebuild never runs indexers; an explicit `gw map` does.
+        scipIndexers: process.env.GRAPHWARD_BACKGROUND_INDEX !== "1",
       });
     } finally {
       // Started by the hook fast path: clear its marker so the next deferral can start a new job.
@@ -1060,6 +1062,11 @@ export async function main(): Promise<void> {
     output.write(`Graph built: ${result.graphPath}\n`);
     output.write(`  ${result.nodeCount} nodes, ${result.edgeCount} edges (${result.fileCount} source files scanned)\n`);
     if (result.wasIncremental) output.write("  [incremental update]\n");
+    for (const run of result.scipIndexers ?? []) {
+      if (run.skipped === "not-installed") continue;
+      output.write(`  ${run.tool}: ${run.skipped === "current" ? "index current" : run.ok ? `indexed in ${(run.elapsedMs / 1000).toFixed(1)} s` : `failed (${run.detail}); graph built without it`}\n`);
+    }
+    if (result.scip?.indexes.length) output.write(`  SCIP: ${result.scip.edgesAdded} call edges added, ${result.scip.edgesConfirmed} confirmed\n`);
     if (readline) readline.close();
     return;
   }

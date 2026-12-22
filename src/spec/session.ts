@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { matchUserAnswer, readUserWords } from "./answers.js";
+import { ASK_IN_CHAT } from "./ask.js";
 
 /**
  * Grounded question sessions (docs/plans/2026-12-specs-and-clarification.md).
@@ -341,7 +342,7 @@ export function nextStep(session: SpecSession): NextStep {
   let instruction: string;
   if (session.confirmedAt) instruction = "Confirmed. Write the spec from these decisions; do not re-ask them.";
   else if (facts.length) instruction = "First answer the open facts from the repository (search, read, find_symbol/who_calls) and record them with file:line evidence (action \"resolve\", or several at once as facts with answer + evidence in action \"add\"). Never ask the user a fact.";
-  else if (round.length) instruction = `Ask these ${round.length} question(s) in ONE AskUserQuestion call (as given: recommended option first), then record the answers with action "answer" (in the same call, add any follow-up questions and skip categories that do not apply). Do not ask anything the repository can answer.`;
+  else if (round.length) instruction = `Ask these ${round.length} question(s) in ONE AskUserQuestion call (as given: recommended option first), then record the answers with action "answer" (in the same call, add any follow-up questions and skip categories that do not apply). Do not ask anything the repository can answer. ${ASK_IN_CHAT}`;
   else if (open.length) instruction = "Open questions are waiting on prerequisites that are themselves open; settle those first.";
   else if (cov.uncovered.length) instruction = `Coverage is incomplete: ${cov.uncovered.map(id => `${id} (${CATEGORIES[id]})`).join(", ")}. For each, add the questions this request raises (facts or decisions) with action "add", or mark the category not applicable with a reason using action "skip". Do it in one call: questions, facts with answer + evidence, and categories to skip together.`;
   else instruction = `Every category is settled. Show the summary to the user and ask for a final yes. ${QUOTE_OUTPUT} On yes call action "confirm". On changes, record them with "answer" first.`;

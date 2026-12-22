@@ -272,3 +272,122 @@ test('a spec-lane request is sent back once before its first edit when nothing w
   assert.match(await stop('b5'), /built without asking the user anything/);
   assert.doesNotMatch(await stop('b5'), SENT_BACK, 'once');
 });
+
+/** A project with triage on, a live spec_session server and one source file. */
+async function chatProject(t) {
+  const root = await project(t);
+  const { runHook } = await import('../dist/hooks/index.js');
+  const { recordServerPresence } = await import('../dist/mcp/presence.js');
+  await mkdir(path.join(root, '.graphward'), { recursive: true });
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, 'src/freshness.ts'), 'export const freshness = [];\n');
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptTriage: 'auto', promptContext: 'off', taskGate: 'off' } }));
+  await recordServerPresence(root, 'test');
+  const output = async (event, input) => {
+    const stdout = (await runHook(event, root, { cwd: root, ...input }, 'claude-code')).stdout;
+    return stdout ? JSON.parse(stdout) : {};
+  };
+  return {
+    root,
+    submit: async (id, prompt) => (await output('user-prompt-submit', { session_id: id, prompt })).hookSpecificOutput?.additionalContext ?? '',
+    edit: async id => (await output('pre-tool-use', { session_id: id, tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/freshness.ts') } })).hookSpecificOutput ?? {},
+  };
+}
+const VAGUE = 'Make the freshness command better.';
+const PART = decision('scope', 'Which part should change?', ['CLI text output', 'Report file']);
+const pause = () => new Promise(resolve => setTimeout(resolve, 25)); // "since the prompt" compares millisecond times
+
+test('an agent that opened a spec session but asked nobody is sent back once before its first edit', async t => {
+  const { root, submit, edit } = await chatProject(t);
+  // Every place that says how to ask also says what to do without the question tool.
+  assert.match(await submit('c1', VAGUE), /underspecified[\s\S]*No AskUserQuestion tool\? Write the questions[\s\S]*end your turn without editing/);
+  await pause();
+  // Benchmark round 17: Haiku started a session under its own slug, got the round, then edited.
+  await startSession(root, VAGUE, 'freshness-command');
+  const { session } = await addQuestions(root, 'freshness-command', [PART]);
+  assert.match(nextStep(session).instruction, /No AskUserQuestion tool\?/);
+  const first = await edit('c1');
+  assert.equal(first.permissionDecision, 'deny');
+  assert.match(first.permissionDecisionReason, /nothing has been asked yet/);
+  assert.match(first.permissionDecisionReason, /Spec session "freshness-command" has these questions open[\s\S]*- Which part should change\?[\s\S]*Options: CLI text output/);
+  assert.match(first.permissionDecisionReason, /A missing tool is not permission to choose for them/);
+  assert.notEqual((await edit('c1')).permissionDecision, 'deny', 'no gate: the next edit goes through');
+});
+
+test('a spec session the user answered, or with nothing left to ask, does not send the edit back', async t => {
+  const { root, submit, edit } = await chatProject(t);
+  await submit('d1', VAGUE);
+  await pause();
+  await startSession(root, VAGUE, 'answered');
+  await addQuestions(root, 'answered', [PART, decision('done', 'What counts as done?', ['Reasons shown', 'Faster'])]);
+  await submit('other', 'CLI text output please, for the freshness work');
+  await recordAnswers(root, 'answered', [{ id: 'q1', answer: 'CLI text output', quote: 'CLI text output please' }]);
+  assert.notEqual((await edit('d1')).permissionDecision, 'deny', 'the user answered one question; the rest is the agent\'s call');
+
+  await submit('d2', VAGUE);
+  await pause();
+  await startSession(root, VAGUE, 'settled');
+  await skip(root, 'settled', { categories: Object.keys((await loadSession(root, 'settled')).categories) }, 'not-applicable', 'The repository settles it');
+  assert.notEqual((await edit('d2')).permissionDecision, 'deny', 'nothing was open for the user');
+});
+
+test('a chat reply to open spec questions is taken as the answer, not triaged as a new vague request', async t => {
+  const { root, submit, edit } = await chatProject(t);
+  const open = async (id, slug) => {
+    await submit(id, VAGUE);
+    await pause();
+    await startSession(root, VAGUE, slug);
+    await addQuestions(root, slug, [PART]);
+  };
+  const WAITING = /is waiting for the user's answers/;
+  const replies = ['1a 2b 3a', 'go with your recommendations', 'Better output', 'Add it to the CLI text output, and print why each document is stale'];
+  for (const [index, reply] of replies.entries()) {
+    await open(`e${index}`, `chat-${index}`);
+    const note = await submit(`e${index}`, reply);
+    assert.match(note, WAITING, reply);
+    assert.match(note, new RegExp(`"chat-${index}"`), reply);
+    assert.doesNotMatch(note, /underspecified|do not edit files yet/, reply);
+    assert.notEqual((await edit(`e${index}`)).permissionDecision, 'deny', `${reply}: the user has replied`);
+  }
+  // A second round of questions gets its reply recognised too.
+  await open('e8', 'chat-8');
+  await submit('e8', 'go with your recommendations');
+  assert.match(await submit('e8', '2b'), WAITING);
+  // Resuming the session (claude --resume) keeps the questions waiting; a fresh start does not.
+  const { runHook } = await import('../dist/hooks/index.js');
+  const start = (id, source) => runHook('session-start', root, { session_id: id, source, cwd: root }, 'claude-code');
+  await open('e13', 'chat-13');
+  await start('e13', 'resume');
+  assert.match(await submit('e13', 'go with your recommendations'), WAITING);
+  await open('e14', 'chat-14');
+  await start('e14', 'startup');
+  assert.doesNotMatch(await submit('e14', 'go with your recommendations'), WAITING);
+  // Asked in chat without a session: the unedited vague turn was still left open for the user.
+  await submit('e15', VAGUE);
+  await pause();
+  const bare = await submit('e15', 'go with your recommendations');
+  assert.match(bare, /previous request \("Make the freshness command better\."\) was left open for the user's answers/);
+  assert.doesNotMatch(bare, /underspecified/);
+  assert.notEqual((await edit('e15')).permissionDecision, 'deny', 'the user has replied');
+  // A message that names its own change is a new request, judged on its own.
+  await open('e9', 'chat-9');
+  assert.doesNotMatch(await submit('e9', 'Fix the typo in src/freshness.ts'), WAITING);
+  await open('e10', 'chat-10');
+  const fresh = await submit('e10', 'Add a `gw claims remove` command so I can delete claims I added by mistake.');
+  assert.doesNotMatch(fresh, WAITING);
+  assert.match(fresh, /do not edit files yet/);
+  // A question the user asks back still gets its code context; a plain answer needs none.
+  await open('e12', 'chat-12');
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptTriage: 'auto', promptContext: 'auto', taskGate: 'off' } }));
+  const question = await submit('e12', 'Where is freshness defined, and which files import it?');
+  assert.match(question, WAITING);
+  assert.match(question, /src\/freshness\.ts/);
+  const answer = await submit('e12', 'Go with the freshness recommendations you listed');
+  assert.match(answer, WAITING);
+  assert.doesNotMatch(answer, /src\/freshness\.ts/);
+  // So is another vague instruction, with or without a session open.
+  await open('e16', 'chat-16');
+  assert.match(await submit('e16', 'Make the verification report nicer'), /underspecified/);
+  // Without open questions, a vague message is still a vague request.
+  assert.match(await submit('e11', 'Make the output better for users'), /underspecified/);
+});

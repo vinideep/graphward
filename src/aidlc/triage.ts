@@ -1,5 +1,6 @@
 import { requestIntent } from "../routing/catalog.js";
 import { classifyRequest } from "../context/orchestrator.js";
+import { ASK_IN_CHAT } from "../spec/ask.js";
 
 /**
  * Per-request triage (hooks.promptTriage = "auto"). Six benchmark rounds showed one fixed workflow
@@ -181,7 +182,7 @@ export function requestSignals(prompt: string): RequestSignals {
   return { asksHowOrWhy, capability, defect, chore: CHORE.test(text) };
 }
 
-const SPEC_SESSION_STEPS ="start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
+const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip. " + ASK_IN_CHAT;
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
@@ -239,6 +240,9 @@ export function explicitFeature(prompt: string): string | undefined {
   return request || undefined;
 }
 
+/** The request forbids changing anything ("Do not modify any files", "Before I do, tell me…"). */
+const FORBIDS_CHANGES = /\b(?:do not|don't|dont|without) (?:modify|modifying|change|changing|edit|editing|touch|touching|write to|writing to) (?:any(?:thing| files?| code)?|the (?:code|files?|repo(?:sitory)?)|files?|code)\b|\b(?:do not|don't) make (?:any )?(?:changes|edits)\b|\bbefore (?:i|we) (?:do|change|make|start)(?: (?:it|this|that|the change))?, (?:tell|show|list|explain)\b|\bread[- ]only (?:question|analysis|review)\b/i;
+
 export function triageRequest(prompt: string, pointers: TriagePointer[] = [], options: TriageOptions = {}): Triage {
   // `/graphward audit …` reads and reports; its own intent questions go through the audit tool.
   if (explicitAudit(prompt) !== undefined) return { anchors: [], vague: [], questions: [], trivial: false, lane: "answer", reasons: ["audit request (/graphward audit): no change is asked for"] };
@@ -255,6 +259,9 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   const signals = requestSignals(text);
 
   if (intent === "plan") return { ...base, lane: "plan", reasons: ["planning or design request"] };
+  // "Before I change X, tell me what would break. Do not modify any files.": the user forbids the
+  // change in so many words, so whatever verbs the request uses, it asks for an answer.
+  if (FORBIDS_CHANGES.test(text)) return { ...base, lane: "answer", reasons: ["the request says not to change anything yet"] };
   // "Is it possible to have…?", "When the graph is stale, warn…": a request that reads like a question.
   if ((intent === "read" || intent === "discuss") && !signals.capability) return { ...base, lane: "answer", reasons: [`${intent} request: no change is asked for`] };
   if (signals.asksHowOrWhy && !signals.capability && intent !== "mutate") return { ...base, lane: "answer", reasons: ["asks how to do something or whether it is intended"] };

@@ -101,6 +101,8 @@ Add each one to `benchmark/spec-2026-12/scenarios.mjs` in the same shape as s15 
   - pass on a throwaway prototype that you write and then delete;
   - match the merged wording exactly, with placeholders where the issue leaves values open.
 
+Added 2026-12-22, from public PRs merged that week that close enhancement issues: `s17_missing_folder_error` (wording; simplefin-python#119), `s18_broken_config_one_line` (wording; fastererer#133), `s19_config_env_override` (a setting; mezmo/cli#55) and `s20_verify_exit_code_detail` (exit codes; py-lintro#3688). Every hidden test fails on the unchanged base, checked one by one. `reference/all.patch` (s1–s16) no longer applies to the current `src/cli/app.ts`, so `selfcheck` stops at the patch step and there is no reference implementation for s17–s20 yet.
+
 ### Running it
 
 ```bash
@@ -137,6 +139,18 @@ This measures change 4 above. Add 3–5 fresh tasks to `benchmark/ab-2026-11/tas
 Run them like step B with `AB_TASKS=<the new ids>`, both models, 1 run each, then 3 where close.
 
 - **Pass:** at least 30% fewer tokens than baseline at equal accuracy. Round 5 measured −40% on t5–t7.
+
+Added 2026-12-22: `d1_named_pair` (two functions in backticks), `d2_named_file` (a file), `d3_module_word` ("the audit module") and `d4_named_caller` (a function in backticks and its caller). Each grader reads the definition lines from the run directory and accepts an answer within 3 lines.
+
+### Harder tasks (added 2026-12-22)
+
+Tasks where a name search alone does not show the whole change. Run them like step B.
+- `h1_api_change`: `runningVerification(root)` becomes `runningVerification({ root })`. Callers are reached through a re-export, a destructured dynamic import and a namespace import, and the `.mjs` tests are not type-checked, so the build passes with them left unchanged.
+- `h2_two_hop`: the env-vars gate must check `e2e/`. The obvious fix edits the shared `isTestFile` in `src/gates/index.ts`, which also scopes the dead-exports gate; `test/dead-exports-scope.test.mjs` (written by the task's setup, as a project's existing test) catches it two hops away. The grader fails that fix and passes a fix in `src/gates/env-vars.ts`.
+
+### Cross-session (added 2026-12-22)
+
+`m1_cross_session` runs two fresh sessions in one run directory (the task's `laterSessions`): session 1 adds the `--fail-on-stale` flag (t4's prompt), session 2 is asked, with no memory of session 1, to confirm the change builds and its tests pass and to list the touched source files. Only what is on disk carries over: for GraphWard that is the graph, the CCE index and session 1's verification record of the same tree. Results carry `sessions[]` with each session's turns, cost, time and usage; compare session 2 across arms.
 
 ## E. Retrieval (model-free, about 5 seconds, no cost)
 

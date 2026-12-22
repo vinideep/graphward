@@ -89,6 +89,11 @@ export interface BuildGraphOptions {
   workspaceHash?: string;
   /** Per-file digests behind `workspaceHash` (recorded beside graphs built outside git). */
   workspaceFiles?: Record<string, string>;
+  /**
+   * Run the installed SCIP indexers first (src/graph/scip-indexers.ts), unless `graph.scip` is
+   * "off" or "read". Set by explicit builds (`gw map`, initialize, setup), never by hooks.
+   */
+  scipIndexers?: boolean;
 }
 
 export interface BuildGraphResult {
@@ -99,6 +104,8 @@ export interface BuildGraphResult {
   wasIncremental: boolean;
   /** What a SCIP index added, when one was read. */
   scip?: import("./parsers/scip-index.js").ScipMergeResult;
+  /** The SCIP indexers this build ran or skipped. */
+  scipIndexers?: import("./scip-indexers.js").ScipIndexerRun[];
 }
 
 // Current git HEAD sha, or undefined for non-git dirs.
@@ -219,6 +226,13 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
   // Call edges a SCIP indexer resolved with type information (index.scip, .graphward/scip/*.scip).
   const graphOptions = ((await loadGwConfig(root)).graph ?? {}) as { scip?: unknown };
   let scip: BuildGraphResult["scip"];
+  let scipIndexers: BuildGraphResult["scipIndexers"];
+  if (options.scipIndexers && graphOptions.scip !== "off" && graphOptions.scip !== "read") {
+    const { runScipIndexers } = await import("./scip-indexers.js");
+    const sources = [...new Set(result.graph.nodes.filter((node) => node.kind === "module" && typeof node.path === "string").map((node) => node.path as string))];
+    const timeoutMs = typeof (graphOptions as { scipTimeoutMs?: unknown }).scipTimeoutMs === "number" ? (graphOptions as { scipTimeoutMs: number }).scipTimeoutMs : undefined;
+    scipIndexers = await runScipIndexers(root, sources, { timeoutMs }).catch(() => undefined);
+  }
   if (graphOptions.scip !== "off") {
     const { mergeScipCallEdges } = await import("./parsers/scip-index.js");
     scip = await mergeScipCallEdges(root, result.graph).catch(() => undefined);
@@ -256,6 +270,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
     fileCount: result.fileCount,
     wasIncremental,
     ...(scip?.indexes.length ? { scip } : {}),
+    ...(scipIndexers?.length ? { scipIndexers } : {}),
   };
 }
 
@@ -300,6 +315,25 @@ function changedSinceStamp(root: string, stampCommit: string | undefined): strin
     if (file) files.add(file.includes(" -> ") ? file.split(" -> ")[1] : file);
   }
   return [...files].filter((file) => SOURCE_EXT_RE.test(file));
+}
+
+/**
+ * Source files added, edited or deleted since the graph on disk was built, without rebuilding it:
+ * [] when the graph describes the current files, undefined when that cannot be told. Prompt
+ * context uses it to re-check exactly those files before calling a graph answer complete.
+ */
+export async function filesChangedSinceGraph(root: string, graph: { commit?: string; workspaceHash?: string }): Promise<string[] | undefined> {
+  if (graph.workspaceHash) {
+    try {
+      const state = await graphWorkspaceState(root);
+      if (state.hash === graph.workspaceHash) return [];
+      const recorded = await readSourceHashes(root, graph.workspaceHash);
+      if (recorded) return changedDigests(recorded, state.files).filter((file) => SOURCE_EXT_RE.test(file));
+    } catch { /* fall back to git */ }
+  }
+  // Without a commit stamp, git status alone cannot say what changed before the graph was built.
+  if (!graph.commit) return undefined;
+  return changedSinceStamp(root, graph.commit) ?? undefined;
 }
 
 // Ensure the on-disk graph reflects the current working tree. Best-effort: any

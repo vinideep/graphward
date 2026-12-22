@@ -4,7 +4,7 @@
 
 GraphWard helps coding agents understand existing behavior, clarify a request, identify affected callers and tests, and record what was validated. It combines project-owned knowledge, dependency graphs and current source evidence. It does not replace your assistant or guarantee correct code or complete dependency coverage.
 
-> **Current source candidate — December 8, 2026:** this checkout declares package version `1.5.0`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
+> **Current source candidate — December 22, 2026:** this checkout declares package version `1.5.2`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
 
 ## Quick start
 
@@ -351,7 +351,7 @@ Artifacts are inspectable files; some provider/runtime storage is binary. Deleti
 
 Dependency extraction supports TypeScript/JavaScript, Python, Go, Rust, Ruby, Java and Kotlin to varying depths. Compiler-backed TypeScript/JavaScript paths resolve aliases and semantic calls when configuration is available; lexical extraction and optional tree-sitter parsers provide other coverage.
 
-**SCIP indexes.** If a SCIP indexer has written `index.scip` at the repository root or under `.graphward/scip/`, every graph build reads its call edges. Indexers include scip-python, scip-typescript, scip-java, rust-analyzer (`rust-analyzer scip .`) and scip-go. These edges are resolved with the language's type information, so `obj.method()` in Python and calls in Java, Rust and Go are found, which name matching misses. Files edited after the index was written are skipped until the indexer runs again. GraphWard does not run the indexers. Turn this off with `"graph": { "scip": "off" }`.
+**SCIP indexes.** If a SCIP indexer has written `index.scip` at the repository root or under `.graphward/scip/`, every graph build reads its call edges. Indexers include scip-python, scip-typescript, scip-java, rust-analyzer (`rust-analyzer scip .`) and scip-go. These edges are resolved with the language's type information, so `obj.method()` in Python and calls in Java, Rust and Go are found, which name matching misses. Files edited after the index was written are skipped until the indexer runs again. When scip-python, scip-java, scip-go or rust-analyzer is installed (on `PATH` or in `node_modules/.bin`) and the project has files in its language, `gw map`, initialize and setup run it first and write `.graphward/scip/<tool>.scip`. They run it only when that index is missing or older than those files, never from a hook, and a failed or slow indexer (3 minutes; `graph.scipTimeoutMs`) leaves the graph built without it. TypeScript and JavaScript already get compiler-resolved calls, so scip-typescript is read but not run. `"graph": { "scip": "read" }` reads indexes without running indexers; `"off"` turns both off.
 
 Dynamic calls/imports, unsupported languages, incomplete configuration and unresolved relationships remain gaps. Missing edges do not prove a module is unaffected. Confidence is estimated, not empirically calibrated coding accuracy.
 

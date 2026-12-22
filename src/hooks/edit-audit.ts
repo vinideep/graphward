@@ -40,10 +40,14 @@ export function peerFiles(sources: string[], file: string, limit = 60): string[]
 
 /** The note for findings on the lines an edit changed in `file`, or undefined. */
 export async function editAuditNote(root: string, file: string): Promise<string | undefined> {
-  const { isAuditable, runRules } = await import("../audit/rules.js");
-  if (!isAuditable(file)) return undefined;
+  if (!/\.[cm]?[jt]sx?$/i.test(file)) return undefined;
   const changed = await changedLineSet(root, file);
   if (!changed || changed !== "all" && !changed.size) return undefined;
+  // A comment or whitespace edit (a typo fix) cannot add a finding. Checked before the rules load:
+  // loading them loads the TypeScript compiler (about 0.3 s), and parsing the peers costs more.
+  if (changed !== "all" && (await (await import("../verify/trivial-change.js")).commentOnlyChanges(root, [file])).has(file)) return undefined;
+  const { isAuditable, runRules } = await import("../audit/rules.js");
+  if (!isAuditable(file)) return undefined;
   const { projectSources } = await import("../audit/index.js");
   const findings = (await runRules(root, [file], peerFiles(await projectSources(root), file)))
     .filter(finding => finding.file === file && (changed === "all" || changed.has(finding.line)));

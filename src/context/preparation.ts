@@ -5,6 +5,7 @@ import { loadGwConfig } from "../config/index.js";
 import { acquireLock } from "../manifest/lock.js";
 import { buildGraph, ensureFreshGraph } from "../graph/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
+import { hostEnv } from "../process/host-env.js";
 import { computeProviderSourceSnapshot, toCanonicalPath } from "../providers/workspace.js";
 import { inspectProjectProviderRuns, type ProjectProviderRunStatus } from "../providers/project-status.js";
 import { providerStatus } from "../providers/manager.js";
@@ -38,7 +39,7 @@ async function startBackgroundGraphBuild(root: string): Promise<string> {
   try {
     const { spawn } = await import("node:child_process");
     const invocation = resolveRuntimeInvocation();
-    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: root, detached: true, stdio: "ignore", env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
     if (!child.pid) return `${GRAPH_DEFERRED_NOTE} could not start; the current graph is used.`;
     child.unref();
     await mkdir(path.dirname(marker), { recursive: true });

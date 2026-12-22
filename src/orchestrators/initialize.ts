@@ -229,7 +229,7 @@ export async function runInitialization(root: string, options: InitializeOptions
     ? await runGraphifyExtraction(root, { runner: options.runner, providerHome: options.providerHome, onProgress: options.onProgress })
     : { ok: false as const, degraded: providers.policy !== "native", message: "Graphify unavailable or disabled; native GraphWard graph extraction used." };
   log(graphify.message);
-  const graph = await buildGraph(root, { providerEvidence: graphify.ok });
+  const graph = await buildGraph(root, { providerEvidence: graphify.ok, scipIndexers: true });
   setup.graph = { nodeCount: graph.nodeCount, edgeCount: graph.edgeCount, fileCount: graph.fileCount };
   log(`Canonical GraphWard graph built: ${graph.nodeCount} nodes, ${graph.edgeCount} edges (${graph.fileCount} files).`);
 
