@@ -12,6 +12,7 @@
 // Scratch folders prepared before 2026-12-22 must be prepared again.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync, spawn } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { TASKS } from "./tasks.mjs";
@@ -32,6 +33,19 @@ export function reinstall(cwd, cli) {
   const conflictsOnly = r.status === 1 && /Update complete: \d+ changed, \d+ conflict\(s\)/.test(r.stdout ?? "");
   if (r.status !== 0 && !conflictsOnly) throw new Error(`gw update failed (exit ${r.status}): ${r.stderr || r.stdout}`);
   return r.stdout;
+}
+/**
+ * Builds the base's CCE index when CCE is installed (about 5 minutes here), as an initialized
+ * project has it; run directories copy it with the base and CCE rebases it to their path. Rounds
+ * before 2026-12-22 ran without one, so their GraphWard packs came from lexical search only.
+ * AB_NO_CCE=1 skips it.
+ */
+function indexCce(base, cli) {
+  if (process.env.AB_NO_CCE) return "skipped (AB_NO_CCE)";
+  if (!existsSync(path.join(os.homedir(), ".graphward/providers/cce/current.json"))) return "not installed";
+  const r = spawnSync(process.execPath, [cli, "providers", "index", "."], { cwd: base, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) { console.error(`warning: CCE index failed; the GraphWard arm will use lexical retrieval: ${(r.stderr || r.stdout).trim().split("\n").slice(-2).join(" ")}`); return "failed"; }
+  return "indexed";
 }
 export const run = (cwd, cmd, args) => { const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${r.stderr}`); return r.stdout; };
 const GW_FILES = ["CLAUDE.md", "AGENTS.md", ".claude", ".graphward", ".agents", ".codex", ".mcp.json", ".gwignore"];
@@ -177,7 +191,8 @@ export function prepare(scratch) {
   // The archive's .graphward/graph is whatever graph was last committed; rebuild it from the
   // snapshot so every run starts from a graph GraphWard can prove current.
   run(base, process.execPath, [cli, "map", "."]);
-  writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), tree: treeish, dropped, preparedAt: new Date().toISOString() }, null, 2));
+  const cce = indexCce(base, cli);
+  writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), tree: treeish, dropped, cce, preparedAt: new Date().toISOString() }, null, 2));
   console.log("prepared", base);
 }
 
@@ -299,7 +314,7 @@ export async function prepareRunDir(scratch, arm, task, dir) {
   const mcpPath = applyArm(dir, arm, tool);
   if (arm.startsWith("graphward") && arm !== "graphward-nohooks") {
     const hooks = hookProblem(dir);
-    if (hooks) throw new Error(`the ${arm} arm would run without GraphWard's hooks: ${hooks}. Prepare the base with AB_REINSTALL=1`);
+    if (hooks) throw new Error(`the ${arm} arm would run without GraphWard's hooks: ${hooks}. Run \`node run.mjs prepare <scratch>\` again`);
   }
   // A prebuilt CCE index and graph (AB_FIXED_DIR, or AB_REUSE_INDEX now that indexes relocate),
   // as an initialized project or a CI cache restore would have them.
