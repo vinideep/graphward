@@ -229,3 +229,17 @@ test("coverage is vacuously true when nothing changed", async () => {
   // A missing file requires a receipt for the deletion; absence is not proof.
   assert.equal((await coverageFor(root, ["src/ghost.ts"])).covered, false);
 });
+
+test("checks run in a shell's environment, without the variables a host sets for its hooks", async () => {
+  const names = ["CLAUDE_PROJECT_DIR", "CLAUDE_ENV_FILE", "CLAUDE_PLUGIN_ROOT"];
+  const root = await repo({ test: `node -e "process.exit(${names.map(name => `process.env.${name}`).join(" || ")} ? 1 : 0)"` });
+  await writeFile(path.join(root, "src/a.ts"), "export const a = 1;\n", "utf8");
+  const before = names.map(name => process.env[name]);
+  try {
+    for (const name of names) process.env[name] = root; // as inside Claude Code's Stop hook
+    const { record } = await runVerification(root, { provenance: "human" });
+    assert.equal(record.verdict, "pass", record.commands[0]?.outputTail);
+  } finally {
+    names.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
+  }
+});

@@ -383,7 +383,9 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
   const request = args ? { command: process.execPath, args } : shell;
   // A verification launched from inside a Node test process inherits NODE_TEST_CONTEXT, and a
   // nested `node --test` then skips every file and exits 0: a "pass" that ran nothing.
-  const { NODE_TEST_CONTEXT: _nestedTestContext, ...env } = process.env;
+  // Variables Claude Code sets for hooks only are dropped too: at Stop they made a project's test
+  // fail that passes in every shell (a tool under test took this project for its own).
+  const { NODE_TEST_CONTEXT: _nestedTestContext, CLAUDE_PROJECT_DIR: _hookProject, CLAUDE_ENV_FILE: _hookEnvFile, CLAUDE_PLUGIN_ROOT: _hookPlugin, ...env } = process.env;
   // A check that itself verifies this project must not wait for the run it belongs to.
   const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env: { ...env, [VERIFYING_ENV]: await realpath(root) }, signal });
   return {

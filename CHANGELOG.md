@@ -13,6 +13,7 @@
 - **`who_calls` and `graphward who-calls` show uses the call graph has no edge for**, such as tests of the built output, under `alsoUsedIn`.
 - **"When X happens, … Report it as one line instead." is a change request.** Any request that opened with "When" was taken for a question.
 - **"Add a `--flag` …" is a feature even when the request also describes failures.** Words like "failing" or "broken" made it a fix, so nothing was asked.
+- **Tests run at Stop get the environment of a normal shell.** Claude Code sets `CLAUDE_PROJECT_DIR` for hooks only, and GraphWard passed it on to the project's tests. A test that starts a tool reading it failed at Stop and passed everywhere else, so agents hunted a failure they could not reproduce.
 - **A failing test's reason is in the Stop message.** Node prints a multi-line message below `error: |-`; only that first line was kept, so the agent had to run the tests again to see what failed.
 - **Planning Stop's tests no longer rebuilds the graph** when a changed file is only tested through another module (5.6 s to 0.2 s on this repository).
 
