@@ -188,22 +188,61 @@ const CODE_NAME = /(?:`[^`\n]+`|[\w-]+(?:\/[\w.-]+)*\.[a-z]{1,5}|[a-z]+[A-Z]\w*|
  * anywhere in the request that gives existing code a new ability. Tickets open with the reason
  * ("Customers want to…") and name the change afterwards, so it is not tied to the first words.
  */
-const NAMED_CHANGE = new RegExp(`(?:^|[.!?:]\\s+|\\n\\s*)(?:[Pp]lease\\s+)?(?:(?:[Ll]et|[Mm]ake|[Hh]ave)\\s+${CODE_NAME}(?:\\s+(?:in|from|of)\\s+[\\w./\`-]+)?\\s+(?:also |optionally |now )?(?:take|accept|support|understand|allow|offer)\\b|[Ee]xtend\\s+(?:the\\s+(?:[\\w-]+\\s+){1,3}(?:in|of)\\s+)?${CODE_NAME})`);
+const NAMED_CHANGE = new RegExp(`(?:^|[.!?:]\\s+|\\n\\s*)(?:[Pp]lease\\s+)?(?:(?:[Ll]et|[Mm]ake|[Hh]ave)\\s+${CODE_NAME}(?:\\s+(?:in|from|of)\\s+[\\w./\`-]+)?\\s+(?:also |optionally |now )?(?:take|accept|support|understand|allow|offer)\\b|[Ll]et\\s+${CODE_NAME}\\s+[a-z]{3,}\\b|[Ee]xtend\\s+(?:the\\s+(?:[\\w-]+\\s+){1,3}(?:in|of)\\s+)?${CODE_NAME})`);
 
 const EXTENDS = /(?:^|[.!?:]\s+|\n\s*)(?:please\s+)?extend\s/i;
 
+/** Balanced-enough `{ … }` groups: the structured inputs people type into tickets. */
+const SHAPE = /\{[^{}\n]*\}/g;
+
+/** The request without code: signatures, shapes, paths and inline code name things; they state no rules. */
+function prose(text: string): string {
+  return text.replace(/`[^`\n]*`/g, " ").replace(SHAPE, " ").replace(/\b[\w.]+\([^()\n]*\)/g, " ").replace(/[\w-]+(?:\/[\w.-]+)+/g, " ");
+}
+
 /**
- * The request gives existing code a wide new ability but not the rules for it. Wide: a structured
- * input (`[{ date, amount }]`), a list of three or more things, or "extend X" as a whole. Rules: a bullet list, or the
- * conditions, numbers and obligations that behaviourDetail counts. A single new option ("let
- * parseDate take a locale") is narrow and a written-out request is settled; neither needs a question.
+ * How many new things the request names: fields of structured inputs, functions with a signature and
+ * the items of its longest list ("priorities, retries and cancelling"). The verb does not matter:
+ * tickets ask in too many ways ("needs", "has to", "Teach", "Turn X into") to list them.
  */
-function leavesRulesOpen(text: string): boolean {
-  const bullets = (text.match(/^\s*(?:[-*•]|\d+[.)])\s+\S/gm) ?? []).length;
-  if (bullets >= 3 || behaviourDetail(text) >= 3) return false;
-  const structured = /\{\s*\w+\s*(?:[:=][^,{}\n]+)?(?:,\s*\w+[^{}\n]*)+\}/.test(text);
-  const listed = text.split(/[.!?](?:\s|$)/).some(sentence => (sentence.match(/,\s/g) ?? []).length >= 2 && /,?\s(?:and|or)\s/i.test(sentence));
-  return structured || listed || EXTENDS.test(text);
+function breadth(text: string): number {
+  const fields = (text.match(SHAPE) ?? []).flatMap(shape => shape.slice(1, -1).split(",")).map(field => /^\s*(?:\.\.\.)?([A-Za-z_]\w*)/.exec(field)?.[1]).filter(Boolean);
+  const functions = (text.match(/\b[A-Za-z_]\w*\((?=[^()\n]*\))/g) ?? []);
+  const listed = prose(text).split(/[.!?;:](?:\s|$)|\n/).map(sentence => {
+    const commas = (sentence.match(/[\w)]\s*,\s/g) ?? []).length;
+    return commas && /\b(?:and|or)\b/i.test(sentence) ? commas + 2 : commas >= 2 ? commas + 1 : 0;
+  });
+  // The longest list only: long reports are full of small ones that have nothing to do with the request.
+  return new Set([...fields, ...functions]).size + Math.max(0, ...listed);
+}
+
+/** How many rules the request states: a bullet list, or conditions, limits, numbers and quoted output in its prose. */
+function statedRules(text: string): number {
+  // Also in one line, as issue forms and chat boxes flatten them.
+  const bullets = (text.match(/(?:^|\s)(?:[-*•]|\d+[.)])\s+(?=[`"'A-Za-z])/gm) ?? []).length;
+  if (bullets >= 3) return Infinity;
+  const plain = prose(text);
+  const quoted = (plain.match(/"[^"\n]{1,80}"|“[^”\n]{1,80}”/g) ?? []).length;
+  const numbers = (plain.match(/\b\d+(?:\.\d+)?\b/g) ?? []).length;
+  const conditions = (plain.match(/\b(?:when|whenever|if|unless|otherwise|until|at most|at least|(?:no|not) (?:more|less|longer) than|never|always|exactly|by default|default(?:s|ing)? to|except)\b/gi) ?? []).length;
+  return quoted + numbers + conditions;
+}
+
+/** Fewer than one stated rule for every two new things: whoever builds it has to guess the rest. */
+const leavesRulesOpen = (text: string, atLeast: number) => statedRules(text) * 2 < Math.max(breadth(text), atLeast);
+
+/** Says that something is to change: an instruction at the start of a sentence, or a need. */
+const WANTS_CHANGE = /(?:^|[.!?:;]\s+|\n\s*)(?:please\s+)?(?:add|allow|bring|build|change|create|enable|extend|give|implement|introduce|let|make|provide|replace|support|teach|turn)\b(?![.(]\w)|\b(?<!\byou )(?:should|must|has to|have to|needs?(?: to)?|(?:we|i|they|users|customers)(?:'d| would)? (?:want|like|need)(?! to (?:use|know|understand|ask)\b))\b/i;
+/** Work whose result is known although it lists many things: renames, moves, removals, version bumps, tests, documentation. */
+const KNOWN_RESULT = /^(?:please\s+)?(?:rename|refactor|restructure|reorganize|move|extract|write|document|update|fix|explain|describe|review|test|remove|drop|delete|deprecate|bump|upgrade|downgrade|pin|unpin)\b/i;
+const WIDE = 4;
+
+/** Wide new work without its rules, however it is worded. */
+function wideWithoutRules(text: string): boolean {
+  // Words like "error" or "instead of" are in tickets as well as in bug reports; only a structured input
+  // tells them apart. A report that merely lists what goes wrong stays a fix.
+  const reportsDefect = WEAK_DEFECT.test(text) && (text.match(SHAPE) ?? []).length === 0;
+  return !reportsDefect && breadth(text) >= WIDE && WANTS_CHANGE.test(text) && !KNOWN_RESULT.test(text) && !STRONG_DEFECT.test(text.replace(SHAPE, " ")) && !/\?\s*$/.test(text) && leavesRulesOpen(text, WIDE);
 }
 
 export interface RequestSignals {
@@ -227,9 +266,15 @@ export function requestSignals(prompt: string): RequestSignals {
   const asksHowOrWhy = ASKS_HOW_OR_WHY.test(text) || (OPEN_QUESTION.test(text) && !EXPLICIT_ASK.test(text) && !STRONG_DEFECT.test(text));
   // Issue titles often start with an area ("API: Expose…", "Actions: optional priority…"); the request follows it.
   const unprefixed = text.replace(/^[\w./@-]{1,25}(?: [\w./@-]{1,25})?:\s+/, "");
-  const namedChange = !asksHowOrWhy && NAMED_CHANGE.test(text) ? (leavesRulesOpen(text) ? "open" : "settled") : undefined;
+  // A named change is open already when it extends something as a whole or takes a structured input or a
+  // list; without a known verb the request has to name more before it counts as wide.
+  const namedChange = asksHowOrWhy ? undefined
+    : wideWithoutRules(text) ? "open"
+    : NAMED_CHANGE.test(text) ? ((EXTENDS.test(text) || breadth(text) >= 2) && leavesRulesOpen(text, 3) ? "open" : "settled")
+    : undefined;
   const capability = Boolean(namedChange) || !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));
-  const defect = STRONG_DEFECT.test(text) ? "strong" : WEAK_DEFECT.test(text) ? "weak" : undefined;
+  // A field called `exceptions` in a structured input is not a crash.
+  const defect = STRONG_DEFECT.test(text.replace(SHAPE, " ")) ? "strong" : WEAK_DEFECT.test(text) ? "weak" : undefined;
   return { asksHowOrWhy, capability, defect, chore: CHORE.test(text), openMessage: !asksHowOrWhy && asksForUnstatedMessage(text), ...(namedChange ? { namedChange } : {}) };
 }
 
@@ -358,12 +403,13 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   if (signals.openMessage && options.gateOff && kind !== "refactor") {
     return { ...base, lane: "spec", kind: "feature", reasons: ["asks for a different message without giving its text"], concrete: false };
   }
+  // Before the fix and chore lanes: a ticket for new work often mentions an error or an exception.
+  if (signals.namedChange === "open" && options.gateOff && signals.defect !== "strong") {
+    return { ...base, lane: "spec", kind: "feature", reasons: ["names what the code should take or support, but not the rules it should follow"], concrete: false };
+  }
   if (kind === "fix" || kind === "chore") {
     reasons.push(`concrete ${kind}: ${[...targets, ...behaviour].join(", ")}`);
     return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path"), ...ungated };
-  }
-  if (signals.namedChange === "open" && options.gateOff && kind === "feature") {
-    return { ...base, lane: "spec", kind, reasons: ["names what the code should take or support, but not the rules it should follow"], concrete: false };
   }
   // Without a gate a named change with its rules stated (or only one new input) is ready to build.
   const concrete = concreteChangeKind(text) !== undefined || (signals.namedChange === "settled" && Boolean(options.gateOff));

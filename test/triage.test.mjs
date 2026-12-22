@@ -302,6 +302,15 @@ test('a ticket that gives named code a wide new ability without its rules gets a
   assert.equal(route("Partners send us files. Let importOrders take mappings: [{ from, to, transform }] and a dry run."), 'spec feature');
   assert.equal(route("Our logs are noisy. Make createLogger in src/log.ts support levels, sampling, redaction and rotation. When a level can't be read, the error needs its name."), 'spec feature');
   assert.equal(route('Uploads are slow for big shops. Extend `createPool` with priorities.'), 'spec feature');
+  // The wording does not matter, only how much is named and how few rules come with it; defaults in a
+  // signature are not rules, and neither "instead of" nor a field called `exceptions` makes it a defect.
+  assert.equal(route('Our jobs need priorities and retries. Extend src/jobs/pool.js: createPool({ clock, size = 1, attempts = 3, delayMs = 100 }) with add({ id, key, run }) and drain().'), 'spec feature');
+  assert.equal(route('bestRoute in src/routes.js should find the cheapest route instead of the shortest. Stops: depot { id }, customer { id, window }, break { minutes }.'), 'spec feature');
+  assert.equal(route('createBooking must handle recurring bookings { every, interval, until, exceptions } and shared rooms.'), 'spec feature');
+  assert.equal(route('notifyUser only sends email. It has to support SMS, push and Slack, with preferences per user and quiet hours.'), 'spec feature');
+  // A list on the side, or one that says what goes wrong, is no reason to ask.
+  assert.equal(requestSignals('You should be aware that a fake site copies us. I would complain to Google, the registrar, the host and the browser vendors.').namedChange, undefined);
+  assert.equal(route("Pasting styles onto text resets its size, font, alignment and line height. Only the colour should change.").startsWith('spec'), false);
   // Rules written out: nothing to ask.
   assert.equal(route('Extend createPool in src/pool.js as follows.\n- A higher number is a higher priority.\n- Equal priorities keep their order.\n- A failed job is tried three times.\n- Closing rejects what is queued.'), 'direct feature');
   // One new input is a small change, not a feature to specify.
