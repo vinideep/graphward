@@ -5,13 +5,13 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyArm, dropBenchmarkFiles, freezeTool, graphProblem, hookProblem, prepareRunDir, toolRoot } from '../benchmark/ab-2026-11/run.mjs';
+import { applyArm, dropBenchmarkFiles, freezeTool, graphProblem, hookProblem, prepareRunDir, stopBackgroundVerify, toolRoot } from '../benchmark/ab-2026-11/run.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(REPO, 'dist/cli/index.js');
@@ -150,4 +150,21 @@ test('a scratch folder measures its own frozen copy of GraphWard, so the reposit
   applyArm(dir, 'graphward');
   assert.equal(hookProblem(dir, frozen), undefined);
   assert.doesNotMatch(await readFile(path.join(dir, '.claude/settings.json'), 'utf8'), new RegExp(path.basename(path.dirname(other))));
+});
+
+test("a background verify left by a run is ended before grading, and only that run's", async () => {
+  const parent = await mkdtemp(path.join(tmpdir(), 'gw-bg-'));
+  const dirs = [path.join(parent, 'a'), path.join(parent, 'b')];
+  const children = dirs.map(dir => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'cli.js', 'verify', dir], { stdio: 'ignore' }));
+  try {
+    await Promise.all(children.map(child => new Promise(resolve => child.once('spawn', resolve))));
+    const ended = new Promise(resolve => children[0].once('exit', (_code, signal) => resolve(signal)));
+    assert.equal(await stopBackgroundVerify(dirs[0]), 1);
+    assert.equal(await ended, 'SIGTERM');
+    assert.equal(children[1].exitCode ?? children[1].signalCode, null);
+    assert.equal(await stopBackgroundVerify(dirs[0]), 0);
+  } finally {
+    for (const child of children) child.kill('SIGKILL');
+    await rm(parent, { recursive: true, force: true });
+  }
 });

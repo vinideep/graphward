@@ -70,7 +70,10 @@ node benchmark/spec-2026-12/run.mjs selfcheck $S          # tests fail on the ba
 node benchmark/spec-2026-12/run.mjs one $S baseline s1_claims_remove 1
 node benchmark/spec-2026-12/run.mjs one $S graphward s1_claims_remove 1
 node benchmark/spec-2026-12/summarize.mjs $S
+node benchmark/spec-2026-12/run.mjs regrade $S            # after correcting a hidden test: score the kept run folders again
 ```
+
+Set `AB_KEEP_RUNS=1` to keep the run folders; `regrade` needs them. `selfcheck` takes scenario names, so several can run side by side.
 
 Arms:
 - `baseline`: plain Claude Code.
@@ -83,4 +86,4 @@ Options:
 
 A run cut short by the API (a usage or rate limit, an overload) records `apiError` and exits with code 3. `summarize.mjs` leaves such runs out and lists them; re-run them.
 
-When you add a scenario, extend `reference/all.patch` and make sure `selfcheck` passes before you use it.
+When you add a scenario, extend `reference/all.patch` and make sure `selfcheck` passes before you use it. A scenario that contradicts another one gets its own `reference/<scenario>.patch`, applied on top. The patch is made against the current source: after a change to `src/cli/app.ts` or `src/config`, run `selfcheck` again and repair what no longer applies.

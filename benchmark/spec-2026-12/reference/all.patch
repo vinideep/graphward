@@ -65,18 +65,25 @@ index 88cf5ec..54865fa 100644
  // Verification
  // ---------------------------------------------------------------------------
 diff --git a/src/cli/app.ts b/src/cli/app.ts
-index 63aa1b8..f0bdd6d 100644
+index f3b3eee..dd286fd 100644
 --- a/src/cli/app.ts
 +++ b/src/cli/app.ts
+@@ -1,5 +1,5 @@
+ import { readFile, writeFile, mkdir } from "node:fs/promises";
+-import { existsSync, realpathSync } from "node:fs";
++import { existsSync, realpathSync, statSync } from "node:fs";
+ import { fileURLToPath } from "node:url";
+ import path from "node:path";
+ import { createInterface } from "node:readline/promises";
 @@ -15,9 +15,9 @@ export { createPromptOverwrite };
  import type { ProviderName } from "../providers/types.js";
  import type { ProviderPolicy } from "../config/index.js";
  
--type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources";
-+type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources" | "config";
+-type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources" | "audit";
++type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources" | "audit" | "config";
  
--const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources"];
-+const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources", "config"];
+-const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources", "audit"];
++const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources", "audit", "config"];
  
  interface Options {
    command: Command;
@@ -92,23 +99,33 @@ index 63aa1b8..f0bdd6d 100644
    full?: boolean;
    impactOnly?: boolean;
    transitive?: boolean;
-@@ -49,6 +54,7 @@ interface Options {
+@@ -48,7 +53,13 @@ interface Options {
+   confidence?: string;
    author?: string;
    budget: number;
++  /** What --budget was given when it is not a positive whole number. */
++  badBudget?: string;
++  /** The project path as typed, for messages. */
++  typedRoot?: string;
++  exitCodeDetail?: boolean;
    strict: boolean;
 +  clobber?: boolean;
    host: string;
    failOn?: string;
    providerPolicy?: ProviderPolicy;
-@@ -185,6 +191,7 @@ function parseArgs(args: string[]): Options {
+@@ -185,8 +196,10 @@ function parseArgs(args: string[]): Options {
+   let evidence: string | undefined;
+   let confidence: string | undefined;
    let author: string | undefined;
-   let budget = 2000;
+-  let budget = 2000;
++  let budgetText: string | undefined;
++  let exitCodeDetail = false;
    let strict = false;
 +  let clobber = false;
    let host = "claude-code";
    let failOn: string | undefined;
    let providerPolicy: ProviderPolicy | undefined;
-@@ -196,6 +203,11 @@ function parseArgs(args: string[]): Options {
+@@ -198,6 +211,11 @@ function parseArgs(args: string[]): Options {
    const positionals: string[] = [];
    let intent: string | undefined;
    let id: string | undefined;
@@ -120,7 +137,7 @@ index 63aa1b8..f0bdd6d 100644
    let full = false;
    let impactOnly = false;
    let transitive = false;
-@@ -266,6 +278,16 @@ function parseArgs(args: string[]): Options {
+@@ -268,6 +286,16 @@ function parseArgs(args: string[]): Options {
        intent = remaining[++index];
      } else if (arg.startsWith("--intent=")) {
        intent = arg.slice("--intent=".length);
@@ -137,16 +154,25 @@ index 63aa1b8..f0bdd6d 100644
      } else if (arg === "--id") {
        id = remaining[++index];
      } else if (arg.startsWith("--id=")) {
-@@ -324,6 +346,8 @@ function parseArgs(args: string[]): Options {
-       budget = parseInt(arg.slice("--budget=".length), 10);
+@@ -321,11 +349,15 @@ function parseArgs(args: string[]): Options {
+     } else if (arg.startsWith("--confidence=")) {
+       confidence = arg.slice("--confidence=".length);
+     } else if (arg === "--budget") {
+-      budget = parseInt(remaining[++index] ?? "", 10);
++      budgetText = remaining[++index] ?? "";
+     } else if (arg.startsWith("--budget=")) {
+-      budget = parseInt(arg.slice("--budget=".length), 10);
++      budgetText = arg.slice("--budget=".length);
      } else if (arg === "--strict") {
        strict = true;
++    } else if (arg === "--exit-code-detail" && command === "verify") {
++      exitCodeDetail = true;
 +    } else if (arg === "--clobber") {
 +      clobber = true;
      } else if (arg === "--host") {
        host = remaining[++index] ?? host;
      } else if (arg.startsWith("--host=")) {
-@@ -400,7 +424,7 @@ function parseArgs(args: string[]): Options {
+@@ -402,7 +434,7 @@ function parseArgs(args: string[]): Options {
        hookEvent = arg;
      } else if (command === "gate" && gateName === undefined) {
        gateName = arg;
@@ -155,7 +181,15 @@ index 63aa1b8..f0bdd6d 100644
        positional = arg;
      } else if (command === "providers" && providerAction === undefined) {
        if (!["status", "install", "repair", "upgrade", "expose", "hide", "purge", "index"].includes(arg)) throw new Error(`Unknown providers action "${arg}".`);
-@@ -444,11 +468,17 @@ function parseArgs(args: string[]): Options {
+@@ -421,6 +453,7 @@ function parseArgs(args: string[]): Options {
+   }
+   // For commands whose positionals are a payload (not a path), the root is cwd.
+   const positionalIsPayload = command === "impact" || command === "who-calls" || command === "preflight" || command === "ask" || command === "guard" || command === "aidlc" || command === "audit";
++  const validBudget = /^\+?0*[1-9]\d*$/.test(budgetText ?? "");
+   return {
+     command,
+     root: path.resolve(positionalIsPayload ? process.cwd() : (target ?? process.cwd())),
+@@ -446,11 +479,20 @@ function parseArgs(args: string[]): Options {
      impactOnly,
      transitive,
      statement,
@@ -167,22 +201,68 @@ index 63aa1b8..f0bdd6d 100644
      evidence,
      confidence,
      author,
-     budget: Number.isNaN(budget) ? 2000 : budget,
+-    budget: Number.isNaN(budget) ? 2000 : budget,
++    budget: validBudget ? Number(budgetText) : 2000,
++    badBudget: budgetText !== undefined && !validBudget ? budgetText : undefined,
++    typedRoot: positionalIsPayload ? undefined : target,
++    exitCodeDetail,
      strict,
 +    clobber,
      host,
      failOn,
      providerPolicy,
-@@ -591,7 +621,22 @@ export async function main(): Promise<void> {
+@@ -543,7 +585,7 @@ function startInvocation(args: string[]): { yes: boolean; ides: IdeId[]; lightwe
+ }
+ 
+ /** `status` / `update` in their simple form: a target path and the few flags they document. */
+-function simpleCommand(args: string[], allowed: string[]): { root: string; flags: Set<string> } | undefined {
++function simpleCommand(args: string[], allowed: string[]): { root: string; typed?: string; flags: Set<string> } | undefined {
+   const flags = new Set<string>();
+   let root: string | undefined;
+   for (const arg of args) {
+@@ -551,7 +593,14 @@ function simpleCommand(args: string[], allowed: string[]): { root: string; flags
+     else if (!arg.startsWith("-") && root === undefined) root = arg;
+     else return undefined;
+   }
+-  return { root: path.resolve(root ?? process.cwd()), flags };
++  return { root: path.resolve(root ?? process.cwd()), typed: root, flags };
++}
++
++/** Refuse a project path that is not a folder, before anything is created there. */
++function requireFolder(root: string, typed = root): void {
++  const stat = statSync(root, { throwIfNoEntry: false });
++  if (!stat) throw new Error(`folder not found: ${typed}`);
++  if (!stat.isDirectory()) throw new Error(`not a folder: ${typed}`);
+ }
+ 
+ export async function main(): Promise<void> {
+@@ -569,6 +618,8 @@ export async function main(): Promise<void> {
+   if (args[0] === "status") {
+     const simple = simpleCommand(args.slice(1), ["--json"]);
+     if (simple) {
++      requireFolder(simple.root, simple.typed);
++      await (await import("../config/index.js")).readRawGwConfig(simple.root);
+       if (simple.flags.has("--json")) {
+         const { runHealth } = await import("../orchestrators/health.js");
+         const health = await runHealth(simple.root);
+@@ -593,7 +644,29 @@ export async function main(): Promise<void> {
      output.write(`${await packageVersion()}\n`);
      return;
    }
+-  const options = parseArgs(process.argv.slice(2));
 +  if (args[0] === "--diagnostic") {
 +    const os = await import("node:os");
 +    output.write(`graphward: ${await packageVersion()}\nNode: ${process.version}\nOS: ${os.type()} ${os.release()}\n`);
 +    return;
 +  }
-   const options = parseArgs(process.argv.slice(2));
++  let options: Options;
++  try { options = parseArgs(process.argv.slice(2)); } catch (error) {
++    // With --exit-code-detail a usage error has its own code; without it, index.ts reports it as before.
++    if (args[0] !== "verify" || !args.includes("--exit-code-detail")) throw error;
++    process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
++    process.exitCode = 2;
++    return;
++  }
 +  if (!options.json && options.command !== "hook" && options.command !== "mcp") {
 +    const { readRawGwConfig } = await import("../config/index.js");
 +    const format = (await readRawGwConfig(options.root).catch(() => undefined))?.displayFormat;
@@ -196,7 +276,27 @@ index 63aa1b8..f0bdd6d 100644
  
    if (options.command === "hook") {
      const { runHook, normalizeInput, isHookEvent, isHookHost } = await import("../hooks/index.js");
-@@ -818,6 +863,22 @@ export async function main(): Promise<void> {
+@@ -715,6 +788,9 @@ export async function main(): Promise<void> {
+   if (options.command === "setup") {
+     const ides = await selectIdes(options, readline);
+     const { runSetup, mcpRegistrationHint } = await import("../orchestrators/setup.js");
++    const { GW_CONFIG_PATH } = await import("../config/index.js");
++    const configPath = path.join(options.root, GW_CONFIG_PATH);
++    const hadConfig = existsSync(configPath);
+     const result = await runSetup(options.root, {
+       ides,
+       packageVersion: version,
+@@ -727,6 +803,9 @@ export async function main(): Promise<void> {
+     } else {
+       for (const line of result.logs) output.write(`  ${line}\n`);
+       if (!options.dryRun) output.write(mcpRegistrationHint(options.root, result.ides));
++      if (!hadConfig && existsSync(configPath)) {
++        output.write(`GraphWard configuration created at ${configPath}\nFor advanced features, read the docs at https://github.com/vinideep/graphward#readme\n`);
++      }
+     }
+     process.exitCode = result.installOp.conflicts > 0 ? 1 : 0;
+     if (readline) readline.close();
+@@ -820,7 +899,25 @@ export async function main(): Promise<void> {
      return;
    }
  
@@ -217,19 +317,36 @@ index 63aa1b8..f0bdd6d 100644
 +  }
 +
    if (options.command === "verify") {
++    // A broken config is one error, not a run on default settings.
++    await (await import("../config/index.js")).readRawGwConfig(options.root);
      const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV, VERIFY_ORIGIN_ENV } = await import("../verify/index.js");
-     const { loadHookConfig } = await import("../hooks/index.js");
-@@ -879,7 +940,8 @@ export async function main(): Promise<void> {
+     const { loadHookConfig, runEarlyVerify } = await import("../hooks/index.js");
+     // Started by the post-edit hook: wait for quiet, then run what Stop would. Never prints.
+@@ -883,7 +980,10 @@ export async function main(): Promise<void> {
          if (failing?.outputTail) output.write(`${failing.outputTail.trimEnd()}\n`);
        }
      }
 -    process.exitCode = record.verdict === "pass" ? 0 : 1;
 +    // 1: a check failed. 8: nothing failed, but nothing could be verified (2 is the usage-error code).
-+    process.exitCode = record.verdict === "pass" ? 0 : noCommands ? 8 : 1;
++    const plain = record.verdict === "pass" ? 0 : noCommands ? 8 : 1;
++    // --exit-code-detail: 0 pass, 1 a check failed, 2 usage error (above), 3 no usable verdict.
++    process.exitCode = !options.exitCodeDetail ? plain : record.verdict === "pass" && record.requiredChecksSatisfied ? 0 : record.commands.some(run => run.exitCode !== 0 || run.timedOut || run.error) ? 1 : 3;
      if (readline) readline.close();
      return;
    }
-@@ -934,6 +996,18 @@ export async function main(): Promise<void> {
+@@ -899,6 +999,11 @@ export async function main(): Promise<void> {
+     if (options.failOn && !["error", "warning", "info"].includes(options.failOn)) {
+       throw new Error(`--fail-on must be error, warning, or info (got "${options.failOn}").`);
+     }
++    if (options.base) {
++      const { runProcess } = await import("../process/index.js");
++      const head = (await runProcess({ command: "git", args: ["symbolic-ref", "--short", "-q", "HEAD"], cwd: options.root, timeoutMs: 15_000 })).stdout.trim();
++      if (head === options.base) throw new Error(`head branch "${head}" is the same as base branch "${options.base}", cannot run the gate`);
++    }
+     const result = await runGate(options.gateName, options.root, {
+       base: options.base,
+       failOn: options.failOn as "error" | "warning" | "info" | undefined,
+@@ -938,6 +1043,18 @@ export async function main(): Promise<void> {
      return;
    }
  
@@ -248,7 +365,7 @@ index 63aa1b8..f0bdd6d 100644
    if (options.command === "claims") {
      const claims = await import("../claims/index.js");
      const action = options.positional ?? "verify";
-@@ -945,6 +1019,19 @@ export async function main(): Promise<void> {
+@@ -949,6 +1066,19 @@ export async function main(): Promise<void> {
          return;
        }
        try {
@@ -268,7 +385,7 @@ index 63aa1b8..f0bdd6d 100644
          const claim = await claims.addClaim(options.root, {
            statement: options.statement,
            evidence: claims.parseEvidenceSpec(options.evidence),
-@@ -957,12 +1044,72 @@ export async function main(): Promise<void> {
+@@ -961,12 +1091,72 @@ export async function main(): Promise<void> {
          output.write(`${error instanceof Error ? error.message : String(error)}\n`);
          process.exitCode = 1;
        }
@@ -344,15 +461,55 @@ index 63aa1b8..f0bdd6d 100644
        }
      } else if (action === "derive") {
        const { added, removed, total } = await claims.deriveClaims(options.root);
+@@ -992,6 +1182,7 @@ export async function main(): Promise<void> {
+       if (readline) readline.close();
+       return;
+     }
++    if (options.badBudget !== undefined) process.stderr.write(`warning: --budget must be a positive whole number; using 2000 instead of "${options.badBudget}"\n`);
+     const pack = await getEngineeringContext(options.root, { task, files: options.files, budget: options.budget });
+     if (options.json) {
+       output.write(`${JSON.stringify(pack, null, 2)}\n`);
+@@ -1046,6 +1237,7 @@ export async function main(): Promise<void> {
+   }
+ 
+   if (options.command === "map") {
++    requireFolder(options.root, options.typedRoot);
+     const { buildGraph } = await import("../graph/index.js");
+     let result: Awaited<ReturnType<typeof buildGraph>>;
+     try {
+@@ -1141,6 +1333,8 @@ export async function main(): Promise<void> {
+       if (scan.remembered.length) output.write(`  ${scan.remembered.length} earlier answer(s) still apply (not raised again).\n`);
+       if (!scan.active.length) output.write("  No findings.\n");
+       output.write(`Findings log: .graphward/findings/README.md\n`);
++      const count = scan.active.length;
++      if (options.positionals[0]) process.stderr.write(`${count || "no"} finding${count === 1 ? "" : "s"} found\n`);
+     }
+     if (blocking.length) process.exitCode = 1;
+     if (readline) readline.close();
+@@ -1556,8 +1750,12 @@ export async function main(): Promise<void> {
+     output.write(`Dashboard generated: ${outPath}\n`);
+     if (options.openBrowser) {
+       const { runProcess } = await import("../process/index.js");
+-      const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+-      await runProcess({ command, args: [outPath], timeoutMs: 15_000 });
++      const { loadGwConfig } = await import("../config/index.js");
++      const setting = (await loadGwConfig(options.root)).browser;
++      const chosen = [process.env.GW_BROWSER, typeof setting === "string" ? setting : undefined, process.env.BROWSER].find(value => value?.trim());
++      const words = [...(chosen ?? "").matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(word => word[1] ?? word[2] ?? word[3]);
++      const command = words[0] ?? (process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open");
++      await runProcess({ command, args: [...words.slice(1), outPath], timeoutMs: 15_000 });
+     }
+     if (readline) readline.close();
+     return;
 diff --git a/src/config/check.ts b/src/config/check.ts
 new file mode 100644
-index 0000000..6659436
+index 0000000..3142efd
 --- /dev/null
 +++ b/src/config/check.ts
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,72 @@
 +import { readFile } from "node:fs/promises";
 +import path from "node:path";
-+import { GW_CONFIG_PATH } from "./index.js";
++import { GW_CONFIG_PATH, jsonErrorOffset } from "./index.js";
 +
 +type Spec = "boolean" | "number" | "string" | "string[]" | "object" | string[] | { [key: string]: Spec };
 +
@@ -360,7 +517,8 @@ index 0000000..6659436
 +  requireTaskReadiness: "boolean", freshnessThreshold: "number", blockStaleEdits: "boolean", requireValidationOnStop: "boolean",
 +  verifyCommands: "string[]", verifyTimeoutMs: "number", verifyScope: ["full", "affected"], affectedTestCommand: "string",
 +  affectedTestDepth: "number", stopTestDepth: "number", stopVerify: ["auto", "instruct"], stopVerifyTimeoutMs: "number",
-+  stopBlockUnverified: "boolean", promptContext: ["auto", "off"], editContext: ["auto", "off"], promptContextTokens: "number",
++  stopBlockUnverified: "boolean", promptContext: ["auto", "off"], editContext: ["auto", "off"], earlyVerify: ["auto", "off"],
++  editAudit: ["auto", "off"], compactState: ["auto", "off"], subagentContext: ["auto", "off"], callerCheck: ["auto", "off"], promptContextTokens: "number",
 +  promptContextTimeoutMs: "number", promptTriage: ["auto", "off"], unavailableValidationPolicy: ["block", "allow-explicit"],
 +  taskGate: ["off", "confirm", "auto-low-risk", "auto"],
 +};
@@ -369,7 +527,15 @@ index 0000000..6659436
 +  projectFiles: { roots: "string[]", include: "string[]", exclude: "string[]" },
 +  providers: { policy: ["auto", "full", "native"], offline: "boolean", requireProviders: "boolean", exposeRawMcp: "boolean" },
 +  negativeConstraintTTLDays: "number", clarityThreshold: "number", instructions: ["lean", "full"], aidlc: ["on", "off"], mcp: "object",
++  browser: "string", displayFormat: ["text", "json"],
 +};
++
++/** Every known setting's path, and whether it holds a list. */
++export function settingPaths(spec: { [key: string]: Spec } = SCHEMA, prefix: string[] = []): Array<{ path: string[]; list: boolean }> {
++  return Object.entries(spec).flatMap(([key, child]) => typeof child === "object" && !Array.isArray(child)
++    ? settingPaths(child, [...prefix, key])
++    : [{ path: [...prefix, key], list: child === "string[]" }]);
++}
 +
 +export interface ConfigProblem { path: string; message: string }
 +
@@ -406,8 +572,7 @@ index 0000000..6659436
 +  let parsed: unknown;
 +  try { parsed = JSON.parse(text); } catch (error) {
 +    const message = error instanceof Error ? error.message : String(error);
-+    const pos = Number(/position (\d+)/.exec(message)?.[1]);
-+    const line = /line (\d+)/.exec(message)?.[1] ?? (Number.isFinite(pos) ? String(text.slice(0, pos).split("\n").length) : "?");
++    const line = text.slice(0, jsonErrorOffset(text)).split("\n").length;
 +    return { ok: false, missing: false, problems: [{ path: "", message: `invalid JSON at line ${line}: ${message}` }] };
 +  }
 +  const problems: ConfigProblem[] = [];
@@ -415,10 +580,10 @@ index 0000000..6659436
 +  return { ok: problems.length === 0, missing: false, problems };
 +}
 diff --git a/src/config/index.ts b/src/config/index.ts
-index fb68157..f033f32 100644
+index fb68157..956b259 100644
 --- a/src/config/index.ts
 +++ b/src/config/index.ts
-@@ -49,9 +49,46 @@ const DEFAULT_CONFIG: GwConfig = {
+@@ -49,13 +49,89 @@ const DEFAULT_CONFIG: GwConfig = {
    },
  };
  
@@ -450,6 +615,41 @@ index fb68157..f033f32 100644
 +  return found;
 +}
 +
++/** Offset of the first character a JSON parser rejects (the text's length when it just ends too early). */
++export function jsonErrorOffset(text: string): number {
++  let at = 0;
++  const fail = (offset = at): never => { throw offset; };
++  const space = () => { while (at < text.length && " \t\n\r".includes(text[at])) at++; };
++  const token = (pattern: RegExp) => { pattern.lastIndex = at; const found = pattern.exec(text); if (!found) return false; at += found[0].length; return true; };
++  const string = () => {
++    if (text[at] !== '"') fail();
++    for (at++; text[at] !== '"'; ) if (!token(/[^"\\\u0000-\u001f]+|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})/y)) fail(at + (/^\\(?:u[0-9a-fA-F]{0,3})?/.exec(text.slice(at, at + 5))?.[0].length ?? 0));
++    at++;
++  };
++  const list = (close: string, item: () => void) => {
++    at++; space();
++    if (text[at] === close) { at++; return; }
++    for (;;) { item(); space(); if (text[at] === close) { at++; return; } if (text[at] !== ",") fail(); at++; space(); }
++  };
++  const value = (): void => {
++    space();
++    if (text[at] === "{") list("}", () => { string(); space(); if (text[at] !== ":") fail(); at++; value(); });
++    else if (text[at] === "[") list("]", value);
++    else if (text[at] === '"') string();
++    else if (/[-\d]/.test(text[at] ?? "")) {
++      token(/-/y);
++      if (!token(/0|[1-9]\d*/y)) fail();
++      if (token(/\./y) && !token(/\d+/y)) fail();
++      if (token(/[eE][+-]?/y) && !token(/\d+/y)) fail();
++    } else {
++      const word = ["true", "false", "null"].find(candidate => candidate[0] === text[at]);
++      if (!word) fail();
++      for (const char of word!) { if (text[at] !== char) fail(); at++; }
++    }
++  };
++  try { value(); space(); return at; } catch (offset) { if (typeof offset === "number") return offset; throw offset; }
++}
++
 +const warnedDuplicates = new Set<string>();
 +
  async function readJson(location: string): Promise<Record<string, unknown> | undefined> {
@@ -466,7 +666,44 @@ index fb68157..f033f32 100644
      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected a JSON object.");
      return parsed as Record<string, unknown>;
    } catch (error) {
-@@ -124,6 +161,11 @@ export async function loadGwConfig(root: string): Promise<GwConfig> {
+     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
++    if (error instanceof SyntaxError) {
++      const before = (await readFile(location, "utf8").then(text => text.slice(0, jsonErrorOffset(text)))).split("\n");
++      throw new Error(`.graphward/${path.basename(location)} is not valid JSON (line ${before.length}, column ${before[before.length - 1].length + 1})`);
++    }
+     throw new Error(`Invalid or unreadable GraphWard configuration at ${location}; original bytes preserved. ${error instanceof Error ? error.message : String(error)}`);
+   }
+ }
+@@ -120,10 +196,39 @@ export async function loadGwConfig(root: string): Promise<GwConfig> {
+     readJson(path.join(root, GW_CONFIG_PATH)),
+     readJson(path.join(root, LEGACY_CONFIG_PATH)),
+   ]);
+-  return normalizeConfig(raw ?? DEFAULT_CONFIG, legacy);
++  return normalizeConfig(await withEnvironment(raw ?? DEFAULT_CONFIG), legacy);
++}
++
++/**
++ * Settings from the environment, over the file: GW_CONF_ plus the setting's path in upper snake case
++ * (hooks.verifyCommands -> GW_CONF_HOOKS_VERIFY_COMMANDS). The value is JSON when it parses, else a
++ * string; one string for a list setting is a one-item list. Unknown variables are ignored.
++ */
++async function withEnvironment(raw: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Promise<Record<string, unknown>> {
++  if (!Object.keys(env).some(name => name.startsWith("GW_CONF_"))) return raw;
++  const { settingPaths } = await import("./check.js");
++  const result = structuredClone(raw);
++  for (const { path: keys, list } of settingPaths()) {
++    const text = env[`GW_CONF_${keys.map(key => key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()).join("_")}`];
++    if (text === undefined) continue;
++    let value: unknown = text;
++    try { value = JSON.parse(text); } catch { /* a plain string */ }
++    let holder = result;
++    for (const key of keys.slice(0, -1)) {
++      const next = holder[key];
++      holder = (next && typeof next === "object" && !Array.isArray(next) ? next : (holder[key] = {})) as Record<string, unknown>;
++    }
++    holder[keys[keys.length - 1]] = list && typeof value === "string" ? [value] : value;
++  }
++  return result;
  }
  export const loadEiConfig = loadGwConfig;
  
