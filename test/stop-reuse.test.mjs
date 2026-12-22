@@ -134,10 +134,16 @@ test('a failing or unrelated run is not reused', async t => {
 test('the early run waits for quiet, then runs what Stop would; Stop then runs nothing', async t => {
   const root = await project(t);
   await writeFile(path.join(root, 'src/a.js'), 'export const a = 2;\n');
-  const early = runEarlyVerify(root, 300);
-  await new Promise(resolve => setTimeout(resolve, 50));
-  await writeFile(path.join(root, 'src/a.js'), 'export const a = 3;\n');
+  // Keep editing until it answers: one edit after a fixed delay can land before the first snapshot
+  // on a busy machine, and the run then rightly sees nothing change.
+  let answer;
+  const early = runEarlyVerify(root, 300).then(value => (answer = value));
+  for (let n = 10; answer === undefined; n++) {
+    await writeFile(path.join(root, 'src/a.js'), `export const a = ${n};\n`);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
   assert.equal(await early, 'superseded', 'an edit during the quiet period hands over to the next run');
+  await writeFile(path.join(root, 'src/a.js'), 'export const a = 3;\n');
   assert.equal(await runEarlyVerify(root, 10), 'ran');
   const [record] = await readRecords(root);
   assert.equal(record.origin, 'early');

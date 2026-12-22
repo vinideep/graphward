@@ -413,8 +413,19 @@ export function outputTail(output: string, exitCode: number): string | undefined
     // node --test (TAP), vitest/jest, pytest.
     const name = /^\s*not ok \d+ - (.+)$/.exec(line)?.[1] ?? /^\s*(?:FAIL|✕|×)\s+(.+)$/.exec(line)?.[1] ?? /^FAILED\s+(.+)$/.exec(line)?.[1];
     if (!name || /^test\/.*\.test\.\w+$/.test(name.trim()) && failing.length) continue;
-    const error = lines.slice(index + 1, index + 12).find(item => /^\s*(?:error|Error|AssertionError|expected|Expected)\b/.test(item.trim()));
-    failing.push(`- ${name.trim().slice(0, 160)}${error ? `\n    ${error.trim().slice(0, 200)}` : ""}`);
+    const at = lines.slice(index + 1, index + 12).findIndex(item => /^\s*(?:error|Error|AssertionError|expected|Expected)\b/.test(item.trim()));
+    let error = at < 0 ? undefined : lines[index + 1 + at].trim();
+    // TAP writes a multi-line message as a YAML block: "error: |-" and the text indented below it.
+    if (error && /^error: [|>][-+]?$/.test(error)) {
+      const indent = lines[index + 1 + at].search(/\S/);
+      const text: string[] = [];
+      for (const line of lines.slice(index + 2 + at, index + 32 + at)) {
+        if (line.trim() && line.search(/\S/) <= indent) break;
+        if (line.trim()) text.push(line.trim());
+      }
+      error = `error: ${text.slice(0, 6).join(" ")}`;
+    }
+    failing.push(`- ${name.trim().slice(0, 160)}${error ? `\n    ${error.slice(0, 300)}` : ""}`);
   }
   if (!failing.length) return tail || undefined;
   const summary = `Failing tests:\n${[...new Set(failing)].join("\n")}`;

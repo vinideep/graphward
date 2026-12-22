@@ -30,6 +30,8 @@ test('a failing run records which tests failed, after the output tail', () => {
   const tail = outputTail(output, 1);
   assert.match(tail, /# fail 1\nFailing tests:\n- stop blocks once\n    error: 'Expected values to be strictly equal: 1 !== 2'$/);
   assert.equal(outputTail('# pass 3\n', 0), '# pass 3\n', 'a passing run keeps only the tail');
+  const block = "not ok 4 - adds\n  ---\n  duration_ms: 3\n  type: 'test'\n  error: |-\n    Expected values to be strictly equal:\n    \n    1 !== 2\n    \n  code: 'ERR_ASSERTION'\n  ...\n1..4\n";
+  assert.match(outputTail(block, 1), /- adds\n    error: Expected values to be strictly equal: 1 !== 2$/m, 'a multi-line TAP message is kept, not cut at "|-"');
 });
 
 test('selection follows runtime imports up to the depth limit', () => {
