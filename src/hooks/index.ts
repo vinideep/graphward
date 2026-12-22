@@ -1390,9 +1390,15 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   const waiting = input.source === "resume" ? (await readState(root, input)).specTurn : undefined;
   await writeState(root, input, { changedFiles: [], validationCommands: [], ...(waiting ? { specTurn: waiting } : {}) }).catch(() => {});
 
+  // A handoff the user loaded (`graphward handoff load`): the next agent starts from it.
+  const handoff = existsSync(path.join(root, ".graphward/flight/received-handoff.json"))
+    ? await import("../flight/portable.js").then(module => module.receivedHandoffNote(root)).catch(() => undefined)
+    : undefined;
+
   // The stale-document summary cost ~300 ms and several hundred tokens per session, and agents
   // were told to re-verify docs they never needed. It is shown only in strict mode now.
   if (!config.blockStaleEdits) {
+    if (handoff) return context(handoff);
     if (existsSync(path.join(root, ".graphward/knowledge-base"))) return ALLOW;
     // Shown to the user, once a day per project, and never put in the agent's context: agents
     // never acted on it (a short session cannot run the initializer), and as context it cost ~40
@@ -1406,7 +1412,7 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   if (report.scores.length === 0) {
     // No intelligence initialized — nudge, but never block.
     return context(
-      "GraphWard: no persisted intelligence found. Run `initialize-graphward` to document this codebase so future work reuses it instead of re-exploring.",
+      ["GraphWard: no persisted intelligence found. Run `initialize-graphward` to document this codebase so future work reuses it instead of re-exploring.", handoff].filter(Boolean).join("\n"),
     );
   }
 
@@ -1425,6 +1431,7 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   } else {
     lines.push("All checkable intelligence is fresh — prefer it over re-reading source.");
   }
+  if (handoff) lines.push(handoff);
   return context(lines.join("\n"));
 }
 

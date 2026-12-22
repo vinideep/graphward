@@ -40,7 +40,7 @@
 | FEAT-009 | feature | Carry decisions and verification across clones | EPIC-003 | proposed | pending | P2 |
 | TKT-019 | ticket | Design the handoff record and compatibility rules | FEAT-009 | parked | — | P0 |
 | TKT-020 | ticket | Verify portable handoffs across clones | FEAT-009 | parked | — | P0 |
-| TKT-025 | ticket | Make the session handoff travel with the branch | FEAT-009 | todo | — | P2 |
+| TKT-025 | ticket | Make the session handoff travel with the branch | FEAT-009 | done | — | P2 |
 | FEAT-010 | feature | Compare specialist tools and qualify the pilot hosts | EPIC-003 | parked | — | P1 |
 | TKT-021 | ticket | Measure discovery precision and context cost | FEAT-010 | parked | — | P1 |
 | TKT-022 | ticket | Verify installed pilot workflows | FEAT-010 | parked | — | P1 |
