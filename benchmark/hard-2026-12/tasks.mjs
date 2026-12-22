@@ -129,7 +129,7 @@ export function gradeDir(id, dir) {
   const failed = names.filter((name) => !ok.has(name));
   if (!visibleOk) failed.push("the project's own tests still pass");
   const total = names.length + 1;
-  return { pass: failed.length === 0, score: Number(((total - failed.length) / total).toFixed(3)), detail: failed.length ? `failed ${failed.length}/${total}: ${failed.join(" | ")}` : `all ${total}` };
+  return { pass: failed.length === 0, passed: names.filter((name) => ok.has(name)), failed, score: Number(((total - failed.length) / total).toFixed(3)), detail: failed.length ? `failed ${failed.length}/${total}: ${failed.join(" | ")}` : `all ${total}` };
 }
 
 export const TASKS = Object.fromEntries(Object.entries(PROMPTS).map(([id, prompt]) => [id, {
