@@ -138,6 +138,14 @@ Run them like step B with `AB_TASKS=<the new ids>`, both models, 1 run each, the
 
 - **Pass:** at least 30% fewer tokens than baseline at equal accuracy. Round 5 measured −40% on t5–t7.
 
+Added 2026-12-22: `d1_named_pair` (two functions in backticks), `d2_named_file` (a file), `d3_module_word` ("the audit module") and `d4_named_caller` (a function in backticks and its caller). Each grader reads the definition lines from the run directory and accepts an answer within 3 lines.
+
+### Harder tasks (added 2026-12-22)
+
+Tasks where a name search alone does not show the whole change. Run them like step B.
+- `h1_api_change`: `runningVerification(root)` becomes `runningVerification({ root })`. Callers are reached through a re-export, a destructured dynamic import and a namespace import, and the `.mjs` tests are not type-checked, so the build passes with them left unchanged.
+- `h2_two_hop`: the env-vars gate must check `e2e/`. The obvious fix edits the shared `isTestFile` in `src/gates/index.ts`, which also scopes the dead-exports gate; `test/dead-exports-scope.test.mjs` (written by the task's setup, as a project's existing test) catches it two hops away. The grader fails that fix and passes a fix in `src/gates/env-vars.ts`.
+
 ## E. Retrieval (model-free, about 5 seconds, no cost)
 
 ```bash
