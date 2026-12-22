@@ -31,7 +31,7 @@ The ticket names the functions and fields and leaves the detailed rules out. A s
 - **Asking matters more than the model.** Haiku that asks (90%) is level with Opus that asks (91%) at a tenth of the cost, and ahead of Opus that guesses (75%).
 - **GraphWard's gain is small and uneven:** 5 points on Haiku, none on Sonnet. With this few runs, neither is a proven difference.
 - **GraphWard asked in 6 of 18 runs.** Those scored 93%, the other 12 scored 68%. Most of the 6 are the two tasks x4 and x6, so part of that difference is the task.
-- **Why it did not ask, on the two tuning tickets that were looked into:** x3 was routed as a question ("no change is clearly requested"); x1 was taken for a high-risk database change that needs approval, and nothing was asked. In one x3 run Haiku opened the spec session and then skipped its questions.
+- **Why it did not ask, on the two tuning tickets that were looked into:** x3 was routed as a question ("no change is clearly requested"); x1 was routed as a bug fix, because of the words "can't be read" and "error", and the agent was told to make the change directly. (An earlier version of this report said x1 was taken for a database change that needs approval. That came from a check with the wrong settings.) In one x3 run Haiku opened the spec session and then skipped its questions.
 
 ## What would count as success
 
