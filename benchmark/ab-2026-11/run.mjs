@@ -426,7 +426,8 @@ async function one(scratch, arm, taskId, rep) {
   }
   const toolCounts = toolUses.reduce((a, n) => ({ ...a, [n]: (a[n] || 0) + 1 }), {});
   // An account usage/rate limit says nothing about the arm: record it as infrastructure, ungraded.
-  const infra = /hit your .{0,20}limit|usage limit|rate limit|overloaded|failed to authenticate|authentication_failed|claude auth login/i.test(String(result.result || "")) && (result.is_error || !result.num_turns || result.num_turns <= 1);
+  // Any session's result counts: a later session can fail on the network after a good first one.
+  const infra = results.some(item => /hit your .{0,20}limit|usage limit|rate limit|overloaded|failed to authenticate|authentication_failed|claude auth login|can't reach the API server|connection_failed|ENOTFOUND|ECONNRESET/i.test(String(item.result || "")) && (item.is_error || !item.num_turns || item.num_turns <= 1));
   let grade;
   if (infra) grade = { pass: false, score: 0, detail: "infra: usage, rate limit or sign-in" };
   else try { grade = task.grade(dir, result.result || ""); } catch (e) { grade = { pass: false, score: 0, detail: `grader error: ${e.message}` }; }
