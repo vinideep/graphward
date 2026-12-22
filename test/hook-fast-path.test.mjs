@@ -1,7 +1,7 @@
 /**
  * The hook fast path (benchmark round 16): a typo fix in a comment paid ~2 s of hook time and
  * ~200 tokens of notes it could not use. Trivial requests skip the context pack, comment-only edits
- * skip the edit context and the audit, and the "initialize" nudge appears once a day.
+ * skip the edit context and the audit, and the "initialize" nudge goes to the user once a day.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -68,9 +68,11 @@ test('a trivial request gets the triage line only; other requests still get the 
   assert.match(await prompt('Which files call byName and what would break if it returned a new array?') ?? '', /src\/sort\.js/);
 });
 
-test('the initialize nudge appears once a day, not in every session', async t => {
+test('the initialize nudge is shown to the user once a day, never in the agent context', async t => {
   const root = await project(t);
-  const start = async session => note(await runHook('session-start', root, { session_id: session, cwd: root, source: 'startup' }, 'claude-code'));
-  assert.match(await start('s1') ?? '', /no persisted intelligence found/);
+  const start = async session => (await runHook('session-start', root, { session_id: session, cwd: root, source: 'startup' }, 'claude-code')).stdout;
+  const first = JSON.parse(await start('s1'));
+  assert.match(first.systemMessage, /no persisted intelligence yet/);
+  assert.equal(first.hookSpecificOutput, undefined);
   assert.equal(await start('s2'), undefined);
 });

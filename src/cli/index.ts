@@ -35,7 +35,7 @@ async function runHookFast(args: { event: string; host?: string; root?: string }
   const stdin = await readStdin();
   // The warm hook process answers most hooks without loading GraphWard here (daemon-client.ts).
   const { askDaemon, startDaemon } = await import("../hooks/daemon-client.js");
-  const warm = await askDaemon({ v: 1, event: args.event, host: args.host, root: args.root, stdin, cwd: process.cwd(), projectDir: process.env.CLAUDE_PROJECT_DIR });
+  const warm = await askDaemon({ v: 1, event: args.event, host: args.host, root: args.root, stdin, cwd: process.cwd(), projectDir: process.env.CLAUDE_PROJECT_DIR, env: process.env });
   if (warm.response) {
     if (warm.response.stdout) process.stdout.write(`${warm.response.stdout}\n`);
     process.exitCode = warm.response.exitCode;

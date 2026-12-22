@@ -78,9 +78,14 @@ test("Codex: Bash, apply_patch, MCP and namespaced local tools follow Codex's na
   }
   assert.equal(await sharedDecision(root, "codex", "apply_patch", { command: "*** Begin Patch\n*** Update File: src/index.ts\n*** End Patch" }), "deny");
   assert.equal(await sharedDecision(root, "codex", "Bash", { command: "rm -rf src" }), "deny");
-  // Context on other events carries the matching event name.
+  // Context on other events carries the matching event name (here the triage line on a prompt).
+  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ providers: { policy: "native" }, hooks: { taskGate: "confirm", promptTriage: "auto" } }));
+  const prompt = JSON.parse((await runHook("user-prompt-submit", root, { session_id: "s", prompt: "Fix the typo \"recieve\" in the comment at the top of src/index.ts." }, "codex")).stdout);
+  assert.equal(prompt.hookSpecificOutput.hookEventName, "UserPromptSubmit");
+  // A notice for the user (the missing-intelligence nudge) is not agent context.
   const session = JSON.parse((await runHook("session-start", root, { session_id: "s" }, "codex")).stdout);
-  assert.equal(session.hookSpecificOutput.hookEventName, "SessionStart");
+  assert.equal(session.hookSpecificOutput, undefined);
+  assert.match(session.systemMessage, /GraphWard/);
 });
 
 test("Cursor: Shell/Read/Grep/Task and MCP:<tool> follow Cursor's names; GraphWard MCP tools are reachable before a task", async (t) => {

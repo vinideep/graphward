@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { hostEnv } from "./host-env.js";
 
 export interface ProcessRequest {
   command: string;
@@ -42,7 +43,7 @@ export const runProcess: ProcessRunner = (request) => {
     try {
       child = spawn(request.command, args, {
         cwd: request.cwd,
-        env: request.env,
+        env: request.env ?? hostEnv(),
         windowsHide: true,
         shell: request.shell,
         windowsVerbatimArguments: request.windowsVerbatimArguments,
@@ -128,7 +129,7 @@ export function runProcessSync(request: ProcessRequest): ProcessResult {
   const args = request.args ?? [];
   const result = spawnSync(request.command, args, {
     cwd: request.cwd,
-    env: request.env,
+    env: request.env ?? hostEnv(),
     timeout: request.timeoutMs ?? 30_000,
     maxBuffer: request.maxBuffer ?? 10 * 1024 * 1024,
     windowsHide: true,

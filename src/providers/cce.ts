@@ -6,6 +6,7 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
+import { hostEnv } from "../process/host-env.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
 import { defaultProviderHome, providerStatus } from "./manager.js";
 import { computeProviderSourceSnapshot, PROVIDER_DIR, pruneProviderWorkspace, syncProviderWorkspace, toCanonicalPath } from "./workspace.js";
@@ -173,7 +174,7 @@ export async function runCceIndex(
     "",
   ].join("\n"));
   const cceEnv = {
-    ...process.env,
+    ...hostEnv(),
     NO_COLOR: "1",
     PYTHONUNBUFFERED: "1",
     CCE_EMBED_BACKEND: "fastembed",
@@ -289,7 +290,7 @@ export async function startBackgroundCceIndex(root: string, invocation: { comman
   const logPath = path.join(canonicalRoot, CCE_BACKGROUND_LOG);
   const fd = openSync(logPath, "w");
   try {
-    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: canonicalRoot, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: canonicalRoot, detached: true, stdio: ["ignore", fd, fd], env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
     if (!child.pid) return { started: false, message: "CCE background indexing could not be started; native scoped retrieval remains active." };
     const job: CceBackgroundJob = { pid: child.pid, startedAt: new Date().toISOString(), logPath: CCE_BACKGROUND_LOG };
     await writeAtomic(path.join(canonicalRoot, CCE_BACKGROUND_PATH), job);
@@ -566,7 +567,7 @@ async function searchCodeContextWith(root: string, query: string, approvedPaths:
   const cached = useCache ? await readCachedSearch(cacheKey) : undefined;
   let result: { command: string; args: string[]; exitCode: number; stdout: string; stderr: string; error?: string; timedOut?: boolean };
   let providerInvoked = false;
-  const cceEnv = { ...process.env, CI: "1", NO_COLOR: "1", HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", CCE_EMBED_BACKEND: "fastembed", CCE_FASTEMBED_CACHE_PATH: modelCache };
+  const cceEnv = { ...hostEnv(), CI: "1", NO_COLOR: "1", HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", CCE_EMBED_BACKEND: "fastembed", CCE_FASTEMBED_CACHE_PATH: modelCache };
   // A warm worker (cce-worker.ts) answers in ~15 ms instead of a ~1.2 s CLI start. Test runners
   // (an injected runner) always use the CLI path.
   const warmIdentity = JSON.stringify([resolved!.storagePath, resolved!.partition, manifest.generatedAt, binaryHash]);

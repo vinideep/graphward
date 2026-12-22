@@ -26,6 +26,11 @@ export interface DaemonRequest {
   cwd: string;
   /** CLAUDE_PROJECT_DIR as the host set it for this hook. */
   projectDir?: string;
+  /**
+   * The client's environment, for the processes this hook starts (src/process/host-env.ts). The
+   * socket is the user's own (0600, owner-checked), so it never leaves their account.
+   */
+  env?: Record<string, string | undefined>;
 }
 
 export interface DaemonResponse { stdout?: string; exitCode: number }

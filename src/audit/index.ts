@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { hostEnv } from "../process/host-env.js";
 import { inventoryFor, isAuditable, runRules } from "./rules.js";
 import { mergeScan, routeCoverage, type Finding, type RouteStatus, type ScanResult } from "./findings.js";
 
@@ -17,7 +18,7 @@ export async function projectSources(root: string): Promise<string[]> {
 
 /** Files changed on this branch (against main/master) plus uncommitted ones; undefined without git. */
 function changedFiles(root: string): string[] | undefined {
-  const git = (...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: root, env: hostEnv(), encoding: "utf8" });
   if (git("rev-parse", "--is-inside-work-tree").status !== 0) return undefined;
   const base = ["main", "master", "origin/main", "origin/master"].map(ref => git("merge-base", "HEAD", ref)).find(result => result.status === 0)?.stdout.trim();
   const names = new Set<string>();

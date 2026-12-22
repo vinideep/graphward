@@ -7,6 +7,7 @@
  * hook needs from its caller (stdin, cwd, the host's project directory) comes with the request.
  * It exits after IDLE_MS without a request, and on any uncaught error (clients then run cold).
  */
+import { withHostEnv } from "../process/host-env.js";
 import { chmodSync, unlinkSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -21,10 +22,11 @@ const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 export async function answer(request: DaemonRequest): Promise<DaemonResponse> {
   const { runHook, normalizeInput, isHookEvent, isHookHost, resolveHookProjectRoot } = await import("./index.js");
   if (!isHookEvent(request.event)) return { exitCode: 0 };
+  const event = request.event;
   const host = request.host !== undefined && isHookHost(request.host) ? request.host : "claude-code";
   const payload = normalizeInput(host, request.stdin);
   const root = request.root !== undefined ? path.resolve(request.cwd, request.root) : resolveHookProjectRoot(payload.cwd ?? request.cwd, request.projectDir);
-  const result = await runHook(request.event, root, payload, host);
+  const result = await withHostEnv(request.env, () => runHook(event, root, payload, host));
   return { stdout: result.stdout, exitCode: result.exitCode };
 }
 

@@ -23,6 +23,7 @@ import { computeFreshness } from "../freshness/index.js";
 import { defaultGwConfig, loadGwConfig } from "../config/index.js";
 import { toCanonicalPath } from "../providers/workspace.js";
 import { execFile, spawn } from "node:child_process";
+import { hostEnv } from "../process/host-env.js";
 import { withLock } from "../manifest/lock.js";
 import type ts from "typescript";
 import { createRequire } from "node:module";
@@ -937,7 +938,7 @@ async function saveReadOnlyState(root: string, identity: string, state: ReadOnly
  * detect corruption; they are not tamper-proof native-host attestations. */
 async function stopFingerprint(root: string): Promise<string | undefined> {
   const git = (args: string[]) => new Promise<string>((resolve, reject) => {
-    execFile("git", args, { cwd: root, encoding: "utf8", timeout: 10_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    execFile("git", args, { cwd: root, env: hostEnv(), encoding: "utf8", timeout: 10_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout));
   });
   try {
     const canonicalRoot = toCanonicalPath(root);
@@ -1315,12 +1316,13 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   // were told to re-verify docs they never needed. It is shown only in strict mode now.
   if (!config.blockStaleEdits) {
     if (existsSync(path.join(root, ".graphward/knowledge-base"))) return ALLOW;
-    // Once a day per project: repeated in every session it was ~40 tokens of noise the agent
-    // never acted on (benchmark round 16), and a short session cannot run the initializer anyway.
+    // Shown to the user, once a day per project, and never put in the agent's context: agents
+    // never acted on it (a short session cannot run the initializer), and as context it cost ~40
+    // tokens in every fresh session (benchmark rounds 16 and 17).
     const nudged = path.join(root, ".graphward/.hooks-state/init-nudge");
     try { if (Date.now() - (await stat(nudged)).mtimeMs < 24 * 3_600_000) return ALLOW; } catch { /* never shown */ }
     try { await mkdir(path.dirname(nudged), { recursive: true }); await writeFile(nudged, new Date().toISOString()); } catch { /* best effort */ }
-    return context("GraphWard: no persisted intelligence found. Run `initialize-graphward` to document this codebase so future work reuses it instead of re-exploring.");
+    return notice("GraphWard: this project has no persisted intelligence yet. Ask the agent to run `initialize-graphward` once, so later sessions reuse it instead of re-exploring.");
   }
   const report = await computeFreshness(root, config.freshnessThreshold);
   if (report.scores.length === 0) {
@@ -1581,7 +1583,7 @@ async function startEarlyVerify(root: string): Promise<void> {
   if (config.stopVerify !== "auto" || config.verifyScope !== "affected" || config.earlyVerify === "off" || !config.requireValidationOnStop) return;
   const verify = await import("../verify/index.js");
   const invocation = resolveRuntimeInvocation();
-  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, [verify.VERIFY_ORIGIN_ENV]: "early" } });
+  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: root, detached: true, stdio: "ignore", env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "early" } });
   child.on("error", () => {});
   child.unref();
 }
@@ -1687,7 +1689,7 @@ async function startWiderRun(root: string, required: string[], changed: string[]
     const invocation = resolveRuntimeInvocation();
     const child = spawn(invocation.command, [...invocation.args, "verify", root], {
       cwd: root, detached: true, stdio: "ignore",
-      env: { ...process.env, [verify.VERIFY_ORIGIN_ENV]: "background" },
+      env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "background" },
     });
     child.on("error", () => {});
     child.unref();

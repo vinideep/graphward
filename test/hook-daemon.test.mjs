@@ -112,3 +112,15 @@ test('a cached parse is reused only for identical text', async t => {
   assert.notEqual(changed, first);
   assert.deepEqual(changed.units.map(unit => unit.name), ['byPrice']);
 });
+
+test('processes a warm hook starts get the asking session\'s environment, even with requests in flight together', async () => {
+  const { hostEnv, withHostEnv } = await import('../dist/process/host-env.js');
+  const { runProcess } = await import('../dist/process/index.js');
+  assert.equal(hostEnv(), process.env);
+  const child = env => withHostEnv({ ...process.env, GW_HOST_PROBE: env }, async () => {
+    await new Promise(resolve => setTimeout(resolve, env === 'first' ? 30 : 0));
+    return (await runProcess({ command: process.execPath, args: ['-e', 'process.stdout.write(process.env.GW_HOST_PROBE ?? "")'], timeoutMs: 10_000 })).stdout;
+  });
+  assert.deepEqual(await Promise.all([child('first'), child('second')]), ['first', 'second']);
+  assert.equal(process.env.GW_HOST_PROBE, undefined);
+});
