@@ -11,7 +11,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dropBenchmarkFiles, graphProblem, hookProblem, prepareRunDir } from '../benchmark/ab-2026-11/run.mjs';
+import { applyArm, dropBenchmarkFiles, freezeTool, graphProblem, hookProblem, prepareRunDir, toolRoot } from '../benchmark/ab-2026-11/run.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(REPO, 'dist/cli/index.js');
@@ -125,4 +125,19 @@ test('a stale graph is refused unless a current graph-cache replaces it; a stale
   process.env.AB_ALLOW_STALE_GRAPH = '1';
   t.after(() => { delete process.env.AB_ALLOW_STALE_GRAPH; });
   await prepareRunDir(scratch, 'graphward', {}, path.join(scratch, 'runs/allowed'));
+});
+
+test('a scratch folder measures its own frozen copy of GraphWard, so the repository can be rebuilt mid-run', async t => {
+  const scratch = await tempDir(t, 'gw-tool-');
+  assert.equal(toolRoot(scratch), REPO);
+  const frozen = freezeTool(scratch);
+  assert.equal(toolRoot(scratch), frozen);
+  for (const file of ['package.json', 'dist/cli/index.js', 'dist/mcp/cli.js', 'dist/runtime-identity.json', 'templates']) assert.ok(existsSync(path.join(frozen, file)), file);
+  // The copy passes GraphWard's own build-integrity check and runs.
+  assert.match(execFileSync(process.execPath, [path.join(frozen, 'dist/cli/index.js'), '--version'], { encoding: 'utf8' }), /\d+\.\d+\.\d+/);
+  const dir = path.join(scratch, 'runs/x');
+  await write(dir, { '.mcp.json': { mcpServers: { graphward: { command: 'node', args: [] } } } });
+  applyArm(dir, 'graphward');
+  const mcp = JSON.parse(await readFile(path.join(dir, '.mcp.json'), 'utf8'));
+  assert.deepEqual(mcp.mcpServers.graphward.args, [path.join(frozen, 'dist/mcp/cli.js'), dir]);
 });

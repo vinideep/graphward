@@ -52,13 +52,15 @@ function generation(): string | undefined {
   try { return JSON.parse(readFileSync(path.join(distRoot, "runtime-identity.json"), "utf8")).generation; } catch { return undefined; }
 }
 
-/** Per-user socket path for this build, Node binary and flag set; undefined where the daemon is not used. */
+/** Per-user socket path for this build, install location, Node binary and flag set; undefined where the daemon is not used. */
 export function daemonSocketPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (process.platform === "win32" || typeof process.getuid !== "function") return undefined;
   if (env.GRAPHWARD_NO_HOOK_DAEMON === "1" || env.NODE_TEST_CONTEXT) return undefined;
   const build = generation();
   if (!build) return undefined;
-  const key = createHash("sha256").update([build, process.execPath, process.version, envFingerprint(env)].join("\0")).digest("hex").slice(0, 16);
+  // The install location too: two copies of one build (a benchmark's frozen copy and the checkout
+  // it came from) each load their own lazily imported modules, so they never share a daemon.
+  const key = createHash("sha256").update([build, distRoot, process.execPath, process.version, envFingerprint(env)].join("\0")).digest("hex").slice(0, 16);
   // XDG_RUNTIME_DIR is private to the user on Linux; macOS's TMPDIR is too.
   const dir = env.XDG_RUNTIME_DIR || os.tmpdir();
   const socket = path.join(dir, `gwh-${process.getuid()}-${key}.sock`);

@@ -5,8 +5,9 @@
 // Arms: baseline (no GraphWard files, no MCP), graphward (full install: CLAUDE.md, skills,
 // hooks, MCP), graphward-nohooks (same minus Claude Code hooks), cmp-<name> (plain Claude Code plus
 // another context tool, defined in the AB_COMPETITORS file; see competitors.example.json).
-// Prepare drops benchmark/ (the graders' answers) from a snapshot of this repository and rebuilds
-// its graph. A run refuses to start when its base still holds the graders, when a GraphWard arm has
+// Prepare copies this repository's build to <scratch>/graphward (the arm runs that copy, so the
+// repository can be rebuilt mid-run), drops benchmark/ (the graders' answers) from a snapshot of
+// this repository, reinstalls GraphWard into it and rebuilds its graph. A run refuses to start when its base still holds the graders, when a GraphWard arm has
 // no hooks, or when its graph cannot be shown current (AB_ALLOW_STALE_GRAPH=1 only warns).
 // Scratch folders prepared before 2026-12-22 must be prepared again.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -21,8 +22,45 @@ const CLAUDE = process.env.CLAUDE_BIN || "claude";
 const MODEL = process.env.AB_MODEL || "claude-sonnet-5-5";
 const BUDGET = process.env.AB_BUDGET || "4";
 const TIMEOUT_MS = Number(process.env.AB_TIMEOUT_MS || 25 * 60_000);
+/**
+ * `gw update --yes` keeps a file the snapshot already has in a different form (a committed copy of
+ * a generated skill) and exits 1 for it. That is fine for a benchmark base: the hooks it needs are
+ * checked separately by hookProblem.
+ */
+export function reinstall(cwd, cli) {
+  const r = spawnSync(process.execPath, [cli, "update", ".", "--yes"], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const conflictsOnly = r.status === 1 && /Update complete: \d+ changed, \d+ conflict\(s\)/.test(r.stdout ?? "");
+  if (r.status !== 0 && !conflictsOnly) throw new Error(`gw update failed (exit ${r.status}): ${r.stderr || r.stdout}`);
+  return r.stdout;
+}
 export const run = (cwd, cmd, args) => { const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${r.stderr}`); return r.stdout; };
 const GW_FILES = ["CLAUDE.md", "AGENTS.md", ".claude", ".graphward", ".agents", ".codex", ".mcp.json", ".gwignore"];
+
+/**
+ * The GraphWard build a scratch folder measures: a copy of this repository's package (dist/,
+ * templates and the rest of package.json "files") taken at prepare time, at <scratch>/graphward.
+ * Hooks, the MCP server and the harness's own graph checks all run it, so building or editing the
+ * repository while runs go on no longer changes the arm being measured. A scratch folder prepared
+ * without one uses the repository's dist/ as before.
+ */
+export function toolRoot(scratch) {
+  const frozen = path.join(scratch, "graphward");
+  return existsSync(path.join(frozen, "dist/cli/index.js")) ? frozen : REPO;
+}
+/** The tool for a run directory at <scratch>/runs/<id>. */
+const toolForRunDir = (dir) => toolRoot(path.resolve(dir, "../.."));
+export function freezeTool(scratch) {
+  const frozen = path.join(scratch, "graphward");
+  rmSync(frozen, { recursive: true, force: true });
+  mkdirSync(frozen, { recursive: true });
+  const pkg = JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8"));
+  for (const entry of ["package.json", ...(pkg.files ?? ["dist"])]) {
+    if (existsSync(path.join(REPO, entry))) cpSync(path.join(REPO, entry), path.join(frozen, entry), { recursive: true });
+  }
+  symlinkSync(path.join(REPO, "node_modules"), path.join(frozen, "node_modules"));
+  return frozen;
+}
+const cliOf = (tool) => path.join(tool, "dist/cli/index.js");
 
 /**
  * A snapshot of this repository carried benchmark/ab-2026-11/tasks.mjs, whose graders hold every
@@ -62,10 +100,10 @@ export function hookProblem(dir) {
  * graph from an older snapshot (the committed .graphward/graph, or a stale graph-cache) gave
  * GraphWard wrong line numbers and kept it from calling an impact list complete.
  */
-export async function graphProblem(dir) {
+export async function graphProblem(dir, tool = toolForRunDir(dir)) {
   let graph;
   try { graph = JSON.parse(readFileSync(path.join(dir, ".graphward/graph/dependency-graph.json"), "utf8")); } catch { return "it has no dependency graph"; }
-  const { filesChangedSinceGraph } = await import(pathToFileURL(path.join(REPO, "dist/graph/index.js")).href);
+  const { filesChangedSinceGraph } = await import(pathToFileURL(path.join(tool, "dist/graph/index.js")).href);
   const changed = await filesChangedSinceGraph(dir, graph);
   if (changed === undefined) return "its graph cannot be shown current (no matching workspace hash or commit stamp)";
   if (changed.length) return `its graph is older than ${changed.length} file(s): ${changed.slice(0, 5).join(", ")}`;
@@ -75,12 +113,14 @@ export async function graphProblem(dir) {
 export function prepare(scratch) {
   const base = path.join(scratch, "base");
   rmSync(base, { recursive: true, force: true });
+  mkdirSync(scratch, { recursive: true });
+  const cli = cliOf(freezeTool(scratch));
   // AB_SOURCE: benchmark another (already GraphWard-installed) project, e.g. a lean copy of a
   // multi-repository workspace. Its graph is rebuilt once with the current GraphWard build.
   if (process.env.AB_SOURCE) {
     cpSync(process.env.AB_SOURCE, base, { recursive: true, verbatimSymlinks: true });
-    if (process.env.AB_REINSTALL) run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "update", ".", "--yes"]);
-    run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "map", "."]);
+    if (process.env.AB_REINSTALL) reinstall(base, cli);
+    run(base, process.execPath, [cli, "map", "."]);
     const hooks = hookProblem(base);
     if (hooks) throw new Error(`prepared base: ${hooks}; set AB_REINSTALL=1 so \`gw update\` writes the install`);
     writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ source: process.env.AB_SOURCE, graphward: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
@@ -98,7 +138,7 @@ export function prepare(scratch) {
     run(base, "tar", ["-xf", tar]);
     rmSync(tar, { force: true });
     if (existsSync(path.join(src, "node_modules"))) symlinkSync(path.join(src, "node_modules"), path.join(base, "node_modules"));
-    run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "--yes", "--ide", "claude-code"]);
+    run(base, process.execPath, [cli, "--yes", "--ide", "claude-code"]);
     const hooks = hookProblem(base);
     if (hooks) throw new Error(`prepared base: ${hooks}`);
     writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ source: src, head: run(src, "git", ["rev-parse", "HEAD"]).trim(), graphward: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
@@ -122,21 +162,21 @@ export function prepare(scratch) {
   rmSync(tar, { force: true });
   const dropped = dropBenchmarkFiles(base);
   symlinkSync(path.join(REPO, "node_modules"), path.join(base, "node_modules"));
-  // .claude/ (skills, agents, hooks settings) is not committed, so git archive omits it. A checkout
-  // without one relies on AB_REINSTALL=1 below to write it.
+  // .claude/ (skills, agents, hooks settings) is not committed, so git archive omits it. The
+  // install is always re-rendered below with the frozen build, which also points the hooks at it.
   if (existsSync(path.join(REPO, ".claude"))) cpSync(path.join(REPO, ".claude"), path.join(base, ".claude"), { recursive: true });
-  else if (!process.env.AB_REINSTALL) throw new Error("this checkout has no .claude/: set AB_REINSTALL=1 so `gw update` writes the install");
   // HEAD's README version banner can lag package.json, which fails a repo test in every arm.
   if (existsSync(path.join(base, "scripts/sync-readme-version.mjs"))) run(base, process.execPath, ["scripts/sync-readme-version.mjs"]);
   run(base, process.execPath, ["scripts/build.mjs"]);
-  // AB_REINSTALL=1: re-render the GraphWard install with the current build, so the arm gets what a
-  // fresh `gw update` writes (this repository's own .claude/ may predate a default change).
-  if (process.env.AB_REINSTALL) run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "update", ".", "--yes"]);
+  // Re-render the GraphWard install with the frozen build, so the arm gets what a fresh
+  // `gw update` writes (this repository's own .claude/ may be empty or predate a default change)
+  // and its hooks run the frozen copy. (AB_REINSTALL is no longer needed for this path.)
+  reinstall(base, cli);
   const hooks = hookProblem(base);
-  if (hooks) throw new Error(`prepared base: ${hooks}; set AB_REINSTALL=1 so \`gw update\` writes the install`);
+  if (hooks) throw new Error(`prepared base: ${hooks}`);
   // The archive's .graphward/graph is whatever graph was last committed; rebuild it from the
   // snapshot so every run starts from a graph GraphWard can prove current.
-  run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "map", "."]);
+  run(base, process.execPath, [cli, "map", "."]);
   writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), tree: treeish, dropped, preparedAt: new Date().toISOString() }, null, 2));
   console.log("prepared", base);
 }
@@ -189,7 +229,7 @@ export function competitorSetup(dir, arm) {
   return Date.now() - started;
 }
 
-export function applyArm(dir, arm) {
+export function applyArm(dir, arm, tool = toolForRunDir(dir)) {
   if (arm === "baseline" || arm.startsWith("cmp-")) {
     for (const f of GW_FILES) rmSync(path.join(dir, f), { recursive: true, force: true });
     return arm === "baseline" ? null : applyCompetitor(dir, arm);
@@ -201,8 +241,8 @@ export function applyArm(dir, arm) {
   mcp.mcpServers = { graphward: mcp.mcpServers.graphward };
   const claudeMd = path.join(dir, "CLAUDE.md");
   if (existsSync(claudeMd)) writeFileSync(claudeMd, readFileSync(claudeMd, "utf8").replace(/<!-- cce-block-version[\s\S]*?<!-- \/cce-block -->\n*/, ""));
-  // Tooling runs from the original (unmodified) build; project root is the sandbox.
-  mcp.mcpServers.graphward.args = [path.join(REPO, "dist/mcp/cli.js"), dir];
+  // Tooling runs from the frozen (or the repository's) build; project root is the sandbox.
+  mcp.mcpServers.graphward.args = [path.join(tool, "dist/mcp/cli.js"), dir];
   writeFileSync(mcpPath, JSON.stringify(mcp, null, 2));
   // AB_TASK_GATE=auto-low-risk mirrors the config new installs now seed (unset keeps the repo's own).
   if (process.env.AB_TASK_GATE) {
@@ -255,7 +295,8 @@ export async function prepareRunDir(scratch, arm, task, dir) {
   rmSync(dir, { recursive: true, force: true });
   cpSync(path.join(scratch, "base"), dir, { recursive: true, verbatimSymlinks: true });
   if (existsSync(path.join(dir, GRADER_FILE))) throw new Error(`the base contains ${GRADER_FILE} (the graders' answers); run \`node run.mjs prepare <scratch>\` again`);
-  const mcpPath = applyArm(dir, arm);
+  const tool = toolRoot(scratch);
+  const mcpPath = applyArm(dir, arm, tool);
   if (arm.startsWith("graphward") && arm !== "graphward-nohooks") {
     const hooks = hookProblem(dir);
     if (hooks) throw new Error(`the ${arm} arm would run without GraphWard's hooks: ${hooks}. Prepare the base with AB_REINSTALL=1`);
@@ -269,14 +310,14 @@ export async function prepareRunDir(scratch, arm, task, dir) {
   if (arm.startsWith("graphward")) {
     // The base's own graph (rebuilt by prepare) is used when current; a graph-cache only when the
     // base's is not and the cache is, since a cache from an older snapshot leaves the graph stale.
-    let problem = await graphProblem(dir);
+    let problem = await graphProblem(dir, tool);
     const graphCache = path.join(cacheRoot, "graph-cache");
     const own = path.join(dir, ".graphward/graph");
     if (problem && reuse && existsSync(graphCache)) {
       const backup = path.join(dir, ".graphward/graph-base");
       if (existsSync(own)) cpSync(own, backup, { recursive: true });
       cpSync(graphCache, own, { recursive: true });
-      if (await graphProblem(dir)) { rmSync(own, { recursive: true, force: true }); if (existsSync(backup)) renameSync(backup, own); }
+      if (await graphProblem(dir, tool)) { rmSync(own, { recursive: true, force: true }); if (existsSync(backup)) renameSync(backup, own); }
       else problem = undefined;
       rmSync(backup, { recursive: true, force: true });
     }
