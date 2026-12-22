@@ -15,8 +15,10 @@ import { spawnSync, spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { TASKS } from "./tasks.mjs";
 import { runMetrics } from "./metrics.mjs";
+
+// AB_TASKS_FILE: another suite's tasks module (for example ../hard-2026-12/tasks.mjs), same shape.
+const { TASKS } = await import(process.env.AB_TASKS_FILE ? pathToFileURL(path.resolve(process.env.AB_TASKS_FILE)).href : "./tasks.mjs");
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
