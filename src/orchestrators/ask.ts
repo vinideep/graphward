@@ -103,6 +103,7 @@ async function whoCallsAnswer(root: string, name: string, cap: number): Promise<
     lines.push(`Callers of ${name} (${result.matched.length} def, ${result.callers.length} caller(s)):`);
     for (const c of capList(result.callers, cap)) lines.push(`  ${c.label}  [${c.confidence}]  ${c.evidence[0] ?? ""}`);
     if (result.callers.length === 0) lines.push("  No callers found.");
+    if (result.alsoUsedIn) lines.push("Also used in (no call edge in the graph):", ...capList(result.alsoUsedIn, cap).map(use => `  ${use}`));
   }
   return { kind: "who-calls", text: lines.join("\n") + "\n" + overflow(result.callers.length, cap), json: result };
 }

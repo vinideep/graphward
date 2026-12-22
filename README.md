@@ -4,7 +4,7 @@
 
 GraphWard helps coding agents understand existing behavior, clarify a request, identify affected callers and tests, and record what was validated. It combines project-owned knowledge, dependency graphs and current source evidence. It does not replace your assistant or guarantee correct code or complete dependency coverage.
 
-> **Current source candidate — December 22, 2026:** this checkout declares package version `1.5.2`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
+> **Current source candidate — December 22, 2026:** this checkout declares package version `1.6.0`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
 
 ## Quick start
 
@@ -61,7 +61,7 @@ The hooks add the following. Each can be turned off in `hooks` in `.graphward/gw
 | After an edit that changes a function's parameters or removes it | The call sites in other files that still use the old form. | `callerCheck` |
 | After a JS/TS edit | Audit rule findings on the lines the edit changed, such as boolean sort comparators, un-awaited async calls, unit slips, and missing permission or tenant checks that sibling code has. Costs about 0.2–0.4 s per edit. | `editAudit` |
 | After an edit | The affected tests start in the background once edits pause for 4 s, so Stop usually finds them done. | `earlyVerify` |
-| At Stop | The agent's own passing test run is reused when it covered the affected tests on the same bytes, instead of being run again. | (always) |
+| At Stop | Of many affected tests, the ones that name what changed run first; the rest run in the background. Test files the agent already passed on the same code are not run again. | `stopTestDepth` |
 
 ## Advanced reference
 

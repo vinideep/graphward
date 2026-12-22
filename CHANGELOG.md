@@ -3,6 +3,23 @@
 ## Unreleased
 
 ### Changed
+- **Stop runs the tests closest to the change first.** A change to a module half the project imports selected 38–51 test files; Stop ran them until its 60 s budget ended and reported "not verified". With more than eight selected, it now runs the ones that name what changed, at least one per changed file, and the rest run in the background as before. On this repository a rename goes from 51 files to 10 and a signature change from 38 to 3, and both end in a pass. `hooks.stopTestDepth` set to `hooks.affectedTestDepth` still runs everything at Stop.
+- **Stop skips the test files the agent has already passed.** Agents often write `npm run build 2>&1 | tail -5; node --test a b c`, which was never reused because the pipe could hide a failed build. Stop now runs the build and the remaining tests only: if its build of the same code passes, so did the agent's.
+- **A rename or a change to every caller starts from the full list of lines to edit.** "Rename X to Y" and "update every caller of X" get each line that defines, imports or uses the symbol, instead of ranked search hits.
+- **A request for a different message is asked about.** "Print one clear line instead" leaves the text, the commands, the exit status and the similar cases open. The questions are now about those, not about success output and `--json`. A request for several exit codes that lists none is asked which code means what.
+
+### Fixed
+- **The list of affected files missed callers behind a re-export, and still said it was complete.** The graph records `export { x } from "./x.js"` as a plain import, so callers that import from an `index.ts` were left out. Re-exports, also renamed ones, are now read from the files. A file that names the symbol in code but is not linked by an import is reported separately, not as "not affected".
+- **`who_calls` and `graphward who-calls` show uses the call graph has no edge for**, such as tests of the built output, under `alsoUsedIn`.
+- **"When X happens, … Report it as one line instead." is a change request.** Any request that opened with "When" was taken for a question.
+- **"Add a `--flag` …" is a feature even when the request also describes failures.** Words like "failing" or "broken" made it a fix, so nothing was asked.
+- **Tests run at Stop get the environment of a normal shell.** Claude Code sets `CLAUDE_PROJECT_DIR` for hooks only, and GraphWard passed it on to the project's tests. A test that starts a tool reading it failed at Stop and passed everywhere else, so agents hunted a failure they could not reproduce.
+- **A failing test's reason is in the Stop message.** Node prints a multi-line message below `error: |-`; only that first line was kept, so the agent had to run the tests again to see what failed.
+- **Planning Stop's tests no longer rebuilds the graph** when a changed file is only tested through another module (5.6 s to 0.2 s on this repository).
+
+## 1.6.0 - 2026-12-22
+
+### Changed
 - **The "no persisted intelligence" nudge is shown to the user, not the agent.** It went into the agent's context in every fresh session, where it was never acted on; it is now a `systemMessage`, still at most once a day per project.
 - **The audit reviews in rounds and proves between them.** `audit` plan with phase `review` hands out one round: at most 12 routes and 2 risky files per task, riskiest first (no login, ids without an owner check, changes and deletes). `next` says to verify that round's findings before the next one, and how many routes and files are still waiting. `plan` takes an optional `budget` (USD left, when the host shows a cap). It sizes each round so half the budget is kept for proving findings, and when the budget is too small for any task it says to report now. `reviewed` also takes the path of a file a task read; that file is not handed out again until it changes. The scan note and the `/graphward audit` workflow now say to ask the lead questions after the first round, not before it. On Outline, one run spent its whole $3.50 on review and proved nothing, and another skipped the subagents to save money.
 - **No task gate by default.** `hooks.taskGate` is `"off"` unless a project sets it, and new installs write `"off"`. There is no contract, approval question or readiness check before an edit; the host's own permissions decide. `"confirm"`, `"auto-low-risk"` and `"auto"` work as before, and the new `"auto"` mode approves a concrete request of any size from its own wording (sensitive files still ask). AI-DLC workflows still record a task, which confirms itself when there is no gate.

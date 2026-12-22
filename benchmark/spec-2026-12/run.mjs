@@ -5,15 +5,16 @@
 //   node run.mjs prepare <scratch>                       # snapshot + build (same as the A/B harness)
 //   node run.mjs selfcheck <scratch> [scenario...]       # hidden tests fail on the base, pass with the reference patch
 //   node run.mjs one <scratch> <arm> <scenario> <rep>    # one session with a simulated user, then grade
+//   node run.mjs regrade <scratch> [scenario...]         # grade kept run folders again (a corrected hidden test)
 //
 // Arms: baseline (plain Claude Code), graphward (full install), grill (baseline plus the skill
 // folder in SPEC_GRILL_SKILL, e.g. a copy of mattpocock/skills' grilling skill).
 // SPEC_PROMPT=ask appends "Ask me whatever you need before you build it." to every prompt.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { prepare, applyArm, competitorSetup, run } from "../ab-2026-11/run.mjs";
+import { prepare, applyArm, competitorSetup, run, stopBackgroundVerify } from "../ab-2026-11/run.mjs";
 import { runMetrics } from "../ab-2026-11/metrics.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
 import { answerQuestions, replyToMessage } from "./simuser.mjs";
@@ -52,14 +53,40 @@ function selfcheck(scratch, ids) {
     const before = grade(freshCopy(scratch, `selfcheck-base-${id}`), scenario);
     const dir = freshCopy(scratch, `selfcheck-ref-${id}`);
     // One patch implements every scenario (they share src/cli/app.ts); each test file checks only its own.
-    const patch = path.join(HERE, "reference", "all.patch");
+    // <scenario>.patch goes on top where a scenario contradicts another one (s11 and s20 on the same exit code).
     let after = { score: null, note: "no reference patch" };
-    if (existsSync(patch)) { run(dir, "git", ["apply", patch]); after = grade(dir, scenario); }
+    for (const name of ["all.patch", `${id}.patch`]) {
+      const patch = path.join(HERE, "reference", name);
+      if (!existsSync(patch)) continue;
+      const applied = spawnSync("git", ["apply", patch], { cwd: dir, encoding: "utf8" });
+      if (applied.status !== 0) { after = { score: null, note: `${name} does not apply: ${applied.stderr.slice(0, 300)}` }; break; }
+      after = undefined;
+    }
+    after ??= grade(dir, scenario);
     const good = before.passed.length === 0 && after.score === 1;
     ok &&= good;
-    console.log(JSON.stringify({ scenario: id, ok: good, basePassed: before.passed, referenceScore: after.score, referenceFailed: after.failed, tail: after.testTail?.slice(-600) }));
+    console.log(JSON.stringify({ scenario: id, ok: good, basePassed: before.passed, referenceScore: after.score, referenceFailed: after.failed, note: after.note, tail: after.testTail?.slice(-600) }));
   }
   process.exit(ok ? 0 : 1);
+}
+
+/**
+ * Grade kept run folders (AB_KEEP_RUNS=1) again after a hidden test was corrected; no model is called. A changed
+ * score keeps the old one in `regradedFrom`. A corrected test must be a fact about the test, found
+ * without looking at which arm it helps: say so in the report.
+ */
+function regrade(scratch, ids) {
+  const results = path.join(scratch, "results");
+  for (const file of readdirSync(results).filter((name) => name.endsWith(".json")).sort()) {
+    const record = JSON.parse(readFileSync(path.join(results, file), "utf8"));
+    const id = file.slice(0, -".json".length), scenarioId = id.split("__")[0];
+    const dir = path.join(scratch, "runs", id);
+    if (!SCENARIOS[scenarioId] || (ids.length && !ids.includes(scenarioId))) continue;
+    if (!existsSync(dir)) { console.log(JSON.stringify({ id, skipped: "run folder not kept" })); continue; }
+    const g = grade(dir, SCENARIOS[scenarioId]);
+    console.log(JSON.stringify({ id, before: record.grade.score, after: g.score, failed: g.failed }));
+    writeFileSync(path.join(results, file), JSON.stringify({ ...record, grade: g, regradedFrom: record.regradedFrom ?? record.grade }, null, 2));
+  }
 }
 
 async function one(scratch, arm, scenarioId, rep) {
@@ -155,6 +182,7 @@ async function one(scratch, arm, scenarioId, rep) {
   const exitCode = await finished;
   await queue;
   const wallMs = Date.now() - started;
+  await stopBackgroundVerify(dir);
   writeFileSync(path.join(outDir, `${id}.stream.jsonl`), events.map((e) => JSON.stringify(e)).join("\n"));
 
   const metrics = runMetrics(events);
@@ -186,5 +214,6 @@ async function one(scratch, arm, scenarioId, rep) {
 const [cmd, scratch, ...rest] = process.argv.slice(2);
 if (cmd === "prepare") prepare(scratch);
 else if (cmd === "selfcheck") selfcheck(scratch, rest);
+else if (cmd === "regrade") regrade(scratch, rest);
 else if (cmd === "one") await one(scratch, ...rest);
-else { console.error("usage: run.mjs prepare|selfcheck|one <scratch> [...]"); process.exit(1); }
+else { console.error("usage: run.mjs prepare|selfcheck|one|regrade <scratch> [...]"); process.exit(1); }

@@ -467,8 +467,9 @@ ANSWER_JSON: {"function": "name", "file": "path/...", "route": "path/..."}`,
       if (b.status !== 0) return { pass: false, score: 0, detail: "build failed" };
       const src = readFileSync(path.join(dir, "src/verify/progress.ts"), "utf8");
       const signature = /export async function runningVerification\(\s*(?:\{[^)]*\}|options|opts|args)\s*:/.test(src);
-      // Behaviour through the new signature, from a fresh script (not the agent's tests).
-      const probe = sh(dir, process.execPath, ["--input-type=module", "-e", `const m = await import("./dist/verify/index.js"); const r = await m.runningVerification({ root: process.cwd() }); process.stdout.write(String(r === undefined));`]);
+      // Behaviour through the new signature, from a fresh script (not the agent's tests), on an empty
+      // project: a background verification of `dir` itself would be reported as running.
+      const probe = sh(dir, process.execPath, ["--input-type=module", "-e", `const m = await import("./dist/verify/index.js"); const r = await m.runningVerification({ root: ${JSON.stringify(mkdtempSync(path.join(tmpdir(), "ab-h1-")))} }); process.stdout.write(String(r === undefined));`]);
       const t = nodeTest(dir, ["test/stop-loop.test.mjs", "test/stop-reuse.test.mjs", "test/verify.test.mjs"]);
       const checks = [signature, probe.status === 0 && probe.stdout === "true", t.status === 0];
       return { pass: checks.every(Boolean), score: ratio(checks), detail: { checks, probe: (probe.stderr || "").slice(-300), testsTail: t.stdout.slice(-400) } };

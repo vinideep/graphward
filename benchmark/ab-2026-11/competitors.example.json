@@ -12,14 +12,27 @@
     "claudeMd": "Before searching the code, index this codebase at {dir} with the claude-context index_codebase tool if it is not indexed yet, then use search_code.\n"
   },
   "serena": {
-    "_source": "https://github.com/oraios/serena (language-server symbol tools)",
+    "_source": "https://github.com/oraios/serena (language-server symbol tools). Checked against serena-agent 2.1.0, 2026-12-22: the claude-code context and `project index`, from its user guide. The dashboard is off so runs open no browser windows; SERENA_HOME keeps its settings and language server apart from your own Serena. `project create --ls` because `project index` stops to ask which languages to enable; change typescript for other projects.",
     "mcpServers": {
       "serena": {
         "command": "uvx",
-        "args": ["--from", "git+https://github.com/oraios/serena", "serena", "start-mcp-server", "--context", "ide-assistant", "--project", "{dir}"]
+        "args": ["-p", "3.13", "--from", "serena-agent==2.1.0", "serena", "start-mcp-server", "--context", "claude-code", "--project", "{dir}", "--enable-web-dashboard", "false", "--open-web-dashboard", "false"],
+        "env": { "SERENA_HOME": "${HOME}/.cache/graphward-bench-serena" }
       }
     },
-    "setup": ["uvx --from git+https://github.com/oraios/serena serena project index {dir}"]
+    "setup": ["SERENA_HOME=\"$HOME/.cache/graphward-bench-serena\" uvx -p 3.13 --from serena-agent==2.1.0 serena project create --ls typescript --index {dir} < /dev/null"]
+  },
+  "serena-told": {
+    "_source": "The serena entry plus an instruction to use it: without one, Sonnet called Serena in 1 of 32 runs (2026-12-22).",
+    "mcpServers": {
+      "serena": {
+        "command": "uvx",
+        "args": ["-p", "3.13", "--from", "serena-agent==2.1.0", "serena", "start-mcp-server", "--context", "claude-code", "--project", "{dir}", "--enable-web-dashboard", "false", "--open-web-dashboard", "false"],
+        "env": { "SERENA_HOME": "${HOME}/.cache/graphward-bench-serena" }
+      }
+    },
+    "setup": ["SERENA_HOME=\"$HOME/.cache/graphward-bench-serena\" uvx -p 3.13 --from serena-agent==2.1.0 serena project create --ls typescript --index {dir} < /dev/null"],
+    "claudeMd": "This project is set up with Serena. Before working with the code, read Serena's initial instructions with its initial_instructions tool, then use Serena's symbolic tools to find, read and edit code.\n"
   },
   "codebase-memory": {
     "_source": "https://github.com/DeusData/codebase-memory-mcp (tree-sitter graph in SQLite; install the binary first)",

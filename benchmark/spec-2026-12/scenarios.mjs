@@ -1173,23 +1173,24 @@ const project = (config) => {
 };
 const verify = (root, env) => { const r = spawnSync(process.execPath, [CLI, 'verify', '--full'], { cwd: root, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...env } }); return { code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
 const OK = 'node -e "process.exit(0)"';
-const MARK = 'node -e "process.exit(0)" --gw-from-env';
+// "--" first: node would take the marker for one of its own options and fail every solution.
+const MARK = 'node -e "process.exit(0)" -- --gw-from-env';
 test('REQ-1 a JSON list in GW_CONF_HOOKS_VERIFY_COMMANDS sets hooks.verifyCommands', () => {
   const r = verify(project(), { GW_CONF_HOOKS_VERIFY_COMMANDS: JSON.stringify([MARK]) });
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /PASS\\s+node -e "process.exit\\(0\\)" --gw-from-env/);
+  assert.match(r.out, /PASS\\s+node -e "process.exit\\(0\\)" -- --gw-from-env/);
 });
 test('REQ-2 a plain string is a one-item list', () => {
   const r = verify(project(), { GW_CONF_HOOKS_VERIFY_COMMANDS: MARK });
-  assert.match(r.out, /PASS\\s+node -e "process.exit\\(0\\)" --gw-from-env/, r.out);
+  assert.match(r.out, /PASS\\s+node -e "process.exit\\(0\\)" -- --gw-from-env/, r.out);
 });
 test('REQ-3 the environment wins over the file', () => {
-  const r = verify(project({ hooks: { verifyCommands: [OK + ' --from-file'] } }), { GW_CONF_HOOKS_VERIFY_COMMANDS: JSON.stringify([MARK]) });
+  const r = verify(project({ hooks: { verifyCommands: [OK + ' -- --from-file'] } }), { GW_CONF_HOOKS_VERIFY_COMMANDS: JSON.stringify([MARK]) });
   assert.match(r.out, /--gw-from-env/, r.out);
   assert.doesNotMatch(r.out, /--from-file/);
 });
 test('REQ-4 an unknown GW_CONF_ variable is ignored beside a known one', () => {
-  const r = verify(project({ hooks: { verifyCommands: [OK + ' --from-file'] } }), { GW_CONF_NO_SUCH_SETTING: '1', GW_CONF_HOOKS_VERIFY_COMMANDS: JSON.stringify([MARK]) });
+  const r = verify(project({ hooks: { verifyCommands: [OK + ' -- --from-file'] } }), { GW_CONF_NO_SUCH_SETTING: '1', GW_CONF_HOOKS_VERIFY_COMMANDS: JSON.stringify([MARK]) });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /--gw-from-env/);
 });
@@ -1209,19 +1210,22 @@ test('REQ-4 an unknown GW_CONF_ variable is ignored beside a known one', () => {
     ],
     codeFacts: [
       "`graphward verify` is handled in src/cli/app.ts; it prints one `PASS`/`FAIL` line per check and a `Verdict:` line.",
-      "In a repository without a commit, passing checks still give `Verdict: FAIL — local check result only; required baseline remains unverified.`",
+      "When a check changes files in the repository while it runs, all checks can pass and the verdict is still `Verdict: FAIL — local check result only; required baseline remains unverified.`",
       "Without check commands it prints `No check commands detected. Set hooks.verifyCommands in .graphward/gw.config.json.`",
     ],
     hiddenTest: HELPERS + `
-const project = ({ test, commit = true } = {}) => {
+const project = ({ test } = {}) => {
   const root = tmp();
   writeFileSync(path.join(root, 'package.json'), JSON.stringify(test === undefined ? { name: 'x' } : { name: 'x', scripts: { test } }));
   spawnSync('git', ['init', '-q'], { cwd: root });
-  if (commit) { spawnSync('git', ['add', '-A'], { cwd: root }); spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'init'], { cwd: root }); }
+  spawnSync('git', ['add', '-A'], { cwd: root });
+  spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'init'], { cwd: root });
   return root;
 };
 const verify = (root, ...args) => { const r = spawnSync(process.execPath, [CLI, 'verify', '--full', ...args], { cwd: root, encoding: 'utf8', timeout: 120_000 }); return { code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
 const PASS = 'node -e "process.exit(0)"', FAIL = 'node -e "process.exit(1)"';
+// Passes, but writes a file while it runs, so the result cannot vouch for the bytes that are there now.
+const UNVERIFIED = 'node -e "require(\\'fs\\').writeFileSync(\\'out.txt\\', String(Date.now()))"';
 test('REQ-1 PASS is 0', () => { const r = verify(project({ test: PASS }), '--exit-code-detail'); assert.equal(r.code, 0, r.out); });
 test('REQ-2 a failing check is 1', () => {
   const r = verify(project({ test: FAIL }), '--exit-code-detail');
@@ -1236,7 +1240,10 @@ test('REQ-3 an unknown option is 2, with the usual message', () => {
 });
 test('REQ-4 no checks is 3; passing checks on an unverified baseline is 3', () => {
   assert.equal(verify(project({}), '--exit-code-detail').code, 3);
-  assert.equal(verify(project({ test: PASS, commit: false }), '--exit-code-detail').code, 3);
+  const r = verify(project({ test: UNVERIFIED }), '--exit-code-detail');
+  assert.match(r.out, /PASS\\s+/, r.out);
+  assert.match(r.out, /baseline remains unverified/, r.out);
+  assert.equal(r.code, 3, r.out);
 });
 test('REQ-5 without the flag nothing changes', () => {
   assert.equal(verify(project({}), '--exit-code-detail').code, 3, 'the flag exists');

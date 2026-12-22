@@ -364,6 +364,20 @@ export async function prepareRunDir(scratch, arm, task, dir) {
   return { mcpPath, competitorSetupMs };
 }
 
+/**
+ * GraphWard's Stop starts the wider affected tests in the background, and they outlive the turn. The
+ * turn's time is already measured; left running they would slow the job next to this one and change
+ * what a grader sees in `dir`. Ends only a `verify <dir>` process of this run directory.
+ */
+export async function stopBackgroundVerify(dir) {
+  const mine = () => (spawnSync("ps", ["-axo", "pid=,command="], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).stdout || "").split("\n")
+    .filter(line => line.trimEnd().endsWith(` verify ${dir}`)).map(line => Number(line.trim().split(/\s+/)[0])).filter(pid => pid > 1 && pid !== process.pid);
+  const found = mine();
+  for (const pid of found) try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+  for (let i = 0; i < 40 && mine().length; i++) await new Promise(resolve => setTimeout(resolve, 250));
+  return found.length;
+}
+
 async function one(scratch, arm, taskId, rep) {
   const task = TASKS[taskId];
   if (!task) throw new Error(`unknown task ${taskId}`);
@@ -423,6 +437,7 @@ async function one(scratch, arm, taskId, rep) {
   }
   const sessionMetrics = sessions.length > 1 ? sessions.map((s, i) => runMetrics(events.slice(i ? sessions[i - 1].events : 0, s.events))) : undefined;
   const wallMs = Date.now() - started;
+  await stopBackgroundVerify(dir);
   writeFileSync(path.join(outDir, `${id}.stream.jsonl`), stream.out);
   // Every result segment and any timed-out tail counts, not just the last result (see metrics.mjs).
   const metrics = runMetrics(events);

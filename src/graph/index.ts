@@ -634,6 +634,8 @@ export interface WhoCallsResult {
   target: string;
   matched: SymbolMatch[];
   callers: CallerInfo[];
+  /** Files that use the symbol without a call edge, as "path:line,line" (direct callers only). */
+  alsoUsedIn?: string[];
   unresolved?: string;
 }
 
@@ -687,7 +689,9 @@ export async function whoCalls(root: string, name: string, options: { transitive
   const confRank = (c: string) => (c === "verified" ? 0 : c === "inferred" ? 1 : 2);
   callers.sort((a, b) => confRank(a.confidence) - confRank(b.confidence) || (bfsIndex.get(a.id)! - bfsIndex.get(b.id)!));
 
-  return { target: name, matched, callers };
+  const { usesWithoutCallEdge } = await import("../context/impact-list.js");
+  const alsoUsedIn = await usesWithoutCallEdge(root, name, existing, new Set(callers.flatMap(caller => caller.path ? [caller.path] : []))).catch(() => []);
+  return { target: name, matched, callers, ...(alsoUsedIn.length ? { alsoUsedIn } : {}) };
 }
 
 export interface ExecutionPath {

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, realpath, rm, writeFile, unlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { impactList, impactLines, isImpactQuestion } from '../dist/context/impact-list.js';
+import { impactList, impactLines, isCallerChange, isImpactQuestion } from '../dist/context/impact-list.js';
 import { buildPromptContext } from '../dist/context/prompt-context.js';
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -36,7 +36,7 @@ async function project(t, { inGit = true } = {}) {
       { id: 'symbol:src/lib/freshness#computeFreshness', kind: 'symbol', label: 'computeFreshness', path: 'src/lib/freshness', metadata: { line: 1, sourcePath: 'src/lib/freshness.ts' } },
       { id: 'symbol:src/lib/freshness#writeReport', kind: 'symbol', label: 'writeReport', path: 'src/lib/freshness', metadata: { line: 2, sourcePath: 'src/lib/freshness.ts' } }],
     edges: [
-      ['src/a', 'imports'], ['src/b', 'imports'], ['src/barrel', 're_exports'], ['test/fresh.test', 'imports'],
+      ['src/a', 'imports'], ['src/b', 'imports'], ['src/barrel', 'imports'], ['test/fresh.test', 'imports'],
     ].map(([from, relation]) => ({ from: `module:${from}`, to: 'module:src/lib/freshness', relation, confidence: 'verified' }))
       .concat([{ from: 'module:src/c', to: 'module:src/barrel', relation: 'imports', confidence: 'verified' }]),
   };
@@ -109,4 +109,58 @@ test('the prompt pack answers an impact question from the graph and other questi
   assert.notEqual(other?.provider, 'graph');
   await unlink(path.join(root, '.graphward/graph/dependency-graph.json'));
   assert.notEqual((await buildPromptContext(root, 'Who calls computeFreshness in this project?'))?.provider, 'graph');
+});
+
+/** The graph comes from the real builder: a hand-written one hid that it records a re-export as a plain import. */
+async function builtProject(t) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-sites-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const files = {
+    'package.json': JSON.stringify({ name: 'shop', type: 'module' }),
+    'tsconfig.json': JSON.stringify({ compilerOptions: { outDir: 'dist', rootDir: 'src', module: 'NodeNext', moduleResolution: 'NodeNext', target: 'ES2022' }, include: ['src'] }),
+    'src/orders/progress.ts': 'export async function openOrder(root: string) {\n  return root;\n}\n',
+    'src/orders/index.ts': 'export { openOrder } from "./progress.js";\nexport const other = 1;\n',
+    'src/api.ts': 'import { openOrder } from "./orders/index.js";\nexport { openOrder as openOrderFromApi };\n',
+    'src/cli.ts': 'export async function main(root: string) {\n  const orders = await import("./orders/index.js");\n  if (await orders.openOrder(root)) return 1;\n  return orders.openOrder(root + "/x");\n}\n',
+    'src/job.ts': 'import { openOrderFromApi } from "./api.js";\nexport const job = () => openOrderFromApi("job");\n',
+    'src/unrelated.ts': 'import { other } from "./orders/index.js";\nexport const x = other; // openOrder is not used here\n',
+    'src/local.ts': 'export function run() {\n  const openOrder = () => 0;\n  return openOrder();\n}\n',
+  };
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), content);
+  }
+  git(root, 'init', '-q'); git(root, 'add', '-A'); git(root, 'commit', '-qm', 'snapshot');
+  const { buildGraph } = await import('../dist/graph/index.js');
+  await buildGraph(root, { write: true });
+  return root;
+}
+
+test('callers reached through a re-export, a renamed re-export and a dynamic import are all found', async t => {
+  const root = await builtProject(t);
+  const graph = JSON.parse(await readFile(path.join(root, '.graphward/graph/dependency-graph.json'), 'utf8'));
+  const list = await impactList(root, 'Which files would be affected if I change openOrder in src/orders/progress.ts?', graph);
+  assert.deepEqual(list.users.map(user => user.path), ['src/api.ts', 'src/cli.ts', 'src/job.ts', 'src/orders/index.ts']);
+  assert.deepEqual(list.mentions, ['src/unrelated.ts']);
+  // Its own function of the same name is neither a user nor called "not affected".
+  assert.deepEqual(list.unlinked, ['src/local.ts']);
+  assert.match(impactLines(list).join('\n'), /Name it in code, but no import leads there .*: src\/local\.ts/);
+
+  const { whoCalls } = await import('../dist/graph/index.js');
+  const who = await whoCalls(root, 'openOrder');
+  const covered = [...who.callers.map(caller => caller.path), ...(who.alsoUsedIn ?? []).map(use => use.split(':')[0])];
+  assert.ok(covered.includes('src/cli.ts'), JSON.stringify(who));
+});
+
+test('a change to every caller gets every line that uses the symbol', async t => {
+  for (const change of ['Update every caller of openOrder to pass an object.', 'Rename openOrder to startOrder.', 'Make openOrder async and fix all its call sites.']) assert.equal(isCallerChange(change), true, change);
+  for (const other of ['Make openOrder return early when the root is empty.', 'Who calls openOrder?', 'Fix the rename dialog.', 'Update the readme for all users.']) assert.equal(isCallerChange(other), false, other);
+
+  const root = await builtProject(t);
+  const pack = await buildPromptContext(root, 'Change openOrder in src/orders/progress.ts to take an options object and update every caller.');
+  assert.equal(pack.provider, 'graph');
+  assert.match(pack.text, /Every line that defines, imports or uses openOrder: \d+ in 5 file\(s\)/);
+  assert.match(pack.text, /- src\/cli\.ts\n  3: if \(await orders\.openOrder\(root\)\) return 1;\n  4: return orders\.openOrder\(root \+ "\/x"\);/);
+  assert.match(pack.text, /- src\/job\.ts\n  1: import \{ openOrderFromApi \}/, 'a use under the re-exported name');
+  assert.match(pack.text, /not a use: src\/unrelated\.ts/);
 });
