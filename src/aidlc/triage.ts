@@ -160,6 +160,27 @@ const WEAK_DEFECT = /\b(?:bug|wrong(?:ly)?|incorrect(?:ly)?|misleading|misread\w
 /** Maintenance with a known result: dependency and version bumps, lockfile refreshes, removals, advisories, typos. */
 const CHORE = /^(?:remove|drop|delete|deprecate|bump|upgrade|downgrade|pin|unpin)\b|\b(?:bump|upgrade|downgrade)\b[^.]{0,60}\b(?:to|from)\b|\bupdate\b[^.]{0,60}\bto (?:v?\d|the latest|a fixed)|\brefresh\b[^.]{0,40}\block\w*|\b(?:remove|delete|drop)\s+(?:the\s+)?(?:unused|dead|deprecated|stale|obsolete|leftover)\b|\bunused (?:import|variable|code|dependency|function)s?\b|\btypo\b|\bspelling\b|\bcve\b|\bcve-\d|\bghsa-|\brustsec-|\bsecurity (?:fix|patch|update|advisory)\b/i;
 
+/**
+ * Asks the program to print a different message and does not say which: "print a clear error instead",
+ * "it should just say that the folder is missing". Users and scripts read that text, so it is theirs
+ * to choose, even when the request also reads like a defect report.
+ */
+const MESSAGE_CHANGE = /(?:^|[.!?;,:]\s+|\b(?:should|must|to|and|please|just)\s+)(?:just |only |simply )?(?:report|print|show|say|display|output|emit|give|return)\s+(?!(?:me|us)\b)([^.?!\n]{0,160})/gi;
+const MESSAGE_NOUN = /\b(?:clear|clearer|friendly|friendlier|short|single|one|one-line|helpful|useful|readable|better|proper|plain|nice|nicer|simple|meaningful|human[- ]readable)\s(?:[\w-]+\s){0,3}(?:errors?|messages?|lines?|warnings?|notices?|hints?)\b/i;
+/** The text itself, in quotes: `print "Error: folder not found"`. A quoted command is not a message. */
+const GIVEN_TEXT = /["“][^"”\n]*[A-Za-z]{2,}[^"”\n]*["”]|`[^`\n]*(?::\s|\s\w+\s\w+\s)[^`\n]*`/;
+
+/**
+ * "Add an opt-in `--detail` flag with separate exit codes": an explicit ask for a new option or command
+ * is a feature, whatever failures the rest of the request describes.
+ */
+const ADDS_SURFACE = /(?:^|[.!?;:]\s+)(?:please\s+)?(?:add|introduce)\s+(?:an?\s+|the\s+)?(?:(?!to\b|in\b|for\b)[\w-]+\s+){0,3}(?:`?--?[a-z][\w-]*`?\s+)?(?:flag|option|switch|setting|command|subcommand|endpoint)\b/i;
+
+export function asksForUnstatedMessage(text: string): boolean {
+  for (const match of text.matchAll(MESSAGE_CHANGE)) if (MESSAGE_NOUN.test(match[1]) && !GIVEN_TEXT.test(match[1])) return true;
+  return false;
+}
+
 export interface RequestSignals {
   /** Asks how to do something or whether behaviour is intended. */
   asksHowOrWhy: boolean;
@@ -169,6 +190,8 @@ export interface RequestSignals {
   defect?: "strong" | "weak";
   /** Maintenance with a known result. */
   chore: boolean;
+  /** Asks for a different message without giving its text. */
+  openMessage: boolean;
 }
 
 /** Reads the request signals from the user's words (the first sentence of a title weighs like the rest). */
@@ -179,7 +202,7 @@ export function requestSignals(prompt: string): RequestSignals {
   const unprefixed = text.replace(/^[\w./@-]{1,25}(?: [\w./@-]{1,25})?:\s+/, "");
   const capability = !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));
   const defect = STRONG_DEFECT.test(text) ? "strong" : WEAK_DEFECT.test(text) ? "weak" : undefined;
-  return { asksHowOrWhy, capability, defect, chore: CHORE.test(text) };
+  return { asksHowOrWhy, capability, defect, chore: CHORE.test(text), openMessage: !asksHowOrWhy && asksForUnstatedMessage(text) };
 }
 
 const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip. " + ASK_IN_CHAT;
@@ -295,13 +318,18 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   // capability ("…would be nice", "should warn"); a crash or regression is a fix either way. Without a
   // gate, a security/API/database defect is a fix too: there is no approval to route it to.
   const ordinaryKind = classification.kind === "feature" || classification.kind === "bug" || classification.kind === "simple";
-  const defectFix = (signals.defect === "strong" || (signals.defect === "weak" && !signals.capability)) && (ordinaryKind || Boolean(options.gateOff));
+  const addsSurface = ADDS_SURFACE.test(text);
+  const defectFix = !addsSurface && (signals.defect === "strong" || (signals.defect === "weak" && !signals.capability)) && (ordinaryKind || Boolean(options.gateOff));
   const chore = signals.chore && !signals.capability && (ordinaryKind || Boolean(options.gateOff));
   const kind: Triage["kind"] = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug" && !defectFix && !chore && !signals.capability ? "refactor"
-    : classification.kind === "bug" || defectFix ? "fix"
+    : (classification.kind === "bug" && !addsSurface) || defectFix ? "fix"
     : chore || (classification.kind === "simple" && !CAPABILITY.test(text) && !signals.capability) ? "chore"
     : "feature";
   const ungated = options.gateOff ? { ungated: true } : {};
+  // Only without a gate, like the spec lane below.
+  if (signals.openMessage && options.gateOff && kind !== "refactor") {
+    return { ...base, lane: "spec", kind: "feature", reasons: ["asks for a different message without giving its text"], concrete: false };
+  }
   if (kind === "fix" || kind === "chore") {
     reasons.push(`concrete ${kind}: ${[...targets, ...behaviour].join(", ")}`);
     return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path"), ...ungated };

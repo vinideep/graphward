@@ -110,7 +110,7 @@ const TOOLS = [
   {
     name: "who_calls",
     description:
-      "What calls this function? Reverse-walks the call graph to find every caller of the named symbol, with call-site file:line evidence and confidence. The `callers` list is the answer and is never truncated; it is packed as `{cols,rows}` (lossless). transitive=true includes indirect callers. Auto-refreshes first.",
+      "What calls this function? Reverse-walks the call graph to find every caller of the named symbol, with call-site file:line evidence and confidence. The `callers` list is the answer and is never truncated; it is packed as `{cols,rows}` (lossless). `alsoUsedIn` adds files that use it without a call edge, such as calls through a module object. transitive=true includes indirect callers. Auto-refreshes first.",
     inputSchema: {
       type: "object" as const,
       required: ["name"],

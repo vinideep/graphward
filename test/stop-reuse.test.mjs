@@ -5,11 +5,11 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { testSummaryPassed, andChain, commandCovers, responseSucceeded } from '../dist/verify/observed-run.js';
+import { testSummaryPassed, andChain, commandCovers, looseSteps, responseSucceeded, testsAlreadyPassed } from '../dist/verify/observed-run.js';
 import { runHook, runEarlyVerify } from '../dist/hooks/index.js';
 import { readRecords, runningVerification, isLintCommand } from '../dist/verify/index.js';
 
@@ -52,6 +52,22 @@ test('the agent command must contain every step Stop would run', () => {
   assert.equal(covers('cd /elsewhere && npm run build && node --test test/a.test.mjs'), false, 'another directory');
 });
 
+test('test files the agent already passed are credited one by one when Stop still runs the build', () => {
+  const run = "npm run build && node --test --test-concurrency=1 'test/a.test.mjs' 'test/b.test.mjs'";
+  const plan = { commands: [run, 'npm run lint'], tests: ['test/a.test.mjs', 'test/b.test.mjs'] };
+  const passed = command => testsAlreadyPassed('/repo', command, plan);
+  assert.deepEqual(passed('npm run build 2>&1 | tail -5; node --test test/a.test.mjs test/z.test.mjs 2>&1 | tail -20'), ['test/a.test.mjs'], 'a hidden build failure is caught by the build Stop runs');
+  assert.deepEqual(passed('cd /repo && git diff --stat\nnpm run build >/dev/null 2>&1; echo "exit=$?"; node --test ./test/a.test.mjs /repo/test/b.test.mjs'), ['test/a.test.mjs', 'test/b.test.mjs']);
+  assert.deepEqual(passed('node --test test/a.test.mjs'), [], 'no build: the tests may have run old output');
+  assert.deepEqual(passed('node --test test/a.test.mjs; npm run build'), [], 'built after the tests');
+  assert.deepEqual(passed('npm run build; node --test --test-name-pattern=x test/a.test.mjs'), [], 'only some tests of the file');
+  assert.deepEqual(passed('npm run build; node --test test/a.test.mjs | tail -3; node --test test/b.test.mjs'), [], 'two runs share one output');
+  assert.deepEqual(passed('npm run build; npx vitest run test/a.test.mjs'), [], 'another runner');
+  assert.deepEqual(passed('npm run build; cd /elsewhere; node --test test/a.test.mjs'), [], 'another directory');
+  assert.deepEqual(passed('npm run build || true; node --test test/a.test.mjs'), []);
+  assert.equal(looseSteps('a & b'), undefined);
+});
+
 const hooks = { verifyScope: 'affected', affectedTestCommand: 'node --test {files}', stopVerify: 'auto', requireValidationOnStop: true };
 
 async function project(t, slow = false) {
@@ -85,6 +101,25 @@ test('Stop reuses the agent passing run on the same bytes and runs nothing', asy
   await writeFile(path.join(root, 'src/a.js'), 'export const a = 3;\n');
   assert.equal(await stop(root), undefined);
   assert.equal((await readRecords(root))[0]?.verdict, 'pass', 'Stop ran its own tests on the new bytes');
+});
+
+test('Stop runs only the test files the agent has not passed yet', async t => {
+  const root = await project(t);
+  await writeFile(path.join(root, 'test/b.test.mjs'), 'import test from "node:test"; import { a } from "../src/a.js"; test("b", () => { if (a === 9) throw new Error("b"); });\n');
+  const graph = path.join(root, '.graphward/graph/dependency-graph.json');
+  const { nodes, edges } = JSON.parse(await readFile(graph, 'utf8'));
+  await writeFile(graph, JSON.stringify({ nodes: [...nodes, { id: 'module:test/b.test', kind: 'module', label: 'b', path: 'test/b.test.mjs' }], edges: [...edges, { ...edges[0], from: 'module:test/b.test' }] }));
+  execFileSync('git', ['add', '-A'], { cwd: root }); execFileSync('git', ['commit', '-qm', 'b'], { cwd: root });
+  await writeFile(path.join(root, 'src/a.js'), 'export const a = 2;\n');
+  await ran(root, 'git status --short; node --test test/a.test.mjs 2>&1 | tail -4', '# tests 1\n# pass 1\n# fail 0\n');
+  assert.equal(await stop(root), undefined);
+  const [record] = await readRecords(root);
+  assert.deepEqual(record.affectedSelection.tests, ['test/b.test.mjs']);
+  assert.deepEqual(record.affectedSelection.agentPassed, ['test/a.test.mjs']);
+  // Other bytes: the agent's run counts for nothing, so both run.
+  await writeFile(path.join(root, 'src/a.js'), 'export const a = 3;\n');
+  assert.equal(await stop(root), undefined);
+  assert.deepEqual((await readRecords(root))[0].affectedSelection.tests, ['test/a.test.mjs', 'test/b.test.mjs']);
 });
 
 test('a failing or unrelated run is not reused', async t => {

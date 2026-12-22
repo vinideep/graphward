@@ -26,6 +26,16 @@ export function isImpactQuestion(prompt: string): boolean {
   return IMPACT_QUESTION.some(pattern => pattern.test(prompt));
 }
 
+/** Asks for a change to every use of something: "update every caller", "rename X to Y". */
+const CALLER_CHANGE = [
+  /\b(?:update|change|fix|adjust|migrate|convert|replace|edit|switch)\b[^.?!]{0,40}?\b(?:every|all|each|its|the)\b[^.?!]{0,30}?\b(?:callers?|call[- ]sites?|usages?|uses|references|importers|consumers)\b/i,
+  /^\W*(?:please\s+|(?:can|could) you\s+)?rename\b/i,
+  /\brename\b[^.?!]{0,60}?\b(?:everywhere|across|throughout|and (?:every|all))\b/i,
+];
+export function isCallerChange(prompt: string): boolean {
+  return CALLER_CHANGE.some(pattern => pattern.test(prompt));
+}
+
 interface GraphNode { id: string; kind?: string; label?: string; path?: string; confidence?: string; metadata?: { line?: number; sourcePath?: string } }
 interface GraphFile { commit?: string; workspaceHash?: string; nodes: GraphNode[]; edges: Array<{ from: string; to: string; relation: string; confidence?: string }> }
 
@@ -34,8 +44,12 @@ export interface ImpactList {
   /** What the list is for: the names and the files that define them, or the named files. */
   targets: Array<{ name?: string; file: string }>;
   users: ImpactUser[];
+  /** The symbols' names, with any other name a re-export gives them. */
+  names: string[];
   /** Files changed since the graph was built were found and scanned (or there were none). */
   checkedChanges: boolean;
+  /** Source files that name a target in code but were not reached through imports: worth a look. */
+  unlinked?: string[];
   /**
    * Source files that contain a target's name without importing it: comments, strings, test
    * fixtures. Agents grep for the name, find these and re-check them one by one.
@@ -110,6 +124,50 @@ function resolvesTo(from: string, spec: string, target: string): boolean {
   return forms.some(form => resolved === form || (form.includes("/") && tail(resolved) === tail(form)));
 }
 
+/** `text` without comments, line numbers kept. A `//` counts only after a space, so URLs survive. */
+function withoutComments(text: string): string {
+  return text
+    .replace(/(^|\s)\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, ""))
+    .split("\n")
+    .map(line => /^\s*(?:\*(?!\/)|#)/.test(line) ? "" : line.replace(/(?:^|\s)(?:\/\/|#\s).*$/, ""))
+    .join("\n");
+}
+/** Without string literals either: what is left is code. Fixture text in a test is not. */
+function codeOnly(text: string): string {
+  return withoutComments(text)
+    .replace(/`(?:[^`\\]|\\[\s\S])*`/g, "``")
+    .replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, '""');
+}
+
+/**
+ * The names under which `file` passes `name` (from `module`) on to its own importers, empty when it
+ * does not. The graph records a re-export as a plain import, so this is read from the text: a caller
+ * that imports from `verify/index.ts` uses what `verify/progress.ts` defines.
+ */
+function reExportedAs(file: string, text: string, module: string, name: string): string[] {
+  const found = new Set<string>();
+  const from = (spec: string) => resolvesTo(file, spec, module);
+  const exportedNames = (list: string) => {
+    for (const item of list.split(",")) {
+      const [original, alias] = item.trim().replace(/^type\s+/, "").split(/\s+as\s+/);
+      if (original?.trim() === name) found.add((alias ?? original).trim());
+    }
+  };
+  let imports = false;
+  for (const match of text.matchAll(/\b(import|export)\s+(?:type\s+)?(\*(?:\s+as\s+\w+)?|[\w$]*,?\s*\{[^}]*\})\s*from\s*['"]([^'"]+)['"]/g)) {
+    if (!from(match[3])) continue;
+    if (match[1] === "import") { imports ||= new RegExp(`(?<![\\w$])${escape(name)}(?![\\w$])`).test(match[2]); continue; }
+    if (match[2].startsWith("*")) found.add(name); else exportedNames(match[2].replace(/^[^{]*\{|\}$/g, ""));
+  }
+  // Imported in one statement and exported in another.
+  if (imports) for (const match of text.matchAll(/\bexport\s*\{([^}]*)\}(?!\s*from)/g)) exportedNames(match[1]);
+  // A Python package's __init__ offers whatever it imports.
+  if (/(?:^|\/)__init__\.py$/.test(file)) for (const match of text.matchAll(/^\s*from\s+([\w.]+)\s+import\s+(\([^)]*\)|.+)$/gm)) {
+    if (from(match[1])) { if (match[2].trim() === "*") found.add(name); else exportedNames(match[2].replace(/[()]/g, "")); }
+  }
+  return [...found];
+}
+
 export async function impactList(root: string, prompt: string, graph: GraphFile): Promise<ImpactList | undefined> {
   const moduleOf = new Map<string, GraphNode>();
   const pathOf = new Map<string, string>();
@@ -144,14 +202,12 @@ export async function impactList(root: string, prompt: string, graph: GraphFile)
   if (!targets.length) return undefined;
 
   const importersOf = new Map<string, Set<string>>();
-  const reExporters = new Map<string, Set<string>>();
   const callersOf = new Map<string, Set<string>>();
   for (const edge of graph.edges) {
     if (IMPORT_RELATIONS.has(edge.relation)) {
       const from = pathOf.get(edge.from), to = pathOf.get(edge.to);
       if (!from || !to || from === to) continue;
       (importersOf.get(to) ?? importersOf.set(to, new Set()).get(to)!).add(from);
-      if (edge.relation === "re_exports") (reExporters.get(to) ?? reExporters.set(to, new Set()).get(to)!).add(from);
     } else if ((edge.relation === "calls" || edge.relation === "references") && edge.confidence === "verified") {
       const from = pathOf.get(edge.from);
       if (from) (callersOf.get(edge.to) ?? callersOf.set(edge.to, new Set()).get(edge.to)!).add(from);
@@ -168,17 +224,30 @@ export async function impactList(root: string, prompt: string, graph: GraphFile)
   };
   const users = new Map<string, ImpactUser>();
   const defining = new Set(targets.map(target => target.file));
+  const allNames = new Set<string>();
 
   const changedSet = new Set(changed ?? []);
   for (const target of targets) {
-    // A symbol reaches files through modules that re-export it; "imports from lib/x.ts" means direct importers.
-    const barrels = target.name ? [...reExporters.get(target.file) ?? []] : [];
+    // A symbol reaches files through modules that re-export it, possibly several in a row;
+    // "imports from lib/x.ts" means direct importers.
+    const passes = new Map<string, Set<string>>([[target.file, new Set(target.name ? [target.name] : [])]]);
+    if (target.name) for (const module of passes.keys()) {
+      for (const file of new Set([...importersOf.get(module) ?? [], ...changedSet])) {
+        if (passes.has(file) || passes.size > 40) continue;
+        const text = await textOf(file);
+        const as = text === null ? [] : [...passes.get(module)!].flatMap(name => reExportedAs(file, text, module, name));
+        if (as.length) passes.set(file, new Set(as));
+      }
+    }
+    const barrels = [...passes.keys()].filter(file => file !== target.file);
+    const known = [...new Set([...passes.values()].flatMap(names => [...names]))];
+    known.forEach(name => allNames.add(name));
     // Importers of the defining file, and of files that re-export it, plus verified callers.
     const candidates = new Set<string>(importersOf.get(target.file) ?? []);
     for (const barrel of barrels) for (const file of importersOf.get(barrel) ?? []) candidates.add(file);
     for (const id of target.symbolIds) for (const file of callersOf.get(id) ?? []) candidates.add(file);
     for (const file of changedSet) candidates.add(file);
-    const word = target.name ? new RegExp(`(?<![\\w$])${escape(target.name)}(?![\\w$])`) : undefined;
+    const word = target.name ? new RegExp(`(?<![\\w$])(?:${known.map(escape).join("|")})(?![\\w$])`) : undefined;
     for (const file of candidates) {
       if (defining.has(file) || users.has(file)) continue;
       const text = await textOf(file);
@@ -189,20 +258,31 @@ export async function impactList(root: string, prompt: string, graph: GraphFile)
       const statement = importSpecifiers(text).find(item => [target.file, ...barrels].some(module => resolvesTo(file, item.spec, module)));
       if (changedSet.has(file) && !statement) continue;
       // A symbol's user must still name it; a named file's importer is shown at its import.
-      const index = word ? lines.findIndex(line => word.test(line)) : (statement ? statement.line - 1 : 0);
+      // A comment is not a use.
+      const index = word ? withoutComments(text).split("\n").findIndex(line => word.test(line)) : (statement ? statement.line - 1 : 0);
       if (index < 0) continue;
       users.set(file, { path: file, line: index + 1, test: TEST_PATH.test(file) });
     }
   }
   const symbolNames = [...new Set(targets.flatMap(target => target.name ? [target.name] : []))];
   const mentioned = symbolNames.length ? await gitGrep(root, symbolNames) : undefined;
+  const others = mentioned?.filter(file => SOURCE.test(file) && !users.has(file) && !defining.has(file)).sort();
+  // "Not affected" is only said of files that name it in comments and strings. Another file's own
+  // function of the same name, or a use no import edge led to, is reported instead.
+  const inCode = new RegExp(`(?<![\\w$])(?:${symbolNames.map(escape).join("|")})(?![\\w$])`);
+  const unlinked: string[] = [];
+  for (const file of (others ?? []).slice(0, 60)) if (inCode.test(codeOnly(await textOf(file) ?? ""))) unlinked.push(file);
   return {
     targets: targets.map(({ name, file }) => ({ name, file })),
+    names: [...allNames],
     users: [...users.values()].sort((a, b) => Number(a.test) - Number(b.test) || a.path.localeCompare(b.path)),
     checkedChanges: changed !== undefined,
-    mentions: mentioned?.filter(file => SOURCE.test(file) && !users.has(file) && !defining.has(file)).sort(),
+    mentions: others?.filter(file => !unlinked.includes(file)),
+    ...(unlinked.length ? { unlinked } : {}),
   };
 }
+
+const unlinkedLine = (files: string[]) => `- Name it in code, but no import leads there (a separate definition, or a use to check): ${files.slice(0, 12).join(", ")}${files.length > 12 ? ` (+${files.length - 12} more)` : ""}`;
 
 /** The pack's lines for an impact list: one line per group, every file with the line that uses the target. */
 export function impactLines(list: ImpactList): string[] {
@@ -222,9 +302,68 @@ export function impactLines(list: ImpactList): string[] {
   };
   group("Source", list.users.filter(user => !user.test));
   group("Tests", list.users.filter(user => user.test));
+  if (list.unlinked?.length) lines.push(unlinkedLine(list.unlinked));
   if (list.mentions?.length) {
     const shown = list.mentions.slice(0, 20);
     lines.push(`- Name ${names.length > 1 ? "them" : "it"} without importing (comments, strings, test fixtures; not affected): ${shown.join(", ")}${list.mentions.length > shown.length ? ` (+${list.mentions.length - shown.length} not shown)` : ""}`);
   }
   return lines;
+}
+
+export interface UseSite { path: string; line: number; text: string }
+/** Past this many lines the list costs more than the searches it saves. */
+const MAX_SITES = 60;
+
+/**
+ * Every line that names a target, in the files that define or use it, with the line itself. A
+ * signature change or a rename needs all of them: without the list, agents grepped for the name and
+ * then opened each file (Haiku: six reads and five edits, 50% more tokens than without GraphWard).
+ */
+export async function useSites(root: string, list: ImpactList, max = MAX_SITES): Promise<UseSite[] | undefined> {
+  if (!list.names.length || !list.checkedChanges) return undefined;
+  const word = new RegExp(`(?<![\\w$])(?:${list.names.map(escape).join("|")})(?![\\w$])`);
+  const files = [...new Set([...list.targets.filter(target => target.name).map(target => target.file), ...list.users.map(user => user.path)])];
+  const sites: UseSite[] = [];
+  for (const file of files) {
+    const text = await readFile(path.join(root, file), "utf8").catch(() => undefined);
+    if (text === undefined) return undefined;
+    for (const [index, line] of text.split("\n").entries()) if (word.test(line)) sites.push({ path: file, line: index + 1, text: line.trim() });
+    if (sites.length > max) return undefined;
+  }
+  return sites.length ? sites : undefined;
+}
+
+/** The pack's lines for a change to every use: each file once, then its lines as they are now. */
+export function useSiteLines(list: ImpactList, sites: UseSite[]): string[] {
+  const names = [...new Set(list.targets.flatMap(target => target.name ? [target.name] : []))].join(" or ");
+  const files = [...new Set(sites.map(site => site.path))];
+  const lines = [`Every line that defines, imports or uses ${names}: ${sites.length} in ${files.length} file(s), from the dependency graph and the current files. The list is complete, so there is no need to search again. One scripted replacement over these files (perl -pi -e works the same on macOS and Linux) saves opening each:`];
+  for (const file of files) {
+    lines.push(`- ${file}`);
+    for (const site of sites.filter(item => item.path === file)) lines.push(`  ${site.line}: ${site.text.length > 180 ? `${site.text.slice(0, 177)}...` : site.text}`);
+  }
+  if (list.unlinked?.length) lines.push(unlinkedLine(list.unlinked));
+  if (list.mentions?.length) lines.push(`- Only in comments, strings or test fixtures, not a use: ${list.mentions.slice(0, 12).join(", ")}${list.mentions.length > 12 ? ` (+${list.mentions.length - 12} more)` : ""}`);
+  return lines;
+}
+
+/**
+ * Uses of `name` in files the call graph has no caller in, as "path:line,line": calls through a module
+ * object (`verify.running(root)` after a dynamic import) and tests that run the built output. The
+ * call graph alone showed one caller of a function that eleven other lines call.
+ */
+export async function usesWithoutCallEdge(root: string, name: string, graph: unknown, callerFiles: Set<string>): Promise<string[]> {
+  if (!/^[A-Za-z_$][\w$]{3,}$/.test(name)) return [];
+  const list = await impactList(root, `\`${name}\``, graph as GraphFile);
+  const sites = list && await useSites(root, list, 1_000);
+  if (!sites) return [];
+  const defining = new Set(list.targets.map(target => target.file));
+  const lines = new Map<string, number[]>();
+  for (const site of sites) {
+    // Import and export lines name it without using it.
+    if (defining.has(site.path) || callerFiles.has(site.path) || /^(?:import|export)\b[^=(]*(?:\bfrom\b|\{)|\bimport\(|^from\s/.test(site.text) || /^(?:\/\/|\*|#)/.test(site.text)) continue;
+    lines.set(site.path, [...lines.get(site.path) ?? [], site.line]);
+  }
+  const all = [...lines].map(([file, at]) => `${file}:${at.slice(0, 8).join(",")}${at.length > 8 ? ` (+${at.length - 8})` : ""}`);
+  return all.length > 25 ? [...all.slice(0, 25), `+${all.length - 25} more file(s)`] : all;
 }

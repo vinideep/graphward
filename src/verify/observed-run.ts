@@ -90,6 +90,33 @@ export function andChain(command: string): Array<{ text: string; piped: boolean 
   return steps.every(step => step.text) ? steps : undefined;
 }
 
+/**
+ * Top-level steps joined by `&&`, `;` or a newline. Undefined for anything whose order or outcome is
+ * unclear (`||`, a lone `&`, subshells). Quoted text stays whole.
+ */
+export function looseSteps(shell: string): string[] | undefined {
+  const steps: string[] = [];
+  let current = "";
+  let quote: string | undefined;
+  for (let index = 0; index < shell.length; index++) {
+    const char = shell[index];
+    const next = shell[index + 1];
+    if (quote) { current += char; if (char === quote) quote = undefined; else if (char === "\\" && quote === '"') current += shell[++index] ?? ""; continue; }
+    if (char === "'" || char === '"') { quote = char; current += char; continue; }
+    if (char === "\\") { current += char + (shell[++index] ?? ""); continue; }
+    if (char === "`" || char === "(" || char === ")") return undefined;
+    if (char === "|" && next === "|") return undefined;
+    if (char === "&" && next === "&") { steps.push(current); current = ""; index++; continue; }
+    if (char === "&" && (shell[index - 1] === ">" || next === ">")) { current += char; continue; }
+    if (char === "&") return undefined;
+    if (char === ";" || char === "\n") { steps.push(current); current = ""; continue; }
+    current += char;
+  }
+  if (quote) return undefined;
+  steps.push(current);
+  return steps.map(step => step.trim()).filter(Boolean);
+}
+
 const words = (text: string) => (text.match(/'[^']*'|"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^(['"])(.*)\1$/, "$2"));
 /** A step without its output plumbing: what runs, not where its output goes. */
 const command = (text: string) => text.split(/\s\|\s?|\|/)[0].replace(/\s+\d?>&\d\b|\s+&>\s*\S+|\s+\d?>\s*\/dev\/null\b/g, "").replace(/\s+/g, " ").trim();
@@ -139,4 +166,41 @@ export function commandCovers(root: string, observed: string, plan: { commands: 
     }
   }
   return required.length > 0;
+}
+
+/** Options that run only some of a file's tests. */
+const PARTIAL_RUN = /^(?:--test-name-pattern|--test-skip-pattern|--testNamePattern|--test-only|--only|--only-failures|--grep|--shard|--lf|--ff|-t|-k|-g|-m)(?:=|$)/;
+/** The runner without its options: `node --test --test-concurrency=1` and `node --test` run a file's tests alike. */
+const runnerName = (runner: string) => runner.split(" ").filter((word, index) => !word.startsWith("-") || (index === 1 && word === "--test")).join(" ");
+
+/**
+ * Of the test files Stop plans to run, the ones the agent's `observed` command already ran and passed.
+ * Looser than commandCovers, because Stop still runs the rest of the plan: agents mostly write
+ * `npm run build 2>&1 | tail -5; node --test a b c`, whose build could have failed unseen. Stop builds
+ * the same bytes again; if that passes, so did the agent's build, and its tests ran the new code.
+ * So every step before the planned tests must also come before them in the agent's command.
+ */
+export function testsAlreadyPassed(root: string, observed: string, plan: { commands: string[]; tests: string[] }): string[] {
+  let steps = looseSteps(observed)?.map(command);
+  if (!steps) return [];
+  while (steps.length && /^cd\s/.test(steps[0])) {
+    if (path.resolve(root, words(steps[0])[1] ?? "") !== path.resolve(root)) return [];
+    steps = steps.slice(1);
+  }
+  if (steps.some(step => /^(?:cd|pushd|popd)\s/.test(step))) return [];
+  const tests = new Set(plan.tests);
+  const passed = new Set<string>();
+  for (const planned of plan.commands) {
+    const parts = planned.split(/\s*&&\s*/).map(command);
+    const at = parts.findIndex(part => runnerOf(part, tests, root));
+    if (at < 0) continue;
+    const runner = runnerName(runnerOf(parts[at], tests, root)!);
+    const runs = steps.flatMap((step, index) => { const own = runnerOf(step, tests, root); return own && runnerName(own) === runner ? [index] : []; });
+    // Two test runs in one command share one output, so a `| tail` could hide the first one's failure.
+    if (runs.length !== 1 || words(steps[runs[0]]).some(word => PARTIAL_RUN.test(word))) continue;
+    const before = steps.slice(0, runs[0]);
+    if (!parts.slice(0, at).every(part => before.includes(part))) continue;
+    for (const word of words(steps[runs[0]]).map(item => relative(root, item))) if (tests.has(word)) passed.add(word);
+  }
+  return [...passed].sort();
 }

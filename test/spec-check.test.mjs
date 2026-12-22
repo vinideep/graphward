@@ -8,7 +8,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildGraph } from '../dist/graph/index.js';
-import { groundRequest, proposedValueClashes, behaviourQuestions } from '../dist/spec/grounding.js';
+import { groundRequest, proposedValueClashes, behaviourQuestions, contractQuestions } from '../dist/spec/grounding.js';
 import { checkSpec } from '../dist/spec/check.js';
 import { writeTickets } from '../dist/spec/tickets.js';
 import { createConsolidatedRegistry } from '../dist/mcp/consolidated.js';
@@ -197,6 +197,24 @@ test('grounding: messages, settings and edits ask what the code already does (be
   assert.match(edit.options[0], /keeps its id .*; status is reset/);
 
   assert.deepEqual(await behaviourQuestions(root, 'Speed up saveOrder', files), [], 'no trigger, no question');
+});
+
+test('grounding: a request for a different message is asked about that message, not about --json', async t => {
+  const root = await project(t);
+  await writeFile(path.join(root, 'src/load.ts'), 'export function load(p: string) {\n  throw new Error(`cannot load ${p}`);\n}\n');
+  const ask = async request => (await contractQuestions(root, request, ['src/load.ts'], { always: true })).map(item => item.question);
+  const message = await contractQuestions(root, 'When the lockfile is missing, `shop install` prints a stack trace. Print one clear line instead.', ['src/load.ts'], { always: true });
+  assert.match(message[0].question, /exact text of the new message/);
+  assert.match(message[0].why, /src\/load\.ts:2: .*cannot load/, 'an existing message is cited');
+  assert.match(message[1].why, /names `shop install`/);
+  assert.match(message[2].question, /exit status/);
+  assert.ok(message.every(item => !/--json|missing argument/.test(item.question)));
+  // The text is given, or a new command is asked for: the usual questions.
+  assert.match((await ask('Print "Error: lockfile missing" instead of the stack trace in `shop install`.'))[0], /print on success/);
+  assert.match((await ask('Add a `shop list` command.'))[0], /print on success/);
+  // Several exit codes, none of them listed.
+  assert.match((await ask('Add a `--strict-exit` flag to `shop check` with different exit codes.'))[0], /Which exit code stands for which outcome/);
+  assert.doesNotMatch((await ask('Add a `--strict-exit` flag with exit codes: exit 3 for no tests, exit 4 for a timeout.')).join(), /Which exit code/);
 });
 
 test('spec_session batches: facts answered while added, answers and skips in one call', async t => {

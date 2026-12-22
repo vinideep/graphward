@@ -189,6 +189,55 @@ test('the wider selection runs in the background and its failure is reported onc
   assert.doesNotMatch(await prompt(), /FAILED/, 'reported once');
 });
 
+/** A module twelve test files import, and one deeper module only `cli.test` reaches. */
+async function hubProject(t, hooks) {
+  const root = await project(t, hooks);
+  const module = (id, p) => ({ id: `module:${id}`, kind: 'module', label: id, path: p });
+  const imports = (from, to) => ({ from: `module:${from}`, to: `module:${to}`, relation: 'imports' });
+  const nodes = [module('src/store', 'src/store.js'), module('src/cli', 'src/cli.js'), module('src/main', 'src/main.js')];
+  const edges = [imports('src/cli', 'src/store'), imports('src/main', 'src/cli'), imports('test/cli', 'src/main')];
+  await writeFile(path.join(root, 'src/store.js'), 'export function loadOrders() {\n  return [1];\n}\nexport function saveOrder() {\n  return true;\n}\n');
+  await writeFile(path.join(root, 'src/cli.js'), 'import { loadOrders } from "./store.js";\nexport const listOrders = () => loadOrders();\n');
+  await writeFile(path.join(root, 'src/main.js'), 'export { listOrders } from "./cli.js";\n');
+  const body = (name, extra = '') => `import test from "node:test"; import * as store from "../src/store.js"; test("${name}", () => { ${extra} });\n`;
+  for (let i = 1; i <= 12; i++) await writeFile(path.join(root, `test/t${i}.test.mjs`), body(`t${i}`, i === 7 || i === 9 ? 'if (!store.loadOrders) throw new Error("gone");' : ''));
+  for (let i = 1; i <= 12; i++) { nodes.push(module(`test/t${i}`, `test/t${i}.test.mjs`)); edges.push(imports(`test/t${i}`, 'src/store')); }
+  await writeFile(path.join(root, 'test/cli.test.mjs'), 'import test from "node:test"; import { listOrders } from "../src/main.js"; test("cli", () => { if (listOrders().length !== 1) throw new Error("cli"); });\n');
+  nodes.push(module('test/cli', 'test/cli.test.mjs'));
+  await writeFile(path.join(root, '.graphward/graph/dependency-graph.json'), JSON.stringify({ ...graph, nodes, edges }));
+  execFileSync('git', ['add', '-A'], { cwd: root }); execFileSync('git', ['commit', '-qm', 'hub'], { cwd: root });
+  return root;
+}
+
+test('of many affected tests, Stop runs the ones that name the change and at least one per changed file', async t => {
+  const root = await hubProject(t, autoHooks);
+  await writeFile(path.join(root, 'src/store.js'), 'export function loadOrders(limit = 10) {\n  return [1].slice(0, limit);\n}\nexport function saveOrder() {\n  return true;\n}\n');
+  const { planAffectedRun } = await import('../dist/verify/index.js');
+  const plan = await planAffectedRun(root, ['npm test'], ['src/store.js'], 1, true);
+  assert.equal(plan.ok, true, plan.reason);
+  assert.deepEqual(plan.selection.tests, ['test/t7.test.mjs', 'test/t9.test.mjs'], 'the two tests that name loadOrders');
+  assert.equal(plan.selection.focusedFrom, 12);
+  assert.match(plan.reason, /2 test file\(s\) closest to the change, of 12/);
+  assert.equal((await planAffectedRun(root, ['npm test'], ['src/store.js'], 1)).selection.tests.length, 12, 'gw verify and the background run take them all');
+
+  // Stop itself: src/cli.js has no test within one import, and still gets the one that reaches it.
+  await writeFile(path.join(root, 'src/cli.js'), 'import { loadOrders } from "./store.js";\nexport const listOrders = () => loadOrders(5);\n');
+  assert.equal(await stop(root), undefined);
+  const [record] = await readRecords(root);
+  assert.equal(record.verdict, 'pass');
+  assert.deepEqual(record.affectedSelection.tests, ['test/cli.test.mjs', 'test/t7.test.mjs', 'test/t9.test.mjs']);
+  assert.ok(Object.values(record.affectedSelection.perFile).every(tests => tests.length), 'every changed file is tested');
+});
+
+test('a change no test names still gets a test; stopTestDepth at the full depth runs them all', async t => {
+  const root = await hubProject(t, { ...autoHooks, affectedTestDepth: 1, stopTestDepth: 1 });
+  await writeFile(path.join(root, 'src/store.js'), 'export function loadOrders() {\n  return [1];\n}\nexport function saveOrder() {\n  return 1 === 1;\n}\n');
+  const { planAffectedRun } = await import('../dist/verify/index.js');
+  assert.equal((await planAffectedRun(root, ['npm test'], ['src/store.js'], 1, true)).selection.tests.length, 1);
+  assert.equal(await stop(root), undefined);
+  assert.equal((await readRecords(root))[0].affectedSelection.tests.length, 12);
+});
+
 test('a changed file with no direct test is fully tested at Stop', async t => {
   const root = await project(t, autoHooks);
   await writeFile(path.join(root, 'src/hub.js'), 'export const hub = 2;\n');

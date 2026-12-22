@@ -3,7 +3,7 @@ import path from "node:path";
 import { nativeScopedSearch, searchCodeContext } from "../providers/cce.js";
 import { requestIntent } from "../routing/catalog.js";
 import { personalisedRank } from "./graph-rank.js";
-import { impactLines, impactList, isImpactQuestion, NAMED_PATH, NAMED_SYMBOL } from "./impact-list.js";
+import { impactLines, impactList, isCallerChange, isImpactQuestion, NAMED_PATH, NAMED_SYMBOL, useSiteLines, useSites } from "./impact-list.js";
 
 /**
  * Compact, budgeted context for a prompt (hooks.promptContext = "auto"). The benchmark showed
@@ -155,15 +155,18 @@ export async function buildPromptContext(root: string, prompt: string, options: 
   try { graph = JSON.parse(await readFile(path.join(root, ".graphward/graph/dependency-graph.json"), "utf8")); } catch { graph = undefined; }
   // An impact question gets the graph's complete list of importers and callers instead of ranked
   // search hits: hits that only share words made agents distrust the pack and search again.
-  if (graph && isImpactQuestion(prompt)) {
+  const callerChange = !isImpactQuestion(prompt) && isCallerChange(prompt);
+  if (graph && (callerChange || isImpactQuestion(prompt))) {
     try {
       const [impact, pinnedForImpact] = await Promise.all([impactList(root, prompt, graph), pinnedSpans(root, prompt, query, graph).catch(() => [] as Span[])]);
-      if (impact && !options.signal?.aborted) {
+      // A change to every use gets the lines themselves; with none to show, the general pack.
+      const sites = impact && callerChange ? await useSites(root, impact) : undefined;
+      if (impact && (sites || !callerChange) && !options.signal?.aborted) {
         clearTimeout(deadline); options.signal?.removeEventListener("abort", forward);
         const words = [...new Set((query.toLowerCase().match(/[a-z][a-z0-9_]{3,}/g) ?? []).map(word => word.slice(0, 6)))];
         const lines = ["GraphWard context for this request (the dependency graph, checked against current files):"];
         for (const span of pinnedForImpact) lines.push(`- ${span.path}:${span.startLine}-${span.endLine} — ${signature(span.content, words)} (named in the request)`);
-        lines.push(...impactLines(impact));
+        lines.push(...sites ? useSiteLines(impact, sites) : impactLines(impact));
         const text = lines.join("\n");
         const files = [...new Set([...pinnedForImpact.map(span => span.path), ...impact.users.map(user => user.path)])];
         return { text, tokens: estimate(text), files, pointers: pinnedForImpact.map(span => ({ path: span.path, line: span.startLine, signature: signature(span.content, words) })), provider: "graph", elapsedMs: Date.now() - started };

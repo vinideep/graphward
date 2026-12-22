@@ -1169,6 +1169,7 @@ export async function main(): Promise<void> {
           output.write(`  ${c.label}  [${c.confidence}]  ${c.evidence[0] ?? ""}\n`);
         }
         if (result.callers.length === 0) output.write("  No callers found in the graph.\n");
+        if (result.alsoUsedIn) output.write(`Also used in (no call edge in the graph):\n${result.alsoUsedIn.map(use => `  ${use}\n`).join("")}`);
       }
     }
     if (readline) readline.close();

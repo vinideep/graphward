@@ -106,8 +106,9 @@ export interface HookConfig {
   affectedTestDepth?: number;
   /**
    * Import hops the Stop hook tests before ending the turn (default 1: tests that import a changed
-   * file). The rest of affectedTestDepth runs in a background `gw verify`; a failure there is
-   * reported at the next prompt or Stop. Set it to affectedTestDepth to test everything at Stop.
+   * file; of more than eight, the ones that name what changed, at least one per changed file). The
+   * rest of affectedTestDepth runs in a background `gw verify`; a failure there is reported at the
+   * next prompt or Stop. Set it to affectedTestDepth to test everything at Stop.
    */
   stopTestDepth?: number;
   /**
@@ -1231,7 +1232,7 @@ async function sendBackText(root: string, turn: NonNullable<SessionState["specTu
   const what = turn.lane === "spec" ? "a feature it does not fully specify" : "an underspecified change";
   const wording = "including the exact text of every new or changed output line (quote each line as you will print it and ask them to correct the wording)";
   const intro = when === "edit"
-    ? `GraphWard: not yet. This request was triaged as ${what}, and nothing has been asked yet. Ask the user before you build, ${wording}, then make the change to their answers. If the user said to proceed without questions, say so and edit again. This send-back happens once; the next edit goes through. ${ASK_IN_CHAT}`
+    ? `GraphWard: not yet. This request was triaged as ${what}, and nothing has been asked yet. Ask the user before you build, ${wording}, then make the change to their answers. Choosing for them and reporting it afterwards is not asking. Edit again without asking only if the user already said to proceed without questions; say so if they did. ${ASK_IN_CHAT}`
     : `GraphWard: this request was triaged as ${what}, and it was built without asking the user anything. Before you finish, ask the user now and adjust the change to their answers, ${wording}. If the user said to proceed without questions, say so and stop. This send-back happens once. ${ASK_IN_CHAT}`;
   if (current) {
     const { nextStep } = await import("../spec/session.js");
@@ -1613,39 +1614,45 @@ async function observePassingRun(root: string, command: string, response: unknow
 }
 
 /** Test depths and time budget the Stop hook verifies with; the early run uses the same. */
-export function stopRunSettings(config: HookConfig): { fullDepth: number; directDepth: number; budget: number } {
+export function stopRunSettings(config: HookConfig): { fullDepth: number; directDepth: number; budget: number; focus: boolean } {
   const fullDepth = typeof config.affectedTestDepth === "number" ? config.affectedTestDepth : 2;
   const directDepth = Math.min(fullDepth, typeof config.stopTestDepth === "number" && config.stopTestDepth >= 1 ? config.stopTestDepth : 1);
   const budget = typeof config.stopVerifyTimeoutMs === "number" && config.stopVerifyTimeoutMs > 0 ? config.stopVerifyTimeoutMs : DEFAULT_STOP_VERIFY_MS;
-  return { fullDepth, directDepth, budget };
+  // hooks.stopTestDepth set to the full depth asks for every affected test at Stop.
+  const focus = !(typeof config.stopTestDepth === "number" && config.stopTestDepth >= fullDepth);
+  return { fullDepth, directDepth, budget, focus };
 }
 
 /** What Stop would run for `candidates`: direct tests first, the whole selection when a file has none. */
 export async function stopPlan(root: string, candidates: string[], config: HookConfig): Promise<{ plan: import("../verify/index.js").AffectedRunPlan; depth: number; required: string[]; changed: string[] }> {
   const verify = await import("../verify/index.js");
-  const { fullDepth, directDepth } = stopRunSettings(config);
+  const { fullDepth, directDepth, focus } = stopRunSettings(config);
   const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
   const changed = await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
   let depth = directDepth;
-  let plan = await verify.planAffectedRun(root, required, changed, depth);
-  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await verify.planAffectedRun(root, required, changed, depth); }
+  let plan = await verify.planAffectedRun(root, required, changed, depth, focus);
+  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await verify.planAffectedRun(root, required, changed, depth, focus); }
   return { plan, depth, required, changed };
 }
 
-/** Whether one of the agent's passing runs this session covers what Stop would run, on today's bytes. */
-async function observedRunCovers(root: string, state: SessionState, candidates: string[], config: HookConfig): Promise<boolean> {
+/**
+ * What the agent's own passing runs this session, on today's bytes, are worth: whether one covers
+ * everything Stop would run, and otherwise which of Stop's test files need not run again.
+ */
+async function observedRunCovers(root: string, state: SessionState, candidates: string[], config: HookConfig): Promise<{ covers: boolean; passed: string[] }> {
+  const none = { covers: false, passed: [] };
   const runs = [...(state.observedRuns ?? [])].reverse();
-  if (!runs.length) return false;
+  if (!runs.length) return none;
   const verify = await import("../verify/index.js");
   const current = await verify.hashFiles(root, candidates);
   const fresh = runs.filter(run => candidates.every(file => run.hashes[file] === current[file]));
-  if (!fresh.length) return false;
+  if (!fresh.length) return none;
   const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
-  if (!plan.ok) return false;
-  const { commandCovers } = await import("../verify/observed-run.js");
+  if (!plan.ok) return none;
+  const { commandCovers, testsAlreadyPassed } = await import("../verify/observed-run.js");
   const covers = fresh.some(run => commandCovers(root, run.command, { commands: plan.commands, tests: plan.selection.tests, replacements: plan.selection.replacements }, required, verify.isLintCommand));
-  if (covers && depth < stopRunSettings(config).fullDepth) await startWiderRun(root, required, changed, stopRunSettings(config).fullDepth, plan.selection.tests).catch(() => {});
-  return covers;
+  if (covers && (depth < stopRunSettings(config).fullDepth || plan.selection.focusedFrom)) await startWiderRun(root, required, changed, stopRunSettings(config).fullDepth, plan.selection.tests).catch(() => {});
+  return { covers, passed: covers ? [] : [...new Set(fresh.flatMap(run => testsAlreadyPassed(root, run.command, plan.ok ? { commands: plan.commands, tests: plan.selection.tests } : { commands: [], tests: [] })))] };
 }
 
 const EARLY_DISABLED = () => process.env.GRAPHWARD_NO_BACKGROUND_VERIFY === "1" || (!!process.env.NODE_TEST_CONTEXT && process.env.GRAPHWARD_BACKGROUND_VERIFY !== "1");
@@ -1688,13 +1695,13 @@ export async function runEarlyVerify(root: string, quietMs = EARLY_QUIET_MS): Pr
   if (!candidates.length || (await verify.coverageFor(root, candidates)).covered) return "covered";
   const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
   if (!plan.ok) return "unplanned";
-  const { budget, fullDepth } = stopRunSettings(config);
+  const { budget, fullDepth, focus } = stopRunSettings(config);
   const { record } = await verify.runVerification(root, {
     commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
     affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
-    timeoutMs: budget, budgetMs: budget, affectedDepth: depth, origin: "early",
+    timeoutMs: budget, budgetMs: budget, affectedDepth: depth, affectedFocus: focus, origin: "early",
   });
-  if (record.verdict === "pass" && depth < fullDepth) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? []).catch(() => {});
+  if (record.verdict === "pass" && (depth < fullDepth || record.affectedSelection?.focusedFrom)) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? []).catch(() => {});
   return "ran";
 }
 
@@ -1805,12 +1812,12 @@ async function unreportedBackgroundFailure(root: string, files: string[]): Promi
   ].filter(Boolean).join("\n");
 }
 
-async function verifyAtStop(root: string, candidates: string[], config: HookConfig): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string }> {
+async function verifyAtStop(root: string, candidates: string[], config: HookConfig, agentPassed: string[] = []): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string }> {
   const verify = await import("../verify/index.js");
   // Direct tests first: they catch a broken module in seconds. A file only tested through another
   // module has no direct test, so the whole selection runs at Stop as before.
   const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
-  const { fullDepth, budget } = stopRunSettings(config);
+  const { fullDepth, budget, focus } = stopRunSettings(config);
   if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.` };
   const failure = (record: import("../verify/index.js").VerificationRecord, cached: boolean) => {
     const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
@@ -1856,13 +1863,13 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
     ({ record } = await verify.runVerification(root, {
       commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
       affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
-      timeoutMs: budget, budgetMs: budget, affectedDepth: depth,
+      timeoutMs: budget, budgetMs: budget, affectedDepth: depth, affectedFocus: focus, affectedSkip: agentPassed,
     }));
   } catch (error) {
     return { kind: "unavailable", message: `GraphWard could not run the affected tests itself (${error instanceof Error ? error.message : String(error)}).` };
   }
   if (record.verdict === "pass" && record.requiredChecksSatisfied && (await verify.coverageFor(root, candidates)).covered) {
-    if (depth < fullDepth) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? []);
+    if (depth < fullDepth || record.affectedSelection?.focusedFrom) await startWiderRun(root, required, changed, fullDepth, [...record.affectedSelection?.tests ?? [], ...record.affectedSelection?.agentPassed ?? []]);
     return { kind: "pass", message: "" };
   }
   const reason = inconclusive(record);
@@ -1962,8 +1969,9 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   // most: it moves a long `gw verify` to the background and the agent polls it on every turn.
   if (config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host)) {
     // The agent already ran these tests on these bytes and the host saw them pass.
-    if (await observedRunCovers(root, state, candidates, config).catch(() => false)) return ALLOW;
-    const auto = await verifyAtStop(root, candidates, config);
+    const own = await observedRunCovers(root, state, candidates, config).catch(() => ({ covers: false, passed: [] as string[] }));
+    if (own.covers) return ALLOW;
+    const auto = await verifyAtStop(root, candidates, config, own.passed);
     if (auto.kind === "pass") return ALLOW;
     if (auto.kind === "fail") return blockOnce(auto.message);
     // A change the affected tests could not cover in time is reported, not blocked: blocking sent

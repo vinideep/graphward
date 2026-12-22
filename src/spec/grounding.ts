@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { DependencyGraph } from "../graph/schema.js";
 import type { CandidateQuestion, Evidence } from "./session.js";
+import { asksForUnstatedMessage } from "../aidlc/triage.js";
 
 /**
  * Questions only the code graph can raise (Phase 2 of docs/plans/2026-12-specs-and-clarification.md).
@@ -99,6 +100,9 @@ export async function contractQuestions(root: string, request: string, files: st
   // Messages, settings and edits to existing records have their own triggers; a request about them
   // need not name a command.
   if (!options.always && !SURFACE.test(request)) return behaviourQuestions(root, request, files);
+  // A request for a different message changes no success output and adds no arguments. An agent handed
+  // the questions below for one ("what does --json return?") saw they did not fit and asked nothing.
+  if (asksForUnstatedMessage(request)) return [...await messageQuestions(root, request, files), ...await behaviourQuestions(root, request, files, { message: true })].slice(0, 5);
   const questions: CandidateQuestion[] = [];
   const json = await firstMatch(root, files, /--json|\bjson\b.*(?:flag|option)|JSON\.stringify/);
   questions.push({
@@ -118,6 +122,17 @@ export async function contractQuestions(root: string, request: string, files: st
     recommended: 0,
     evidence: usage ? [usage] : [],
   });
+  // "Separate exit codes" without saying which: scripts branch on the numbers.
+  if (/\b(?:exit|return|status) (?:codes|statuses)\b/i.test(request) && (request.match(/\b(?:exits?|codes?|status)\s+(?:with\s+|code\s+)?\d/gi) ?? []).length < 2) {
+    questions.unshift({
+      category: "interfaces", kind: "decision",
+      question: "Which exit code stands for which outcome, and what counts as each outcome?",
+      why: "Scripts branch on the numbers; the request asks for several codes and does not list them.",
+      options: ["0 success, 1 the checked thing failed, 2 wrong usage, 3 no result could be produced", "0 success, 1 any failure, 2 wrong usage", "Another list (please write it out)"],
+      recommended: 0,
+      evidence: usage ? [usage] : [],
+    });
+  }
   if (REMOVAL.test(request)) {
     questions.push({
       category: "data", kind: "decision",
@@ -146,6 +161,41 @@ export async function contractQuestions(root: string, request: string, files: st
   questions.push(...await proposedValueClashes(root, request, files));
   questions.push(...await behaviourQuestions(root, request, files));
   return questions;
+}
+
+/**
+ * What a request for a different message leaves open ("print a clear error instead"): its exact text,
+ * the commands it covers, where it goes, and the neighbouring cases that should read the same way.
+ */
+async function messageQuestions(root: string, request: string, files: string[]): Promise<CandidateQuestion[]> {
+  const example = await firstUse(root, await projectSources(root, files), EMITS_REFUSAL);
+  const named = [...new Set([...request.matchAll(/`([a-z][\w-]*(?: [a-z][\w-]*)+)[^`]*`/g)].map(match => match[1]))];
+  return [{
+    category: "behaviour", kind: "decision",
+    question: "What is the exact text of the new message?",
+    why: `Users and scripts read it word for word, and the request does not give it.${example ? ` Existing messages look like ${example.path}:${example.line}: ${example.note}` : ""}`,
+    options: ["One line that says what is wrong and names the file or value, as the user typed it", "The same, plus the exact place of the problem (line, column or field)", "The same, plus what to do about it"],
+    recommended: 0,
+    evidence: example ? [example] : [],
+  }, {
+    category: "scope", kind: "decision",
+    question: "Which commands should print it?",
+    why: `${named.length ? `The request names ${named.map(name => `\`${name}\``).join(" and ")}; o` : "O"}ther commands can meet the same problem and would keep the old output.`,
+    options: ["Every command that can meet this problem", "Only the ones the request names"],
+    recommended: 0,
+  }, {
+    category: "failure", kind: "decision",
+    question: "Where does it go, what is the exit status, and may the command have changed anything on disk by then?",
+    why: "CI reads the stream and the status, and a command that fails halfway can leave files behind.",
+    options: ["On stderr, exit 1, and nothing is created or changed", "On stderr, with today's exit status", "On stdout, exit 0"],
+    recommended: 0,
+  }, {
+    category: "failure", kind: "decision",
+    question: "Which similar problems should read the same way (wrong kind of file, no permission, empty)?",
+    why: "They usually fail in the same place, with the same raw output.",
+    options: ["The closest ones too, each with its own wording", "Only the problem the request describes"],
+    recommended: 0,
+  }];
 }
 
 const WARNING = /\b(?:warn(?:s|ed|ing|ings)?|notif(?:y|ies|ication)|feedback|complain\w*|alert)\b/i;
@@ -189,8 +239,8 @@ function streamOf(line: string): string {
  * invalid format value), while a plain agent told to ask first matched GraphWard's other questions.
  * Each question cites what the code does today, which is what an agent without the graph lacks.
  */
-export async function behaviourQuestions(root: string, request: string, files: string[] = []): Promise<CandidateQuestion[]> {
-  const warning = WARNING.test(request), refusal = REFUSAL.test(request), setting = SETTING.test(request), editing = EDIT_EXISTING.test(request);
+export async function behaviourQuestions(root: string, request: string, files: string[] = [], known: { message?: boolean } = {}): Promise<CandidateQuestion[]> {
+  const warning = !known.message && WARNING.test(request), refusal = !known.message && REFUSAL.test(request), setting = SETTING.test(request), editing = EDIT_EXISTING.test(request);
   if (!warning && !refusal && !setting && !editing) return [];
   const sources = await projectSources(root, files);
   const questions: CandidateQuestion[] = [];

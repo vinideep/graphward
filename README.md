@@ -61,7 +61,7 @@ The hooks add the following. Each can be turned off in `hooks` in `.graphward/gw
 | After an edit that changes a function's parameters or removes it | The call sites in other files that still use the old form. | `callerCheck` |
 | After a JS/TS edit | Audit rule findings on the lines the edit changed, such as boolean sort comparators, un-awaited async calls, unit slips, and missing permission or tenant checks that sibling code has. Costs about 0.2–0.4 s per edit. | `editAudit` |
 | After an edit | The affected tests start in the background once edits pause for 4 s, so Stop usually finds them done. | `earlyVerify` |
-| At Stop | The agent's own passing test run is reused when it covered the affected tests on the same bytes, instead of being run again. | (always) |
+| At Stop | Of many affected tests, the ones that name what changed run first; the rest run in the background. Test files the agent already passed on the same code are not run again. | `stopTestDepth` |
 
 ## Advanced reference
 

@@ -266,3 +266,31 @@ test('a request that forbids changes is a question, whatever verbs it uses', () 
   // Saying what must not change is not forbidding the change itself.
   assert.notEqual(triageRequest('Add a --json flag to gw status. Do not change the existing text output.').lane, 'answer');
 });
+
+test('"When X happens, …. <Do Y> instead." is a change; a message without its text gets a spec session', () => {
+  const lane = prompt => triageRequest(prompt, [], { gateOff: true, autoApproveAll: true }).lane;
+  for (const spec of [
+    'When the lockfile is missing, `shop install` prints a stack trace. Print one clear line instead.',
+    'Where the token has expired we dump the whole response. Show a short friendly message instead.',
+    '`shop sync` answers a refused connection with raw Go errors. It should just print a helpful one-line error.',
+  ]) assert.equal(lane(spec), 'spec', spec);
+  // The text is given: nothing to ask.
+  assert.equal(lane('When the lockfile is missing, `shop install` crashes. Print "Error: no lockfile, run shop init" instead.'), 'direct');
+  for (const question of [
+    'When does the daemon exit? Use the graph to find out.',
+    'When is the graph rebuilt. Keep it short.',
+    'When I run the tests they take ten minutes. Report the slowest ones.',
+    'When I run `gw map` it is slow. Show me where the time goes.',
+  ]) assert.equal(lane(question), 'answer', question);
+  // Wording about messages in an ordinary fix does not make it a feature.
+  for (const fix of ['Fix the typo in the error message in src/cli/app.ts.', 'The build fails with a stack trace when the token is missing.']) assert.equal(lane(fix), 'direct', fix);
+});
+
+test('an explicit new option is a feature, whatever failures the request describes', () => {
+  const lane = prompt => triageRequest(prompt, [], { gateOff: true, autoApproveAll: true });
+  const added = lane("`shop check` reports broken configs and failing rules alike, so CI can't tell them apart. Add a `--strict` flag that separates them.");
+  assert.equal(added.kind, 'feature');
+  assert.equal(added.lane, 'spec');
+  assert.equal(lane('Fix the crash when the `--strict` flag is passed twice.').kind, 'fix');
+  assert.equal(lane('`shop check --strict` crashes with a TypeError on an empty file.').kind, 'fix');
+});

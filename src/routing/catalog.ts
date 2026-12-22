@@ -131,6 +131,9 @@ export function requestIntent(prompt: string): RequestIntent {
   if (mutation.test(text)) return forbidsEdits ? "ambiguous" : "mutate";
   if (forbidsEdits || /\bread[- ]only\b/i.test(text)) return coordinatedMutation ? "ambiguous" : "read";
   if (coordinatedMutation) return "mutate";
+  // "When the lockfile is missing, `install` prints a stack trace. Print one clear line instead.":
+  // the opening states what happens today, and a later sentence says what should happen.
+  if (WHEN_STATEMENT.test(text) && !/^[^.!]*\?/.test(text) && LATER_CHANGE.test(text)) return "mutate";
   if (/^(?:plan|design|propose|scope|clarify|compare|grill|stress[- ]test|give (?:me )?(?:a |the )?plan)\b/i.test(text)) return "plan";
   if (/^(?:explain|discuss|describe|what|why|how|where|which|who|when|is|are|does|do we|tell me)\b/i.test(text)) return "discuss";
   if (/^(?:review|audit|inspect|read|locate|find|search|show|list|analy[sz]e|assess|discover|understand|explore|map|check|investigate|research|look (?:into|at)|evaluate)\b/i.test(text)) return "read";
@@ -146,6 +149,17 @@ const WISH = /^(?:i'?d like|i would like|i'?d love|i want|i need|we want|we'?d l
 const LATER_WISH = /(?:^|[.!?;:]\s+|,\s+(?:but|so|and)\s+)(?:(?:so|and|but|also),?\s+)?(?:i'?d (?:like|love)|i would like|we'?d like|it would (?:also |really )?be (?:nice|great|good|useful|helpful)(?: to| if)|(?:it'?s|it is) (?:a )?(?:missing|needed))\b/i;
 /** "Can you create a diagnostic argument?", "Could you please add…" anywhere in the prompt. */
 const ASKS_TO_MAKE = /(?:^|[.!?;:]\s+)(?:so,?\s+)?(?:can|could|would|will) you\s+(?:please\s+)?(?:add|create|build|implement|make|write|introduce|support|provide)\b/i;
+
+/** "When X happens, …" as a statement. "When does X happen" is a question. */
+const WHEN_STATEMENT = /^(?:when|whenever|if|where)\s+(?!(?:is|are|was|were|do|does|did|will|would|can|could|should|has|have)\b)/i;
+/**
+ * A later sentence that tells the program to behave differently. An output verb ("print", "report")
+ * may also ask the agent for an answer, so it counts only with "instead" or a message as its object.
+ */
+const LATER_CHANGE = new RegExp([
+  /[.!]\s+(?:please\s+)?(?:make(?!\s+(?:sure|sense|certain)\b)|stop|use|return|treat|skip|replace|handle|exit|fail|raise)\s+(?!(?:me|us)\b)/.source,
+  /[.!]\s+(?:please\s+)?(?:report|print|show|display|output|emit|log|say|give)\s+(?!(?:me|us)\b)[^.?!]*\b(?:instead\b|(?:a|an|one|single|clear|short|friendly)\s[^.?!]{0,40}\b(?:line|message|error|warning)\b)/.source,
+].join("|"), "i");
 
 /** The deliverable is a plan or proposal rather than a change to the code. */
 function asksForPlan(text: string): boolean {
