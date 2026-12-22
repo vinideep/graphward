@@ -1,6 +1,8 @@
 # Can a smaller model with GraphWard match Opus on hard work? (2026-12-23)
 
-**Not yet.** With a full specification there is no gap worth closing. With a short ticket there is one, and asking questions closes it, but GraphWard asks too rarely.
+**On short tickets, yes, after two fixes** (section 4): Haiku + GraphWard passes 95% of the checks, Opus on its own 75%, and Opus told to ask 91%. With a full specification there is no gap to close. Sections 1 and 2 are the state before the fixes, when GraphWard asked too rarely (77%).
+
+Most of these tickets were used to improve GraphWard, so read "What this does and does not show" before quoting a number.
 
 Eight hard tasks (four logic, four cross-file) on a small backend written for this benchmark, graded by hidden tests. Models: Haiku 5.5, Sonnet 5.5 and Opus 5.5 at low effort. Everything ran in Claude Code 2.1.330.
 
@@ -48,6 +50,27 @@ GraphWard now recognises "Let `x` take…" tickets, asks about the request's own
 | All six | 77% | **83%** | 90% |
 
 The gain is on the tuning tickets only. On x4 and x6 it asked 6 to 13 questions and passed 96%; on x2 and x8 it asked nothing in any run and passed 60%. The questions work; recognising the ticket does not generalise yet. From here on x2 and x8 are tuning tickets.
+
+## 4. After the second fix (commit 17f75a8)
+
+GraphWard now recognises a wide request by how much it names and how few rules it states, instead of by its wording. All six tickets get questions. x2 and x8 were run again; x1, x3, x4 and x6 are the runs of section 3, because nothing changed for them (same route, same instructions, same questions step).
+
+| 6 tickets | Runs | Checks passed | Solved completely | Questions | Rules drawn out | Agent cost | Minutes |
+|---|---|---|---|---|---|---|---|
+| Haiku, plain | 12 | 72% | 0 | 0.9 | 6% | $0.033 | 1.7 |
+| Haiku + GraphWard before | 12 | 77% | 2 | 2.1 | 28% | $0.037 | 1.8 |
+| **Haiku + GraphWard now** | 12 | **95%** | 5 | 11.7 | 94% | $0.062 | 3.0 |
+| Haiku, told "Ask me whatever you need" | 12 | 90% | 4 | 9.5 | 82% | $0.044 | 2.5 |
+| Opus (low effort), plain | 6 | 75% | 1 | 0.5 | 3% | $0.419 | 1.3 |
+| Opus (low effort), told to ask | 6 | 91% | 3 | 5.3 | 81% | $0.484 | 1.5 |
+
+What this does and does not show:
+
+- **What to ask generalises, as far as tested.** The questions step was tuned on x1 and x3 only and frozen before the others ran. On x2, x4, x6 and x8 it passed 96% (8 runs).
+- **When to ask is shown without a model only.** x2 and x8 were used to widen the recognition, so their new runs are not held out for that. On 48 other short requests (`benchmark/triage/tickets.mjs`), 22 of 24 wide ones are recognised, 9 before; in the half set aside 10 of 12, 5 before. The same author wrote them.
+- **Being level with "told to ask" is the claim, not beating it.** 95% against 90% and 91% is within chance for this many runs.
+- **It costs the user time:** about 12 questions per ticket, twice as many as Opus asks.
+- Sonnet and Opus with the new version were not run.
 
 ## Corrections made after seeing scores
 
