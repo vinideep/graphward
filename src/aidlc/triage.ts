@@ -1,5 +1,6 @@
 import { requestIntent } from "../routing/catalog.js";
 import { classifyRequest } from "../context/orchestrator.js";
+import { ASK_IN_CHAT } from "../spec/ask.js";
 
 /**
  * Per-request triage (hooks.promptTriage = "auto"). Six benchmark rounds showed one fixed workflow
@@ -181,7 +182,7 @@ export function requestSignals(prompt: string): RequestSignals {
   return { asksHowOrWhy, capability, defect, chore: CHORE.test(text) };
 }
 
-const SPEC_SESSION_STEPS ="start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
+const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip. " + ASK_IN_CHAT;
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;

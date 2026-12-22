@@ -1056,6 +1056,72 @@ async function specSessionSince(root: string, at: string): Promise<boolean> {
 }
 
 /**
+ * The latest spec session written at or after `at`, and whether its questions reached the user.
+ * `waiting`: something is still open and the user has answered nothing in it since `at`, so the
+ * agent opened a session but asked nobody (benchmark round 17, Haiku's vague request, 2 of 2 runs).
+ */
+async function specSessionState(root: string, at: string): Promise<{ session: import("../spec/session.js").SpecSession; open: boolean; waiting: boolean } | undefined> {
+  const { SPEC_DIR, loadSession, nextStep } = await import("../spec/session.js");
+  const { readdir } = await import("node:fs/promises");
+  let slugs: string[];
+  try { slugs = await readdir(path.join(root, SPEC_DIR)); } catch { return undefined; }
+  let latest: { slug: string; mtime: string } | undefined;
+  for (const slug of slugs) {
+    try {
+      const mtime = (await stat(path.join(root, SPEC_DIR, slug, "decisions.json"))).mtime.toISOString();
+      if (mtime >= at && (!latest || mtime > latest.mtime)) latest = { slug, mtime };
+    } catch { /* not a session */ }
+  }
+  if (!latest) return undefined;
+  const session = await loadSession(root, latest.slug);
+  const open = !session.confirmedAt && !nextStep(session).readyToConfirm;
+  const answered = session.nodes.some(node => node.answeredBy === "user" && (node.answeredAt ?? "") >= at);
+  return { session, open, waiting: open && !answered };
+}
+
+/** One round of questions as the agent should ask them, one per line with its options. */
+function roundText(step: import("../spec/session.js").NextStep): string {
+  return step.ask.map(question => `- ${question.question} Options: ${question.options.map(option => {
+    const label = option.label.replace(/ \(Recommended\)$/, "");
+    return option.description && !option.description.startsWith(label) ? `${option.label} (${option.description})` : option.label;
+  }).join(" | ")}`).join("\n");
+}
+
+/**
+ * The user's reply to spec questions the agent put in chat. "Go with your recommendations" or
+ * "1a 2b" is no request of its own: triage would call it underspecified and have the agent question
+ * the answers. A message that names its own change is left to triage. The agent may also have asked
+ * without a session; a spec or clarify turn that ended with no edit was left open either way.
+ */
+async function specReply(root: string, input: HookInput, text: string): Promise<string | undefined> {
+  if (!input.session_id) return undefined;
+  const state = await readState(root, input);
+  const turn = state.specTurn;
+  if (!turn || turn.edited) return undefined;
+  const current = await specSessionState(root, turn.at);
+  if (current && !current.open) return undefined;
+  const { triageRequest } = await import("../aidlc/triage.js");
+  const lane = triageRequest(text, [], { gateOff: true }).lane;
+  const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const said = plain(text);
+  const picksOption = !!current?.session.nodes.some(node => node.status === "open" && node.options.some(option => {
+    const label = plain(option.split(/\s+[—–-]\s+|:\s+/)[0]);
+    return label.length > 3 && said.includes(label);
+  }));
+  // "Better output" is a reply; "Make the drift decision better" is a request of its own, if a vague one.
+  const { requestIntent } = await import("../routing/catalog.js");
+  const reply = lane === "answer" || lane === "clarify" && requestIntent(text) !== "mutate";
+  if (!reply && !picksOption) return undefined;
+  await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, asked: true } });
+  const own = "If it is a separate request or a question, handle it on its own.";
+  if (!current) {
+    const request = turn.request ? ` ("${turn.request.replace(/\s+/g, " ").slice(0, 200)}")` : "";
+    return `GraphWard: the previous request${request} was left open for the user's answers. If this message answers what you asked, act on it: ask only what is still open, and build once nothing is. Do not ask again what this message settles. ${own}`;
+  }
+  return `GraphWard: spec session "${current.session.slug}" is waiting for the user's answers. If this message answers them, record them with spec_session (action "answer", slug "${current.session.slug}", each with quote = the user's exact words), then call "next": ask only what is still open, and build once nothing is. Do not ask again what this message settles. ${own}`;
+}
+
+/**
  * Starts the spec session for a request the agent began asking about without one: the agent's own
  * questions, the code-grounded suggestions and the contract questions, and returns the first round
  * to ask in their place.
@@ -1100,10 +1166,7 @@ async function startSessionForAsk(root: string, request: string, asked: unknown)
   }
   const step = spec.nextStep(current);
   if (!step.ask.length) return undefined;
-  const round = step.ask.map(question => `- ${question.question} Options: ${question.options.map(option => {
-    const label = option.label.replace(/ \(Recommended\)$/, "");
-    return option.description && !option.description.startsWith(label) ? `${option.label} (${option.description})` : option.label;
-  }).join(" | ")}`).join("\n");
+  const round = roundText(step);
   return [
     resumed
       ? `GraphWard resumed spec session "${session.slug}" for this request and added your questions. Ask this round instead, in one AskUserQuestion call, as given:`
@@ -1138,8 +1201,9 @@ async function askReminder(root: string, input: HookInput): Promise<string | und
 
 /**
  * Once per request: the first source edit after a prompt triaged as an underspecified feature, when
- * no spec session was started or updated since.
- * - Nothing asked yet: the edit is sent back once with a started session's round (TKT-036). In round 9b
+ * no spec session was started or updated since, or one was and its questions never reached the user.
+ * - Nothing asked yet: the edit is sent back once with a started session's round (TKT-036), also when
+ *   the agent started the session itself and then answered its questions on its own. In round 9b
  *   the same send-back at Stop fixed the wording but cost a second build ($0.22 against $0.15); asking
  *   before the first edit costs no rebuild. The user approves nothing, and the next edit goes through.
  * - The agent already asked (without a session): a note.
@@ -1151,8 +1215,9 @@ async function specReminder(root: string, input: HookInput): Promise<{ message: 
   const turn = state.specTurn;
   if (turn && !turn.asked && !turn.sentBack) {
     await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
-    if (await specSessionSince(root, turn.at)) return undefined;
-    return { message: await sendBackText(root, turn, "edit"), sendBack: true };
+    const current = await specSessionState(root, turn.at);
+    if (current && !current.waiting) return undefined;
+    return { message: await sendBackText(root, turn, "edit", current?.session), sendBack: true };
   }
   if (!pending) return undefined;
   await writeState(root, input, { ...state, specPending: undefined });
@@ -1161,12 +1226,20 @@ async function specReminder(root: string, input: HookInput): Promise<{ message: 
 }
 
 /** The send-back for a spec/clarify request nobody was asked about: before the first edit, or at Stop as a backup. */
-async function sendBackText(root: string, turn: NonNullable<SessionState["specTurn"]>, when: "edit" | "stop"): Promise<string> {
+async function sendBackText(root: string, turn: NonNullable<SessionState["specTurn"]>, when: "edit" | "stop", current?: import("../spec/session.js").SpecSession): Promise<string> {
+  const { ASK_IN_CHAT } = await import("../spec/ask.js");
   const what = turn.lane === "spec" ? "a feature it does not fully specify" : "an underspecified change";
   const wording = "including the exact text of every new or changed output line (quote each line as you will print it and ask them to correct the wording)";
   const intro = when === "edit"
-    ? `GraphWard: not yet. This request was triaged as ${what}, and nothing has been asked yet. Ask the user before you build, ${wording}, then make the change to their answers. If the user said to proceed without questions, say so and edit again. This send-back happens once; the next edit goes through.`
-    : `GraphWard: this request was triaged as ${what}, and it was built without asking the user anything. Before you finish, ask the user now and adjust the change to their answers, ${wording}. If the user said to proceed without questions, say so and stop. This send-back happens once.`;
+    ? `GraphWard: not yet. This request was triaged as ${what}, and nothing has been asked yet. Ask the user before you build, ${wording}, then make the change to their answers. If the user said to proceed without questions, say so and edit again. This send-back happens once; the next edit goes through. ${ASK_IN_CHAT}`
+    : `GraphWard: this request was triaged as ${what}, and it was built without asking the user anything. Before you finish, ask the user now and adjust the change to their answers, ${wording}. If the user said to proceed without questions, say so and stop. This send-back happens once. ${ASK_IN_CHAT}`;
+  if (current) {
+    const { nextStep } = await import("../spec/session.js");
+    const step = nextStep(current);
+    return step.ask.length
+      ? `${intro}\nSpec session "${current.slug}" has these questions open for the user. Ask them as given:\n${roundText(step)}\nThen record what the user chose with spec_session (action "answer", slug "${current.slug}") and call "next". Never answer for the user.`
+      : `${intro}\nSpec session "${current.slug}" is open: call spec_session next with that slug, settle what it asks for, and put its questions to the user.`;
+  }
   const { specSessionAvailable } = await import("../mcp/presence.js");
   if (!await specSessionAvailable(root)) return `${intro}\nAsk the open decisions in one AskUserQuestion call.`;
   const round = turn.request ? await startSessionForAsk(root, turn.request, undefined).catch(() => undefined) : undefined;
@@ -1195,8 +1268,9 @@ async function specSendBack(root: string, input: HookInput): Promise<string | un
   const turn = state.specTurn;
   if (!turn || turn.sentBack || !turn.edited || turn.asked) return undefined;
   await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
-  if (await specSessionSince(root, turn.at)) return undefined;
-  return sendBackText(root, turn, "stop");
+  const current = await specSessionState(root, turn.at);
+  if (current && !current.waiting) return undefined;
+  return sendBackText(root, turn, "stop", current?.session);
 }
 
 async function writeState(root: string, input: HookInput, state: SessionState): Promise<void> {
@@ -1309,8 +1383,11 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
     return note ? context(note) : ALLOW;
   }
   await startReadOnlySession(root, input, host).catch(() => {});
-  // Fresh session: clear any stale evidence from a previous session id collision.
-  await writeState(root, input, { changedFiles: [], validationCommands: [] }).catch(() => {});
+  // Fresh session: clear any stale evidence from a previous session id collision. A resumed one keeps
+  // the spec questions it left with the user: their next message is the reply. Its test evidence
+  // still goes, since files may have changed in between.
+  const waiting = input.source === "resume" ? (await readState(root, input)).specTurn : undefined;
+  await writeState(root, input, { changedFiles: [], validationCommands: [], ...(waiting ? { specTurn: waiting } : {}) }).catch(() => {});
 
   // The stale-document summary cost ~300 ms and several hundred tokens per session, and agents
   // were told to re-verify docs they never needed. It is shown only in strict mode now.
@@ -2028,14 +2105,17 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         // dropped below anyway: decide that first and skip the search. Triage needs the pack only to
         // word clarifying questions, which a trivial request never gets.
         let trivialRequest = false;
-        if (config.promptTriage === "auto" && promptText && !observed.confirmed && featureRequest === undefined) {
+        // Before the length check below: "1a 2b" is a short reply, and it settles the open questions.
+        const reply = config.promptTriage === "auto" && promptText && !observed.confirmed && featureRequest === undefined ? await specReply(root, input, rawPrompt).catch(() => undefined) : undefined;
+        if (config.promptTriage === "auto" && promptText && !observed.confirmed && featureRequest === undefined && !reply) {
           const { triageRequest } = await import("../aidlc/triage.js");
           trivialRequest = triageRequest(rawPrompt, []).trivial;
         }
-        const pack = config.promptContext === "auto" && promptText && !trivialRequest ? await promptContextFor(root, promptText, config) : undefined;
-        let guidance: string | undefined;
+        // An answer needs no code search; a question the user asks back ("which files import it?") does.
+        const pack = config.promptContext === "auto" && promptText && !trivialRequest && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config) : undefined;
+        let guidance: string | undefined = reply;
         let packText = pack?.text;
-        if (config.promptTriage === "auto" && promptText && !observed.confirmed) {
+        if (config.promptTriage === "auto" && promptText && !observed.confirmed && !reply) {
           const { triageRequest, triageInstruction } = await import("../aidlc/triage.js");
           const { wantsPromptContext } = await import("../context/prompt-context.js");
           if (featureRequest !== undefined || wantsPromptContext(promptText)) {
