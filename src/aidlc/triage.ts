@@ -181,6 +181,31 @@ export function asksForUnstatedMessage(text: string): boolean {
   return false;
 }
 
+/** A code name as people type it: `x`, src/a.ts, camelCase, snake_case or PascalCase. */
+const CODE_NAME = /(?:`[^`\n]+`|[\w-]+(?:\/[\w.-]+)*\.[a-z]{1,5}|[a-z]+[A-Z]\w*|[a-z]+_\w+|[A-Z][a-z]+[A-Z]\w*)(?:\(\))?/.source;
+/**
+ * "Let `refund` take…", "Make parseQuery in src/q.js support…", "Extend `createPool`…": a sentence
+ * anywhere in the request that gives existing code a new ability. Tickets open with the reason
+ * ("Customers want to…") and name the change afterwards, so it is not tied to the first words.
+ */
+const NAMED_CHANGE = new RegExp(`(?:^|[.!?:]\\s+|\\n\\s*)(?:[Pp]lease\\s+)?(?:(?:[Ll]et|[Mm]ake|[Hh]ave)\\s+${CODE_NAME}(?:\\s+(?:in|from|of)\\s+[\\w./\`-]+)?\\s+(?:also |optionally |now )?(?:take|accept|support|understand|allow|offer)\\b|[Ee]xtend\\s+(?:the\\s+(?:[\\w-]+\\s+){1,3}(?:in|of)\\s+)?${CODE_NAME})`);
+
+const EXTENDS = /(?:^|[.!?:]\s+|\n\s*)(?:please\s+)?extend\s/i;
+
+/**
+ * The request gives existing code a wide new ability but not the rules for it. Wide: a structured
+ * input (`[{ date, amount }]`), a list of three or more things, or "extend X" as a whole. Rules: a bullet list, or the
+ * conditions, numbers and obligations that behaviourDetail counts. A single new option ("let
+ * parseDate take a locale") is narrow and a written-out request is settled; neither needs a question.
+ */
+function leavesRulesOpen(text: string): boolean {
+  const bullets = (text.match(/^\s*(?:[-*•]|\d+[.)])\s+\S/gm) ?? []).length;
+  if (bullets >= 3 || behaviourDetail(text) >= 3) return false;
+  const structured = /\{\s*\w+\s*(?:[:=][^,{}\n]+)?(?:,\s*\w+[^{}\n]*)+\}/.test(text);
+  const listed = text.split(/[.!?](?:\s|$)/).some(sentence => (sentence.match(/,\s/g) ?? []).length >= 2 && /,?\s(?:and|or)\s/i.test(sentence));
+  return structured || listed || EXTENDS.test(text);
+}
+
 export interface RequestSignals {
   /** Asks how to do something or whether behaviour is intended. */
   asksHowOrWhy: boolean;
@@ -192,6 +217,8 @@ export interface RequestSignals {
   chore: boolean;
   /** Asks for a different message without giving its text. */
   openMessage: boolean;
+  /** Gives named existing code a new ability; "open" when it is wide and its rules are not stated. */
+  namedChange?: "open" | "settled";
 }
 
 /** Reads the request signals from the user's words (the first sentence of a title weighs like the rest). */
@@ -200,12 +227,13 @@ export function requestSignals(prompt: string): RequestSignals {
   const asksHowOrWhy = ASKS_HOW_OR_WHY.test(text) || (OPEN_QUESTION.test(text) && !EXPLICIT_ASK.test(text) && !STRONG_DEFECT.test(text));
   // Issue titles often start with an area ("API: Expose…", "Actions: optional priority…"); the request follows it.
   const unprefixed = text.replace(/^[\w./@-]{1,25}(?: [\w./@-]{1,25})?:\s+/, "");
-  const capability = !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));
+  const namedChange = !asksHowOrWhy && NAMED_CHANGE.test(text) ? (leavesRulesOpen(text) ? "open" : "settled") : undefined;
+  const capability = Boolean(namedChange) || !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));
   const defect = STRONG_DEFECT.test(text) ? "strong" : WEAK_DEFECT.test(text) ? "weak" : undefined;
-  return { asksHowOrWhy, capability, defect, chore: CHORE.test(text), openMessage: !asksHowOrWhy && asksForUnstatedMessage(text) };
+  return { asksHowOrWhy, capability, defect, chore: CHORE.test(text), openMessage: !asksHowOrWhy && asksForUnstatedMessage(text), ...(namedChange ? { namedChange } : {}) };
 }
 
-const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip. " + ASK_IN_CHAT;
+const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, the rules the request leaves open first (start lists what to go through), marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip. " + ASK_IN_CHAT;
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
@@ -334,7 +362,11 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
     reasons.push(`concrete ${kind}: ${[...targets, ...behaviour].join(", ")}`);
     return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path"), ...ungated };
   }
-  const concrete = concreteChangeKind(text) !== undefined;
+  if (signals.namedChange === "open" && options.gateOff && kind === "feature") {
+    return { ...base, lane: "spec", kind, reasons: ["names what the code should take or support, but not the rules it should follow"], concrete: false };
+  }
+  // Without a gate a named change with its rules stated (or only one new input) is ready to build.
+  const concrete = concreteChangeKind(text) !== undefined || (signals.namedChange === "settled" && Boolean(options.gateOff));
   // A new feature with no concrete target or stated behaviour leaves its real decisions open
   // (who, limits, failure handling, compatibility). Without a task gate nothing else asks them.
   // A bare "I want…" counts only when it names a command or flag ("I'd like `gw verify --history`…");

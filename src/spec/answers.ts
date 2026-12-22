@@ -81,7 +81,14 @@ export function matchUserAnswer(words: UserWords[], question: string, given: str
     if (q.length >= 1 && words.some(entry => entry.kind === "prompt" && norm(entry.text).includes(q))) {
       return { answer: given.trim() || quote.trim(), userSaid: quote.trim(), via: "message" };
     }
-    // Agents also quote the user's pick from a question form; the question match below checks it.
+    // The user's own words typed into a question form count too, whatever the agent called the question
+    // there. A short pick ("Yes", an option label) does not: it says nothing without its question.
+    const said = q.split(" ");
+    if (said.length >= 6) {
+      const entry = words.filter((item): item is Extract<UserWords, { kind: "ask" }> => item.kind === "ask").reverse()
+        .find(item => { const spoken = new Set(norm(item.answer).split(" ")); return said.filter(word => spoken.has(word)).length / said.length >= 0.9; });
+      if (entry) return { answer: given.trim() || entry.answer, userSaid: entry.answer, via: "question" };
+    }
   }
   // The tool's own wording starts with the node's question; an agent that rephrased it still shares
   // most of its words.

@@ -294,3 +294,21 @@ test('an explicit new option is a feature, whatever failures the request describ
   assert.equal(lane('Fix the crash when the `--strict` flag is passed twice.').kind, 'fix');
   assert.equal(lane('`shop check --strict` crashes with a TypeError on an empty file.').kind, 'fix');
 });
+
+test('a ticket that gives named code a wide new ability without its rules gets a spec session', () => {
+  const free = { gateOff: true, autoApproveAll: true, autoApproveConcrete: true };
+  const route = prompt => { const { lane, kind } = triageRequest(prompt, [], free); return `${lane} ${kind ?? ''}`.trim(); };
+  // The reason comes first and the change after it; words like "error" and "can't be read" do not make it a fix.
+  assert.equal(route("Partners send us files. Let importOrders take mappings: [{ from, to, transform }] and a dry run."), 'spec feature');
+  assert.equal(route("Our logs are noisy. Make createLogger in src/log.ts support levels, sampling, redaction and rotation. When a level can't be read, the error needs its name."), 'spec feature');
+  assert.equal(route('Uploads are slow for big shops. Extend `createPool` with priorities.'), 'spec feature');
+  // Rules written out: nothing to ask.
+  assert.equal(route('Extend createPool in src/pool.js as follows.\n- A higher number is a higher priority.\n- Equal priorities keep their order.\n- A failed job is tried three times.\n- Closing rejects what is queued.'), 'direct feature');
+  // One new input is a small change, not a feature to specify.
+  assert.equal(route('Let parseDate take an optional locale.'), 'direct feature');
+  assert.equal(route('Make `parseDate` accept lower-case month names.'), 'direct feature');
+  // Defects and questions stay what they are.
+  assert.equal(route('Make loadConfig return null instead of throwing when the file is missing.'), 'direct fix');
+  assert.equal(route('Let importOrders take mappings: [{ from, to }] again, it crashes since 2.1.'), 'direct fix');
+  assert.equal(route('Does compileFilter support IN, LIKE and BETWEEN?'), 'answer');
+});

@@ -1132,6 +1132,7 @@ async function specReply(root: string, input: HookInput, text: string): Promise<
 async function startSessionForAsk(root: string, request: string, asked: unknown): Promise<string | undefined> {
   const spec = await import("../spec/session.js");
   const { groundRequest, contractQuestions } = await import("../spec/grounding.js");
+  const { RULE_QUESTIONS } = await import("../spec/ask.js");
   const session = await spec.startSession(root, request);
   const resumed = session.nodes.length > 0; // the same request was started before: hand over its next round
   const own = (Array.isArray(asked) ? asked : []).flatMap((item): import("../spec/session.js").CandidateQuestion[] => {
@@ -1175,6 +1176,7 @@ async function startSessionForAsk(root: string, request: string, asked: unknown)
       ? `GraphWard resumed spec session "${session.slug}" for this request and added your questions. Ask this round instead, in one AskUserQuestion call, as given:`
       : `GraphWard started spec session "${session.slug}" for this request, with your questions and the ones the code raises. Ask this round instead, in one AskUserQuestion call, as given:`,
     round,
+    `That round is only the start: together with its answers, add the rules this request leaves open and ask those next. ${RULE_QUESTIONS}`,
     `Then record what the user chose with spec_session (action "answer", slug "${session.slug}"), add follow-ups and skip what does not apply in the same call, and call "next" until readyToConfirm. Never answer for the user.`,
   ].join("\n");
 }

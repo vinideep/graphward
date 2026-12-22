@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { matchUserAnswer, readUserWords } from "./answers.js";
-import { ASK_IN_CHAT } from "./ask.js";
+import { ASK_IN_CHAT, RULES_LEFT } from "./ask.js";
 
 /**
  * Grounded question sessions (docs/plans/2026-12-specs-and-clarification.md).
@@ -242,12 +242,16 @@ export async function recordAnswers(root: string, slug: string, answers: Array<{
     if (!checked) { unmatched.push(id); continue; }
     updates.push([node, { answer: checked.answer, userSaid: checked.userSaid, verified: true }]);
   }
-  if (unmatched.length) {
-    throw new Error(`No answer from the user found for ${unmatched.join(", ")}. Ask through AskUserQuestion (the question text as "next" returns it), or pass quote with the user's exact words from their message. Never answer for the user; if they said to use your judgement, record that with their words as the quote.`);
+  // One answer that cannot be matched must not cost the others: agents asked the user everything again.
+  if (updates.length) {
+    session.round += 1;
+    for (const [node, update] of updates) Object.assign(node, { status: "answered", answeredBy: "user", round: session.round, answeredAt: now, reason: undefined, ...update });
+    await saveSession(root, session);
   }
-  session.round += 1;
-  for (const [node, update] of updates) Object.assign(node, { status: "answered", answeredBy: "user", round: session.round, answeredAt: now, reason: undefined, ...update });
-  await saveSession(root, session);
+  if (unmatched.length) {
+    const kept = updates.length ? `Recorded: ${updates.map(([node]) => node.id).join(", ")} (do not ask these again). ` : "";
+    throw new Error(`${kept}No answer from the user found for ${unmatched.join(", ")}. Ask through AskUserQuestion (the question text as "next" returns it), or pass quote with the user's exact words from their message. Never answer for the user; if they said to use your judgement, record that with their words as the quote.`);
+  }
   return session;
 }
 
@@ -345,7 +349,7 @@ export function nextStep(session: SpecSession): NextStep {
   else if (round.length) instruction = `Ask these ${round.length} question(s) in ONE AskUserQuestion call (as given: recommended option first), then record the answers with action "answer" (in the same call, add any follow-up questions and skip categories that do not apply). Do not ask anything the repository can answer. ${ASK_IN_CHAT}`;
   else if (open.length) instruction = "Open questions are waiting on prerequisites that are themselves open; settle those first.";
   else if (cov.uncovered.length) instruction = `Coverage is incomplete: ${cov.uncovered.map(id => `${id} (${CATEGORIES[id]})`).join(", ")}. For each, add the questions this request raises (facts or decisions) with action "add", or mark the category not applicable with a reason using action "skip". Do it in one call: questions, facts with answer + evidence, and categories to skip together.`;
-  else instruction = `Every category is settled. Show the summary to the user and ask for a final yes. ${QUOTE_OUTPUT} On yes call action "confirm". On changes, record them with "answer" first.`;
+  else instruction = `Every category is settled. ${RULES_LEFT} Then show the summary to the user and ask for a final yes. ${QUOTE_OUTPUT} On yes call action "confirm". On changes, record them with "answer" first.`;
   return {
     slug: session.slug, round: session.round,
     factsToResolve: facts.map(node => ({ id: node.id, question: node.question, hints: node.evidence })),

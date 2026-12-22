@@ -391,3 +391,29 @@ test('a chat reply to open spec questions is taken as the answer, not triaged as
   // Without open questions, a vague message is still a vague request.
   assert.match(await submit('e11', 'Make the output better for users'), /underspecified/);
 });
+
+test('answers that match are kept when another one does not; the user\'s own typed words count under a reworded question', async () => {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const nodePath = await import('node:path');
+  const spec = await import('../dist/spec/session.js');
+  const said = await import('../dist/spec/answers.js');
+  const dir = await mkdtemp(nodePath.join(tmpdir(), 'gw-answers-'));
+  try {
+    const { slug } = await spec.startSession(dir, 'Let importOrders take mappings and a dry run');
+    await spec.addQuestions(dir, slug, [
+      { id: 'd-dry', category: 'behaviour', kind: 'decision', question: 'What does a dry run print?', options: ['Counts only', 'Every row'], recommended: 0 },
+      { id: 'd-unknown', category: 'failure', kind: 'decision', question: 'What happens with a column no mapping names?', options: ['Ignore it', 'Fail'], recommended: 0 },
+      { id: 'd-twice', category: 'behaviour', kind: 'decision', question: 'Which mapping wins when two write the same field?', options: ['The last', 'The first'], recommended: 0 },
+    ]);
+    const questions = [{ question: 'What does a dry run print?' }, { question: 'Unmapped input: drop or raise?' }];
+    await said.recordAskResponse(dir, 's', questions, { answers: { 'What does a dry run print?': 'Counts only', 'Unmapped input: drop or raise?': 'Keep the column and put it into the notes of the order.' } });
+    await assert.rejects(spec.recordAnswers(dir, slug, [
+      { id: 'd-dry', answer: 'Counts only' },
+      { id: 'd-unknown', answer: 'Kept in the notes', quote: 'Keep the column and put it into the notes of the order' },
+      { id: 'd-twice', answer: 'The last', quote: 'The last' },
+    ]), /Recorded: d-dry, d-unknown \(do not ask these again\)\. No answer from the user found for d-twice\./);
+    const status = Object.fromEntries((await spec.loadSession(dir, slug)).nodes.map(node => [node.id, node.status]));
+    assert.deepEqual(status, { 'd-dry': 'answered', 'd-unknown': 'answered', 'd-twice': 'open' });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
