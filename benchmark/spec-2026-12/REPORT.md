@@ -385,6 +385,30 @@ Change (`77bccdc`):
 - **Cost of asking late.** Building before asking costs a second pass: $0.22 and 2 minutes, against $0.15 and 1.3 minutes without the send-back, and $0.17 and 0.9 minutes for plain + ask.
 - **Caveat.** s16 has now been seen twice. A fresh request is needed to judge the send-back and the quoted-output rule without that bias.
 
+## Round 10: s17–s20 with working tests and the routing fixes (2026-12-22, Sonnet)
+
+**These four requests are no longer held out.** Their round 17 runs showed that s17's agent was told to ask and edited anyway, that s18's request ("When … Report it as one line instead") was taken for a question, and that s20's was taken for a bug fix. The fixes are general rules, and the triage corpus's tune half did not move (80.6% before and after), but read these scores as "the fix works on what it was made for". A fresh set is needed for an unbiased number.
+
+**Two hidden tests were wrong, for every arm.** Writing the missing reference solutions showed it:
+- s19 marked its command with `node -e "…" --gw-from-env`. Node takes that for one of its own options and always fails, so a perfect solution scored 0.25.
+- s20's "unverified" project verified fine, so a perfect solution scored 0.8.
+
+The round 17 scores for s19 and s20 are void. All 20 scenarios now have a reference solution, and `selfcheck` passes for all of them.
+
+| Scenario | Plain | Plain + "ask me first" | GraphWard, run 1 · run 2 |
+|---|---|---|---|
+| s17 missing folder | 0 (round 17) | 1.00 (round 17) | 1.00 · 1.00 |
+| s18 broken config | 0 | 0.75 | 1.00 · 1.00 |
+| s19 settings from the environment | 0 | 1.00 | 1.00 · 0.50 |
+| s20 separate exit codes | 0.40 | 1.00 | 1.00 · 1.00 |
+| **Mean** | **0.10** | **0.94** | **0.94** |
+
+- **GraphWard now asks on all four** (3 to 7 questions, 8 of 8 runs) without the user having to say "ask me first". In round 17 it asked nothing on s17 and s18.
+- **It is level with a user who says "ask me first"**, not better: 0.94 each. On s18–s20 it cost about the same ($0.34 a run each) and took 3.7 minutes a run against 6.9.
+- **The s19 miss is real.** That run asked its own three questions, without the spec session, and never raised the case of a project that has no config file yet. The settings were ignored there.
+- **The s18 miss of plain + ask is real too:** it reported line 5 for an error on line 3.
+- Four plain runs that ended in a usage limit were thrown out and run again. n is 1 per cell for the plain arms and 2 for GraphWard.
+
 ## Next
 
 Done since the last list:
@@ -397,5 +421,5 @@ Done since the last list:
 - **Exact output wording** is still the one requirement both arms miss. In round 9b the sent-back agents quoted their messages and the user corrected them, but no run has yet reached the final yes with the quoted-output rule.
 - **GraphWard's measured edge is time.** About 52% less time at n=3 (round 8); cost is level with plain + ask.
 - **The setting detector misses "an option in the config".** Not tuned on s14, which is held out.
-- **Refresh `reference/all.patch`** so that `selfcheck` runs again.
+- **New held-out requests**, since s17–s20 have now been used for fixes.
 - The grilling-skill arm, which needs a local copy of that skill.

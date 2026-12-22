@@ -566,3 +566,47 @@ Reading:
 - Without t9 (whose plain-agent runs inflate the baseline), GraphWard still uses 16% fewer tokens on t1–t8 (161k vs 192k). The exploration tasks gain most (t5 −65%).
 - The cost GraphWard still adds is wall time on small edits: t2, t3 and t8 take 60–105 s longer because Stop builds and runs the affected tests, which the plain agent skipped. A typo in a comment does not need that; skipping Stop verification for comment-only and test-free changes is the next fix. t8 also used 59% more tokens.
 - The t4 plain-agent wall time (570 s) is one run that ran the full suite repeatedly; treat it as an outlier. Means are over 2 runs.
+
+## Round 19 (2026-12-22, build a216d35): the rename and the signature change
+
+Round 17 (the same snapshot, build 1.6.0) left two weak spots. A rename took GraphWard about twice as long as the plain agent on Sonnet and Opus, and a signature change cost Haiku 53% more tokens. Two causes:
+- Stop selected 38–51 test files for these changes, hit its 60 s budget every time, and ended "not verified".
+- The list of files to update left out callers behind a re-export, so agents searched again.
+
+Stop now runs the tests that name the change first, and the context for these requests is every line to edit.
+
+Medians, 3 runs per cell (2 for Opus, low effort). Every run passed.
+
+| Model | Task | Wall: plain | GraphWard | GraphWard in round 17 | Tokens: plain | GraphWard |
+|---|---|---|---|---|---|---|
+| Sonnet | rename | 79 s | **53 s** | 97 s | 171k | **102k** |
+| Sonnet | signature change | 317 s | **41 s** | 100 s | 377k | **98k** |
+| Opus | rename | 192 s | **51 s** | 101 s | 154k | **67k** |
+| Opus | signature change | **35 s** | 43 s | 96 s | 160k | **98k** |
+| Haiku | rename | 402 s | **138 s** | 121 s | 643k | 621k |
+| Haiku | signature change | 316 s | **99 s** | 105 s | **218k** | 258k |
+
+- **Compare GraphWard's two columns, not only plain against GraphWard.** The plain agent sometimes runs the whole suite (5–10 minutes) and sometimes four files, which moves its median a lot. GraphWard's own time halved on Sonnet and Opus and did not change on Haiku.
+- **Still open:** Haiku's signature change uses 18% more tokens than plain (53% before). It searches again for lines it was given.
+- **The two slowest GraphWard renames (Sonnet 239 s, Haiku 357 s) were GraphWard's fault.** Stop passed Claude Code's hook-only `CLAUDE_PROJECT_DIR` on to the tests, one of this repository's tests then failed there and nowhere else, and the agent hunted a failure it could not reproduce. Fixed after this round (not re-measured); the message at Stop now also includes a failing test's reason, which it had cut off.
+- A third agent (Haiku, 138 s) chased `the early run waits for quiet`, a real race in this repository's tests: 8 of 8 failures on this snapshot under load, 0 of 8 since the fix.
+- **Harness fix.** The first attempt was thrown out: GraphWard's background tests outlived the run, slowed the job next to it, and made the h1 grader report a failure. The harness now ends them once the run's time is measured.
+
+## Suite F (2026-12-22): against Serena
+
+serena-agent 2.1.0, set up as its guide says for Claude Code (`--context claude-code`, project indexed first, about 9 s, not counted). Sonnet, 16 tasks, 2 runs per cell, all arms in one matrix on one machine. Means per task, summed over the 16 tasks:
+
+| Arm | Score | Tokens | Wall | Cost |
+|---|---|---|---|---|
+| Plain | 15.0 / 16 | 3,853k | 2,177 s | $2.11 |
+| **GraphWard** | **16.0 / 16** | **2,085k (−46%)** | **383 s (−82%)** | **$1.18 (−44%)** |
+| Serena, as installed | 14.8 / 16 | 4,348k (+13%) | 2,016 s (−7%) | $2.55 (+21%) |
+| Serena, told to use it (1 run per cell) | 16.0 / 16 | 5,997k (+56%) | 2,183 s (0%) | $2.67 (+27%) |
+
+- **As installed, Serena was hardly used:** Sonnet called it in 1 of 32 runs, so that row mostly measures the cost of having it configured, plus noise. Its guide suggests telling the agent to read its instructions, so the last row adds a CLAUDE.md with that. It was then used in 16 of 16 runs and every result was right, at more tokens: the instructions and the extra tool round trips cost more than the reading they save on a repository of about 300 source files. A larger codebase may treat it better.
+- **Goal rule against plain** (30% fewer tokens or 30% less time, nothing more than 10% worse, score not lower): met on **12 of 16**. The other four (typo, impact question, two of the short lookups) take both arms 6–10 s.
+- **Wall time flatters GraphWard.** 7 of the 32 plain runs ran the whole suite, which takes minutes here. Tokens and cost are the steadier comparison.
+- **The plain and Serena arms' missing point is t9**, the vague request, where the grader wants a question before an edit. Without t9, GraphWard's tokens are −43%.
+- **Serena's 14.8** also has one signature change where 1 of the 36 graded tests failed; the signature and its behaviour were right. The likely cause is `the early run waits for quiet` (see round 19), but the record does not name the test.
+- **These tasks are this project's own tuning set**, on this project's own repository. That favours GraphWard; a neutral repository would be a fairer field.
+- Claude Context was not run: it needs an embedding key and a Milvus or Zilliz store.

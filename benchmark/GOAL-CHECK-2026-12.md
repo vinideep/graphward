@@ -172,11 +172,14 @@ The goal compares against plain Claude Code. To also see where GraphWard stands 
    - Serena and codebase-memory need `uvx` or their binaries.
 2. Run the B tasks with the competitor arms added:
    ```bash
-   AB_MODEL=claude-sonnet-5-5 AB_ARMS=baseline,graphward,cmp-serena,cmp-claude-context AB_REPS=1 AB_REUSE_INDEX=1 caffeinate -i node benchmark/ab-2026-11/matrix.mjs $S 3
+   # Without AB_TASKS the matrix also runs the tasks meant for other projects.
+   AB_TASKS=t1_impact,t2_bugfix,t3_rename,t4_feature,t5_explore_coverage,t6_explore_limit,t7_explore_readonly,t8_trivial_typo,t9_vague_request \
+   AB_MODEL=claude-sonnet-5-5 AB_ARMS=baseline,graphward,cmp-serena,cmp-serena-told,cmp-claude-context AB_REPS=1 AB_REUSE_INDEX=1 caffeinate -i node benchmark/ab-2026-11/matrix.mjs $S 3
    ```
 3. Each run records the competitor's setup time apart from the agent's time as `competitorSetupMs`, the same way GraphWard's index time is kept apart.
 
 - **Pass (per task type):** GraphWard's tokens and wall time are no worse than the best competitor's, at equal or better accuracy.
+- **Result against Serena (2026-12-22):** see "Suite F" in `benchmark/ab-2026-11/REPORT.md`. Claude Context has not been run.
 
 ## What to send back
 
