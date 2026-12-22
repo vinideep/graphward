@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.1 - 2026-12-22
 
 ### Changed
 - **Stop runs the tests closest to the change first.** A change to a module half the project imports selected 38–51 test files; Stop ran them until its 60 s budget ended and reported "not verified". With more than eight selected, it now runs the ones that name what changed, at least one per changed file, and the rest run in the background as before. On this repository a rename goes from 51 files to 10 and a signature change from 38 to 3, and both end in a pass. `hooks.stopTestDepth` set to `hooks.affectedTestDepth` still runs everything at Stop.
