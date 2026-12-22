@@ -5,7 +5,11 @@
 // Arms: baseline (no GraphWard files, no MCP), graphward (full install: CLAUDE.md, skills,
 // hooks, MCP), graphward-nohooks (same minus Claude Code hooks), cmp-<name> (plain Claude Code plus
 // another context tool, defined in the AB_COMPETITORS file; see competitors.example.json).
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+// Prepare drops benchmark/ (the graders' answers) from a snapshot of this repository and rebuilds
+// its graph. A run refuses to start when its base still holds the graders, when a GraphWard arm has
+// no hooks, or when its graph cannot be shown current (AB_ALLOW_STALE_GRAPH=1 only warns).
+// Scratch folders prepared before 2026-12-22 must be prepared again.
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync, spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,6 +24,54 @@ const TIMEOUT_MS = Number(process.env.AB_TIMEOUT_MS || 25 * 60_000);
 export const run = (cwd, cmd, args) => { const r = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }); if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${r.stderr}`); return r.stdout; };
 const GW_FILES = ["CLAUDE.md", "AGENTS.md", ".claude", ".graphward", ".agents", ".codex", ".mcp.json", ".gwignore"];
 
+/**
+ * A snapshot of this repository carried benchmark/ab-2026-11/tasks.mjs, whose graders hold every
+ * task's expected answer: an agent in either arm could grep for it. The snapshot drops the
+ * benchmark folder and the tests that import from it (they would fail without it). Graders run in
+ * the harness process and only run src/test suites in the run directory, so none needs it there.
+ */
+export function dropBenchmarkFiles(base) {
+  const dropped = [];
+  if (existsSync(path.join(base, "benchmark"))) { rmSync(path.join(base, "benchmark"), { recursive: true, force: true }); dropped.push("benchmark/"); }
+  const tests = path.join(base, "test");
+  if (existsSync(tests)) for (const name of readdirSync(tests).sort()) {
+    const file = path.join(tests, name);
+    if (/\.[cm]?[jt]s$/.test(name) && /['"]\.\.\/benchmark\//.test(readFileSync(file, "utf8"))) { rmSync(file); dropped.push(`test/${name}`); }
+  }
+  return dropped;
+}
+const GRADER_FILE = "benchmark/ab-2026-11/tasks.mjs";
+
+/**
+ * Why a GraphWard arm's hooks would not run, or undefined. A round once ran the "graphward" arm
+ * with an empty .claude/ (the MCP server only) and nothing noticed.
+ */
+const REQUIRED_HOOKS = ["session-start", "user-prompt-submit", "pre-tool-use", "post-tool-use", "stop"];
+export function hookProblem(dir) {
+  let settings;
+  try { settings = JSON.parse(readFileSync(path.join(dir, ".claude/settings.json"), "utf8")); } catch { return ".claude/settings.json is missing or unreadable"; }
+  const commands = Object.values(settings.hooks ?? {}).flat().flatMap((entry) => entry?.hooks ?? []).map((hook) => String(hook?.command ?? ""));
+  const missing = REQUIRED_HOOKS.filter((event) => !commands.some((command) => new RegExp(`\\bhook ${event}(?![\\w-])`).test(command)));
+  if (missing.length) return `.claude/settings.json has no GraphWard ${missing.join(", ")} hook`;
+  for (const command of commands) for (const [, script] of command.matchAll(/'([^']+\.[cm]?js)'/g)) if (!existsSync(script)) return `a hook runs ${script}, which does not exist`;
+  return undefined;
+}
+
+/**
+ * Why the run directory's dependency graph is not known to describe its files, or undefined. A
+ * graph from an older snapshot (the committed .graphward/graph, or a stale graph-cache) gave
+ * GraphWard wrong line numbers and kept it from calling an impact list complete.
+ */
+export async function graphProblem(dir) {
+  let graph;
+  try { graph = JSON.parse(readFileSync(path.join(dir, ".graphward/graph/dependency-graph.json"), "utf8")); } catch { return "it has no dependency graph"; }
+  const { filesChangedSinceGraph } = await import(pathToFileURL(path.join(REPO, "dist/graph/index.js")).href);
+  const changed = await filesChangedSinceGraph(dir, graph);
+  if (changed === undefined) return "its graph cannot be shown current (no matching workspace hash or commit stamp)";
+  if (changed.length) return `its graph is older than ${changed.length} file(s): ${changed.slice(0, 5).join(", ")}`;
+  return undefined;
+}
+
 export function prepare(scratch) {
   const base = path.join(scratch, "base");
   rmSync(base, { recursive: true, force: true });
@@ -29,6 +81,8 @@ export function prepare(scratch) {
     cpSync(process.env.AB_SOURCE, base, { recursive: true, verbatimSymlinks: true });
     if (process.env.AB_REINSTALL) run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "update", ".", "--yes"]);
     run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "map", "."]);
+    const hooks = hookProblem(base);
+    if (hooks) throw new Error(`prepared base: ${hooks}; set AB_REINSTALL=1 so \`gw update\` writes the install`);
     writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ source: process.env.AB_SOURCE, graphward: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
     console.log("prepared", base);
     return;
@@ -45,6 +99,8 @@ export function prepare(scratch) {
     rmSync(tar, { force: true });
     if (existsSync(path.join(src, "node_modules"))) symlinkSync(path.join(src, "node_modules"), path.join(base, "node_modules"));
     run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "--yes", "--ide", "claude-code"]);
+    const hooks = hookProblem(base);
+    if (hooks) throw new Error(`prepared base: ${hooks}`);
     writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ source: src, head: run(src, "git", ["rev-parse", "HEAD"]).trim(), graphward: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), preparedAt: new Date().toISOString() }, null, 2));
     console.log("prepared", base);
     return;
@@ -64,6 +120,7 @@ export function prepare(scratch) {
   run(REPO, "git", ["archive", "--format=tar", "-o", tar, treeish]);
   run(base, "tar", ["-xf", tar]);
   rmSync(tar, { force: true });
+  const dropped = dropBenchmarkFiles(base);
   symlinkSync(path.join(REPO, "node_modules"), path.join(base, "node_modules"));
   // .claude/ (skills, agents, hooks settings) is not committed, so git archive omits it. A checkout
   // without one relies on AB_REINSTALL=1 below to write it.
@@ -75,7 +132,12 @@ export function prepare(scratch) {
   // AB_REINSTALL=1: re-render the GraphWard install with the current build, so the arm gets what a
   // fresh `gw update` writes (this repository's own .claude/ may predate a default change).
   if (process.env.AB_REINSTALL) run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "update", ".", "--yes"]);
-  writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), tree: treeish, preparedAt: new Date().toISOString() }, null, 2));
+  const hooks = hookProblem(base);
+  if (hooks) throw new Error(`prepared base: ${hooks}; set AB_REINSTALL=1 so \`gw update\` writes the install`);
+  // The archive's .graphward/graph is whatever graph was last committed; rebuild it from the
+  // snapshot so every run starts from a graph GraphWard can prove current.
+  run(base, process.execPath, [path.join(REPO, "dist/cli/index.js"), "map", "."]);
+  writeFileSync(path.join(scratch, "base.json"), JSON.stringify({ head: run(REPO, "git", ["rev-parse", "HEAD"]).trim(), tree: treeish, dropped, preparedAt: new Date().toISOString() }, null, 2));
   console.log("prepared", base);
 }
 
@@ -182,6 +244,55 @@ export function applyArm(dir, arm) {
   return mcpPath;
 }
 
+/**
+ * A run directory ready for the agent: the base snapshot with the arm applied, caches restored,
+ * the task's setup done and a snapshot commit. Throws, before any model call, when the run would
+ * measure the wrong thing: graders' answers in the tree, a GraphWard arm without its hooks, or a
+ * graph GraphWard cannot show to be current (AB_ALLOW_STALE_GRAPH=1 turns that last one into a
+ * warning).
+ */
+export async function prepareRunDir(scratch, arm, task, dir) {
+  rmSync(dir, { recursive: true, force: true });
+  cpSync(path.join(scratch, "base"), dir, { recursive: true, verbatimSymlinks: true });
+  if (existsSync(path.join(dir, GRADER_FILE))) throw new Error(`the base contains ${GRADER_FILE} (the graders' answers); run \`node run.mjs prepare <scratch>\` again`);
+  const mcpPath = applyArm(dir, arm);
+  if (arm.startsWith("graphward") && arm !== "graphward-nohooks") {
+    const hooks = hookProblem(dir);
+    if (hooks) throw new Error(`the ${arm} arm would run without GraphWard's hooks: ${hooks}. Prepare the base with AB_REINSTALL=1`);
+  }
+  // A prebuilt CCE index and graph (AB_FIXED_DIR, or AB_REUSE_INDEX now that indexes relocate),
+  // as an initialized project or a CI cache restore would have them.
+  const reuse = process.env.AB_FIXED_DIR || process.env.AB_REUSE_INDEX;
+  const cacheRoot = process.env.AB_CACHE_DIR || scratch;
+  const cceCache = path.join(cacheRoot, "cce-cache");
+  if (reuse && arm.startsWith("graphward") && existsSync(cceCache)) cpSync(cceCache, path.join(dir, ".graphward/providers/cce"), { recursive: true });
+  if (arm.startsWith("graphward")) {
+    // The base's own graph (rebuilt by prepare) is used when current; a graph-cache only when the
+    // base's is not and the cache is, since a cache from an older snapshot leaves the graph stale.
+    let problem = await graphProblem(dir);
+    const graphCache = path.join(cacheRoot, "graph-cache");
+    const own = path.join(dir, ".graphward/graph");
+    if (problem && reuse && existsSync(graphCache)) {
+      const backup = path.join(dir, ".graphward/graph-base");
+      if (existsSync(own)) cpSync(own, backup, { recursive: true });
+      cpSync(graphCache, own, { recursive: true });
+      if (await graphProblem(dir)) { rmSync(own, { recursive: true, force: true }); if (existsSync(backup)) renameSync(backup, own); }
+      else problem = undefined;
+      rmSync(backup, { recursive: true, force: true });
+    }
+    if (problem && !process.env.AB_ALLOW_STALE_GRAPH) throw new Error(`the ${arm} arm's run directory: ${problem}. Run \`node run.mjs prepare <scratch>\` again (or set AB_ALLOW_STALE_GRAPH=1)`);
+    if (problem) console.error(`warning: ${problem}`);
+  }
+  if (task.setup) { task.setup(dir); if (existsSync(path.join(dir, "scripts/build.mjs"))) run(dir, process.execPath, ["scripts/build.mjs"]); }
+  run(dir, "git", ["init", "-q"]);
+  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
+  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", "snapshot"]);
+  // After the snapshot commit, so a competitor's index files are not part of the change the
+  // graders and GraphWard's hooks see; they stay untracked, as a user's local index would be.
+  const competitorSetupMs = arm.startsWith("cmp-") ? competitorSetup(dir, arm) : undefined;
+  return { mcpPath, competitorSetupMs };
+}
+
 async function one(scratch, arm, taskId, rep) {
   const task = TASKS[taskId];
   if (!task) throw new Error(`unknown task ${taskId}`);
@@ -191,24 +302,7 @@ async function one(scratch, arm, taskId, rep) {
   const dir = process.env.AB_FIXED_DIR ? path.join(scratch, "runs", "FIXED") : path.join(scratch, "runs", id);
   const outDir = path.join(scratch, "results");
   mkdirSync(outDir, { recursive: true });
-  rmSync(dir, { recursive: true, force: true });
-  cpSync(path.join(scratch, "base"), dir, { recursive: true, verbatimSymlinks: true });
-  const mcpPath = applyArm(dir, arm);
-  // A prebuilt CCE index and graph (AB_FIXED_DIR, or AB_REUSE_INDEX now that indexes relocate),
-  // as an initialized project or a CI cache restore would have them.
-  const reuse = process.env.AB_FIXED_DIR || process.env.AB_REUSE_INDEX;
-  const cacheRoot = process.env.AB_CACHE_DIR || scratch;
-  const cceCache = path.join(cacheRoot, "cce-cache");
-  if (reuse && arm.startsWith("graphward") && existsSync(cceCache)) cpSync(cceCache, path.join(dir, ".graphward/providers/cce"), { recursive: true });
-  const graphCache = path.join(cacheRoot, "graph-cache");
-  if (reuse && arm.startsWith("graphward") && existsSync(graphCache)) cpSync(graphCache, path.join(dir, ".graphward/graph"), { recursive: true });
-  if (task.setup) { task.setup(dir); if (existsSync(path.join(dir, "scripts/build.mjs"))) run(dir, process.execPath, ["scripts/build.mjs"]); }
-  run(dir, "git", ["init", "-q"]);
-  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "add", "-A"]);
-  run(dir, "git", ["-c", "user.email=ab@bench", "-c", "user.name=ab", "commit", "-qm", "snapshot"]);
-  // After the snapshot commit, so a competitor's index files are not part of the change the
-  // graders and GraphWard's hooks see; they stay untracked, as a user's local index would be.
-  const competitorSetupMs = arm.startsWith("cmp-") ? competitorSetup(dir, arm) : undefined;
+  const { mcpPath, competitorSetupMs } = await prepareRunDir(scratch, arm, task, dir);
 
   // The full GraphWard arm needs session persistence so a simulated user can paste the
   // task-contract approval challenge as a second prompt (what a human does interactively).
