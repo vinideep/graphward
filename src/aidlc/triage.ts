@@ -206,14 +206,17 @@ function prose(text: string): string {
  * tickets ask in too many ways ("needs", "has to", "Teach", "Turn X into") to list them.
  */
 function breadth(text: string): number {
-  const fields = (text.match(SHAPE) ?? []).flatMap(shape => shape.slice(1, -1).split(",")).map(field => /^\s*(?:\.\.\.)?([A-Za-z_]\w*)/.exec(field)?.[1]).filter(Boolean);
+  const shapes = text.match(SHAPE) ?? [];
+  const fields = shapes.flatMap(shape => shape.slice(1, -1).split(",")).map(field => /^\s*(?:\.\.\.)?([A-Za-z_]\w*)/.exec(field)?.[1]).filter(Boolean);
   const functions = (text.match(/\b[A-Za-z_]\w*\((?=[^()\n]*\))/g) ?? []);
-  const listed = prose(text).split(/[.!?;:](?:\s|$)|\n/).map(sentence => {
+  // Only a list in a sentence that asks for something: "X resets its size, font and alignment" tells what happens today.
+  const listed = prose(text).split(/[.!?](?:\s|$)|\n/).filter(sentence => WANTS_CHANGE.test(sentence.trim())).map(sentence => {
     const commas = (sentence.match(/[\w)]\s*,\s/g) ?? []).length;
     return commas && /\b(?:and|or)\b/i.test(sentence) ? commas + 2 : commas >= 2 ? commas + 1 : 0;
   });
   // The longest list only: long reports are full of small ones that have nothing to do with the request.
-  return new Set([...fields, ...functions]).size + Math.max(0, ...listed);
+  // Several structured inputs ("depot { id }, customer { id, window }") are several kinds of thing.
+  return new Set([...fields, ...functions]).size + Math.max(0, shapes.length - 1) + Math.max(0, ...listed);
 }
 
 /** How many rules the request states: a bullet list, or conditions, limits, numbers and quoted output in its prose. */
