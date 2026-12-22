@@ -140,4 +140,14 @@ test('a scratch folder measures its own frozen copy of GraphWard, so the reposit
   applyArm(dir, 'graphward');
   const mcp = JSON.parse(await readFile(path.join(dir, '.mcp.json'), 'utf8'));
   assert.deepEqual(mcp.mcpServers.graphward.args, [path.join(frozen, 'dist/mcp/cli.js'), dir]);
+  // A base copied from another scratch carries that scratch's hook paths (round 18 measured the new
+  // MCP server with round 17's hooks): the arm's hooks must run this scratch's copy too.
+  const other = freezeTool(await tempDir(t, 'gw-tool-other-'));
+  const settings = { hooks: Object.fromEntries(['session-start', 'user-prompt-submit', 'pre-tool-use', 'post-tool-use', 'stop'].map(event => [event, [{ hooks: [{ type: 'command', command: `'/usr/bin/node' '${path.join(other, 'dist/cli/index.js')}' hook ${event} --host claude-code` }] }]])) };
+  await write(dir, { '.mcp.json': { mcpServers: { graphward: { command: 'node', args: [] } } }, '.claude/settings.json': settings });
+  assert.equal(hookProblem(dir), undefined);
+  assert.match(hookProblem(dir, frozen), /not this scratch's/);
+  applyArm(dir, 'graphward');
+  assert.equal(hookProblem(dir, frozen), undefined);
+  assert.doesNotMatch(await readFile(path.join(dir, '.claude/settings.json'), 'utf8'), new RegExp(path.basename(path.dirname(other))));
 });

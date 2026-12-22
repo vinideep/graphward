@@ -96,16 +96,22 @@ const GRADER_FILE = "benchmark/ab-2026-11/tasks.mjs";
 
 /**
  * Why a GraphWard arm's hooks would not run, or undefined. A round once ran the "graphward" arm
- * with an empty .claude/ (the MCP server only) and nothing noticed.
+ * with an empty .claude/ (the MCP server only) and nothing noticed. With `tool`, every GraphWard hook
+ * must also run that copy: a base copied from another scratch kept that scratch's hook paths, so a
+ * run measured the new MCP server with the old hooks.
  */
+const HOOK_CLI = /'([^']+\/dist\/cli\/index\.js)'(?= hook )/g;
 const REQUIRED_HOOKS = ["session-start", "user-prompt-submit", "pre-tool-use", "post-tool-use", "stop"];
-export function hookProblem(dir) {
+export function hookProblem(dir, tool) {
   let settings;
   try { settings = JSON.parse(readFileSync(path.join(dir, ".claude/settings.json"), "utf8")); } catch { return ".claude/settings.json is missing or unreadable"; }
   const commands = Object.values(settings.hooks ?? {}).flat().flatMap((entry) => entry?.hooks ?? []).map((hook) => String(hook?.command ?? ""));
   const missing = REQUIRED_HOOKS.filter((event) => !commands.some((command) => new RegExp(`\\bhook ${event}(?![\\w-])`).test(command)));
   if (missing.length) return `.claude/settings.json has no GraphWard ${missing.join(", ")} hook`;
-  for (const command of commands) for (const [, script] of command.matchAll(/'([^']+\.[cm]?js)'/g)) if (!existsSync(script)) return `a hook runs ${script}, which does not exist`;
+  for (const command of commands) for (const [, script] of command.matchAll(/'([^']+\.[cm]?js)'/g)) {
+    if (!existsSync(script)) return `a hook runs ${script}, which does not exist`;
+    if (tool && command.search(HOOK_CLI) >= 0 && path.resolve(script) !== path.resolve(cliOf(tool))) return `a hook runs ${script}, not this scratch's ${cliOf(tool)}`;
+  }
   return undefined;
 }
 
@@ -259,6 +265,15 @@ export function applyArm(dir, arm, tool = toolForRunDir(dir)) {
   // Tooling runs from the frozen (or the repository's) build; project root is the sandbox.
   mcp.mcpServers.graphward.args = [path.join(tool, "dist/mcp/cli.js"), dir];
   writeFileSync(mcpPath, JSON.stringify(mcp, null, 2));
+  // The hooks run the same build: the base carries the paths of the scratch it was prepared in.
+  const settingsPath = path.join(dir, ".claude/settings.json");
+  if (existsSync(settingsPath)) {
+    const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+    for (const hook of Object.values(settings.hooks ?? {}).flat().flatMap((entry) => entry?.hooks ?? [])) {
+      if (typeof hook?.command === "string") hook.command = hook.command.replace(HOOK_CLI, () => `'${cliOf(tool)}'`);
+    }
+    writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+  }
   // AB_TASK_GATE=auto-low-risk mirrors the config new installs now seed (unset keeps the repo's own).
   if (process.env.AB_TASK_GATE) {
     const cp = path.join(dir, ".graphward/gw.config.json");
@@ -313,7 +328,7 @@ export async function prepareRunDir(scratch, arm, task, dir) {
   const tool = toolRoot(scratch);
   const mcpPath = applyArm(dir, arm, tool);
   if (arm.startsWith("graphward") && arm !== "graphward-nohooks") {
-    const hooks = hookProblem(dir);
+    const hooks = hookProblem(dir, tool);
     if (hooks) throw new Error(`the ${arm} arm would run without GraphWard's hooks: ${hooks}. Run \`node run.mjs prepare <scratch>\` again`);
   }
   // A prebuilt CCE index and graph (AB_FIXED_DIR, or AB_REUSE_INDEX now that indexes relocate),
