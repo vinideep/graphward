@@ -291,6 +291,18 @@ Use an identified runtime in the intended project. `--yes` suppresses current CL
 | `graphward sync . --files src/invoice.ts,test/invoice.test.ts --json --yes` | Refresh affected evidence; prose may need agent synchronization. |
 | `graphward visualize . --open --yes` | Existing architecture visualization. |
 | `graphward prune . --ttl-days 30 --yes` | Expired constraints/attempt records. |
+| `graphward handoff create --out work.json` | Pack unfinished work for another clone. |
+| `graphward handoff load work.json` | Continue it there. |
+
+### Hand unfinished work to another clone
+
+`graphward handoff create --out work.json --note "tests still red"` writes one file with the commit you started from, your uncommitted changes as a git patch, what you asked and answered in the session, and the recorded checks. Send it, or commit it on the branch. In the other clone, `graphward handoff load work.json` applies the changes without committing them, and the next Claude Code session there starts from the request, the decisions and the state of the checks.
+
+- **Nothing is overwritten.** If a file it brings has local changes, or the changes do not fit the checkout, nothing is applied and the message says what to do.
+- **A check counts only for the files it ran on.** It is shown as recorded when the files are the same, also after you commit them, and as stale otherwise, with the file that differs.
+- **Files that look like secrets stay behind.** Files named like `.env` or `*.pem` are never packed. A file with a line that looks like a key is left out and named; `--force` includes it when that is a false alarm.
+- **Read the file before you share it.** It quotes your messages, with recognised keys and email addresses removed; `--no-request` leaves them out.
+- `graphward handoff create --markdown` prints the goal, decisions, open files and checks for a pull request, without your messages or the patch. `--files a,b` limits either form to those files.
 
 Agent entries include `initialize-graphward`, `graphward`, `scope-requirement`, `analyze-impact`, `map-architecture`, `sync-graphward`, `review-engineering-change` and `handoff`. Use the host's actual invocation mechanism. `decompose-backlog` plans Epic → Feature → Ticket work; `deliver-backlog` implements approved features. Planning alone does not authorize edits.
 
@@ -386,6 +398,8 @@ Recorded reliability evidence from **October 11, 2026**:
 - Real MCP SDK initialization/discovery and read-only calls were tested.
 - A Claude Code exact-candidate canary asked feature questions, accepted provider contribution and denied an unapproved mutation.
 - Five exact Codex checkout hooks were reviewed and reported trusted/enabled.
+
+To release, run `npm version <version> --no-git-tag-version`, which updates the README and the lockfile too, and add the CHANGELOG entry. `npm publish` stops when these do not agree; `npm run release:fix` repairs the README and the lockfile after a hand edit of `package.json`.
 
 Evidence applies to its recorded candidate/scenarios, not future packages or every host path. Current-candidate Codex/Antigravity qualification, wider platform evidence and held-out measurements remain open. The subsequent preservation defects were not covered by the passing suite.
 
