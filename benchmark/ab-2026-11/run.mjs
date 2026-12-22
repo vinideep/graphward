@@ -395,6 +395,18 @@ async function one(scratch, arm, taskId, rep) {
     results.push(ev.findLast((e) => e.type === "result") || {});
     prompts++;
   }
+  // Cross-session tasks: each later prompt is a fresh session (no --resume) in the same directory,
+  // as when the user comes back the next day. Only what is on disk carries over.
+  const sessions = [{ events: events.length }];
+  for (const later of task.laterSessions ?? []) {
+    const next = await invoke(["-p", later, ...common.filter(arg => arg !== "--no-session-persistence"), "--no-session-persistence"]);
+    stream.out += next.out; stream.err += next.err; stream.code = next.code;
+    const ev = parse(next.out); events = events.concat(ev);
+    results.push(ev.findLast((e) => e.type === "result") || {});
+    sessions.push({ events: events.length });
+    prompts++;
+  }
+  const sessionMetrics = sessions.length > 1 ? sessions.map((s, i) => runMetrics(events.slice(i ? sessions[i - 1].events : 0, s.events))) : undefined;
   const wallMs = Date.now() - started;
   writeFileSync(path.join(outDir, `${id}.stream.jsonl`), stream.out);
   // Every result segment and any timed-out tail counts, not just the last result (see metrics.mjs).
@@ -420,6 +432,7 @@ async function one(scratch, arm, taskId, rep) {
   else try { grade = task.grade(dir, result.result || ""); } catch (e) { grade = { pass: false, score: 0, detail: `grader error: ${e.message}` }; }
   const record = {
     id, arm, task: taskId, rep: Number(rep), model: MODEL, effort: process.env.AB_EFFORT, exitCode: stream.code, prompts, infra,
+    ...(sessionMetrics ? { sessions: sessionMetrics.map(m => ({ turns: m.turns, cost: m.cost, durationMs: m.durationMs, usage: m.usage })) } : {}),
     ...(competitorSetupMs !== undefined ? { competitorSetupMs } : {}),
     subtype: result.subtype ?? null, isError: result.is_error ?? null,
     numTurns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, incomplete: metrics.incomplete,

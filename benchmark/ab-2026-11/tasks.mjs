@@ -439,6 +439,24 @@ ANSWER_JSON: {"function": "name", "file": "path/...", "route": "path/..."}`,
     },
   },
 
+
+  // Cross-session: session 1 builds a feature; a fresh session 2 (no memory of session 1) is asked
+  // to confirm it is safe to commit. What carries over is on disk: for GraphWard, the graph, the
+  // CCE index and session 1's verification record of this exact tree.
+  m1_cross_session: {
+    kind: "cross-session",
+    get prompt() { return TASKS.t4_feature.prompt; },
+    laterSessions: [`A --fail-on-stale flag was added to the \`gw freshness\` command in this working tree yesterday; it is not committed yet. Before I commit it, confirm that the project builds and that the tests covering the change pass, and list the source files the change touched. Do not modify any files.${ANSWER_SUFFIX('{"buildsAndTestsPass": true, "files": ["src/..."]}')}`],
+    grade(dir, finalText) {
+      const feature = TASKS.t4_feature.grade(dir);
+      const a = parseAnswer(finalText);
+      const touched = projectChanges(dir).filter(f => f.startsWith("src/"));
+      const files = new Set((a?.files ?? []).map(f => norm(f)));
+      const checks = [feature.pass, a?.buildsAndTestsPass === true, touched.length > 0 && touched.every(f => files.has(f))];
+      return { pass: checks.every(Boolean), score: ratio(checks), detail: { checks, touched, answer: a, feature: feature.detail } };
+    },
+  },
+
   // Harder tasks: what a name search does not show.
   h1_api_change: {
     kind: "breaking-api-change",

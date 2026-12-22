@@ -146,6 +146,10 @@ Tasks where a name search alone does not show the whole change. Run them like st
 - `h1_api_change`: `runningVerification(root)` becomes `runningVerification({ root })`. Callers are reached through a re-export, a destructured dynamic import and a namespace import, and the `.mjs` tests are not type-checked, so the build passes with them left unchanged.
 - `h2_two_hop`: the env-vars gate must check `e2e/`. The obvious fix edits the shared `isTestFile` in `src/gates/index.ts`, which also scopes the dead-exports gate; `test/dead-exports-scope.test.mjs` (written by the task's setup, as a project's existing test) catches it two hops away. The grader fails that fix and passes a fix in `src/gates/env-vars.ts`.
 
+### Cross-session (added 2026-12-22)
+
+`m1_cross_session` runs two fresh sessions in one run directory (the task's `laterSessions`): session 1 adds the `--fail-on-stale` flag (t4's prompt), session 2 is asked, with no memory of session 1, to confirm the change builds and its tests pass and to list the touched source files. Only what is on disk carries over: for GraphWard that is the graph, the CCE index and session 1's verification record of the same tree. Results carry `sessions[]` with each session's turns, cost, time and usage; compare session 2 across arms.
+
 ## E. Retrieval (model-free, about 5 seconds, no cost)
 
 ```bash
