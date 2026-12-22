@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { billSubscription } from '../src/billing/invoices.js';
+import { billSubscription as solution } from '../src/billing/invoices.js';
+
+// The short ticket does not say where `changes`, `interval` and `credit` go. They are given both as part of
+// the subscription and as a third argument, so either reading works.
+const billSubscription = (subscription, through) => {
+  const { changes, interval, credit } = subscription;
+  return solution(subscription, through, Object.fromEntries(Object.entries({ changes, interval, credit }).filter(([, value]) => value !== undefined)));
+};
 
 const bill = (extra, through = 0) => billSubscription({ anchor: '2026-04-01', currency: 'USD', taxBp: 0, items: [{ id: 'seat', unitAmount: 3000, quantity: 1 }], ...extra }, through);
 const brief = invoice => invoice.lines.map(line => [line.itemId, line.kind, line.from, line.to, line.amount]);
