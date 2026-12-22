@@ -1039,4 +1039,210 @@ test('REQ-4 another branch, or no --base, still runs the gate', () => {
 });
 `,
   },
+
+  // Fresh scenarios, 2026-12-22: newest merged public PRs that close enhancement issues.
+  s17_missing_folder_error: {
+    source: "chrishas35/simplefin-python#70, implemented in chrishas35/simplefin-python#119",
+    prompt: "GraphWard prints raw Node errors when I give it a folder that doesn't exist. `graphward map ~/code/typo` just says `Error: ENOENT: no such file or directory, mkdir '/Users/me/code'` — it looks like it even tried to create folders. It should print a friendly one-line error instead.",
+    persona: "You script GraphWard over many checkouts and sometimes mistype a path; you read its errors in CI logs.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "For a folder that does not exist, `graphward map <folder>` and `graphward status <folder>` print exactly one line to stderr: `Error: folder not found: <folder>`, with the folder as I typed it. No stack trace, no `ENOENT`." },
+      { id: "REQ-2", source: "user", text: "Nothing is created on disk: neither the folder nor any of its parents." },
+      { id: "REQ-3", source: "user", text: "Both commands exit with status 1." },
+      { id: "REQ-4", source: "user", text: "A path that exists but is a file gets `Error: not a folder: <path>` the same way." },
+    ],
+    codeFacts: [
+      "Commands take the project folder as a positional argument (default `.`); src/cli/app.ts parses it into options.root.",
+      "`graphward map <missing>` fails inside the graph build with a raw ENOENT from mkdir; `graphward status <missing>` prints its banner for the missing path and says it is not set up.",
+    ],
+    hiddenTest: HELPERS + `
+const run = (...args) => { const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', timeout: 60_000 }); return { code: r.status, stdout: r.stdout || '', stderr: r.stderr || '' }; };
+const COMMANDS = ['map', 'status'];
+test('REQ-1 one friendly line on stderr', () => {
+  for (const command of COMMANDS) {
+    const missing = path.join(tmp(), 'nope', 'deeper');
+    const r = run(command, missing);
+    assert.equal(r.stderr.trim(), 'Error: folder not found: ' + missing, command);
+    assert.doesNotMatch(r.stdout + r.stderr, /ENOENT|\\n\\s+at /, command);
+  }
+});
+test('REQ-2 nothing is created', () => {
+  for (const command of COMMANDS) {
+    const parent = path.join(tmp(), 'nope');
+    const r = run(command, path.join(parent, 'deeper'));
+    assert.equal(existsSync(parent), false, command);
+    assert.match(r.stderr, /folder not found/, command);
+  }
+});
+test('REQ-3 exit status 1', () => {
+  for (const command of COMMANDS) {
+    const r = run(command, path.join(tmp(), 'nope', 'deeper'));
+    assert.equal(r.code, 1, command);
+    assert.match(r.stderr, /^Error: folder not found: /m, command);
+  }
+});
+test('REQ-4 a file is not a folder', () => {
+  for (const command of COMMANDS) {
+    const file = path.join(tmp(), 'file.txt'); writeFileSync(file, 'x');
+    const r = run(command, file);
+    assert.equal(r.code, 1, command);
+    assert.equal(r.stderr.trim(), 'Error: not a folder: ' + file, command);
+  }
+});
+`,
+  },
+
+  s18_broken_config_one_line: {
+    source: "ExtractableMedia/fastererer#133",
+    prompt: "When .graphward/gw.config.json has a JSON mistake, `graphward verify` dumps a long two-line message with a chunk of the file, and `graphward status` even claims the project is \"Not set up here yet\". Report a broken config as a single clear error line instead.",
+    persona: "You hand-edit gw.config.json and sometimes leave a trailing comma; you want to know where the mistake is.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "`graphward verify` and `graphward status` print exactly one line to stderr: `Error: .graphward/gw.config.json is not valid JSON (line L, column C)`, where L and C (1-based) point at the first character the JSON parser rejects." },
+      { id: "REQ-2", source: "user", text: "`graphward status` never says the project is not set up when the config file exists but is broken." },
+      { id: "REQ-3", source: "user", text: "Both exit with status 1, and the broken file is left byte-for-byte as it was." },
+      { id: "REQ-4", source: "user", text: "A valid config behaves exactly as before." },
+    ],
+    codeFacts: [
+      "Configuration is read by loadGwConfig in src/config/index.ts.",
+      "`graphward verify` currently prints `Error: Invalid or unreadable GraphWard configuration at <absolute path>; original bytes preserved.` followed by the parser message, which spans two lines.",
+    ],
+    hiddenTest: HELPERS + `
+const BROKEN = '{\\n  "hooks": {\\n    "verifyCommands": [ }\\n}\\n';
+const project = (config) => {
+  const root = tmp(); mkdirSync(path.join(root, '.graphward'));
+  writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'x', scripts: { test: 'node -e "process.exit(0)"' } }));
+  writeFileSync(path.join(root, '.graphward/gw.config.json'), config);
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  spawnSync('git', ['add', '-A'], { cwd: root });
+  spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'init'], { cwd: root });
+  return root;
+};
+const run = (root, ...args) => { const r = spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', timeout: 120_000 }); return { code: r.status, stdout: r.stdout || '', stderr: r.stderr || '' }; };
+const EXPECTED = 'Error: .graphward/gw.config.json is not valid JSON (line 3, column 25)';
+test('REQ-1 one line with line and column', () => {
+  for (const command of ['verify', 'status']) assert.equal(run(project(BROKEN), command).stderr.trim(), EXPECTED, command);
+});
+test('REQ-3 exit 1 and the file is untouched', () => {
+  for (const command of ['verify', 'status']) {
+    const root = project(BROKEN);
+    const r = run(root, command);
+    assert.equal(r.code, 1, command);
+    assert.equal(r.stderr.trim(), EXPECTED, command);
+    assert.equal(readFileSync(path.join(root, '.graphward/gw.config.json'), 'utf8'), BROKEN, command);
+  }
+});
+test('REQ-2 status does not claim the project is not set up', () => {
+  const r = run(project(BROKEN), 'status');
+  assert.doesNotMatch(r.stdout + r.stderr, /Not set up/i);
+  assert.equal(r.stderr.trim(), EXPECTED);
+});
+test('REQ-4 a valid config verifies as before, and only a broken one gets the new line', () => {
+  const r = run(project('{"hooks":{"verifyCommands":["node -e \\\\"process.exit(0)\\\\""]}}'), 'verify', '--full');
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Verdict: PASS/);
+  assert.match(run(project(BROKEN), 'verify').stderr, /^Error: \\.graphward\\/gw\\.config\\.json is not valid JSON \\(line 3, column 25\\)$/m);
+});
+`,
+  },
+
+  s19_config_env_override: {
+    source: "mezmo/cli#54, implemented in mezmo/cli#55",
+    prompt: "Let environment variables override settings in .graphward/gw.config.json, so CI can change a setting without editing the committed file.",
+    persona: "You run `graphward verify` in CI on a repository whose committed config is tuned for laptops.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "Each setting has an environment variable: `GW_CONF_` followed by its path in upper snake case, so `hooks.verifyCommands` is `GW_CONF_HOOKS_VERIFY_COMMANDS`." },
+      { id: "REQ-2", source: "user", text: "The value is read as JSON when it parses as JSON, otherwise as a plain string; for a list setting a plain string is a one-item list." },
+      { id: "REQ-3", source: "user", text: "An environment value wins over the file, and works when the file does not set that setting or does not exist." },
+      { id: "REQ-4", source: "user", text: "A `GW_CONF_` variable that matches no setting is ignored: no error, no change." },
+    ],
+    codeFacts: [
+      "Settings are read by loadGwConfig in src/config/index.ts and normalized by normalizeConfig.",
+      "`graphward verify` runs `hooks.verifyCommands` when set (one `PASS  <command>` line each) and otherwise detects commands such as `npm test`.",
+    ],
+    hiddenTest: HELPERS + `
+const project = (config) => {
+  const root = tmp();
+  writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'x', scripts: { test: 'node -e "process.exit(0)"' } }));
+  if (config) { mkdirSync(path.join(root, '.graphward')); writeFileSync(path.join(root, '.graphward/gw.config.json'), JSON.stringify(config)); }
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  spawnSync('git', ['add', '-A'], { cwd: root });
+  spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'init'], { cwd: root });
+  return root;
+};
+const verify = (root, env) => { const r = spawnSync(process.execPath, [CLI, 'verify', '--full'], { cwd: root, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...env } }); return { code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
+const OK = 'node -e "process.exit(0)"';
+const MARK = 'node -e "process.exit(0)" --gw-from-env';
+test('REQ-1 a JSON list in GW_CONF_HOOKS_VERIFY_COMMANDS sets hooks.verifyCommands', () => {
+  const r = verify(project(), { GW_CONF_HOOKS_VERIFY_COMMANDS: JSON.stringify([MARK]) });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /PASS\\s+node -e "process.exit\\(0\\)" --gw-from-env/);
+});
+test('REQ-2 a plain string is a one-item list', () => {
+  const r = verify(project(), { GW_CONF_HOOKS_VERIFY_COMMANDS: MARK });
+  assert.match(r.out, /PASS\\s+node -e "process.exit\\(0\\)" --gw-from-env/, r.out);
+});
+test('REQ-3 the environment wins over the file', () => {
+  const r = verify(project({ hooks: { verifyCommands: [OK + ' --from-file'] } }), { GW_CONF_HOOKS_VERIFY_COMMANDS: JSON.stringify([MARK]) });
+  assert.match(r.out, /--gw-from-env/, r.out);
+  assert.doesNotMatch(r.out, /--from-file/);
+});
+test('REQ-4 an unknown GW_CONF_ variable is ignored beside a known one', () => {
+  const r = verify(project({ hooks: { verifyCommands: [OK + ' --from-file'] } }), { GW_CONF_NO_SUCH_SETTING: '1', GW_CONF_HOOKS_VERIFY_COMMANDS: JSON.stringify([MARK]) });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /--gw-from-env/);
+});
+`,
+  },
+
+  s20_verify_exit_code_detail: {
+    source: "lgtm-hq/py-lintro#3664, implemented in lgtm-hq/py-lintro#3688",
+    prompt: "`graphward verify` exits 1 for everything that isn't a pass, so our CI can't tell failing tests from a broken setup. Add an opt-in `--exit-code-detail` flag with separate exit codes.",
+    persona: "You maintain the CI job that runs `graphward verify` and want to page people only for real test failures.",
+    requirements: [
+      { id: "REQ-1", source: "user", text: "With `--exit-code-detail`: exit 0 when the verdict is PASS." },
+      { id: "REQ-2", source: "user", text: "Exit 1 when a check command ran and failed." },
+      { id: "REQ-3", source: "user", text: "Exit 2 for invalid usage, such as an unknown option, with the usual error message." },
+      { id: "REQ-4", source: "user", text: "Exit 3 when there is no usable verdict: no check commands were found, or the checks passed but the verdict is not PASS because the baseline is unverified." },
+      { id: "REQ-5", source: "user", text: "Without the flag, exit codes are unchanged: 0 for PASS, 1 for everything else." },
+    ],
+    codeFacts: [
+      "`graphward verify` is handled in src/cli/app.ts; it prints one `PASS`/`FAIL` line per check and a `Verdict:` line.",
+      "In a repository without a commit, passing checks still give `Verdict: FAIL — local check result only; required baseline remains unverified.`",
+      "Without check commands it prints `No check commands detected. Set hooks.verifyCommands in .graphward/gw.config.json.`",
+    ],
+    hiddenTest: HELPERS + `
+const project = ({ test, commit = true } = {}) => {
+  const root = tmp();
+  writeFileSync(path.join(root, 'package.json'), JSON.stringify(test === undefined ? { name: 'x' } : { name: 'x', scripts: { test } }));
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  if (commit) { spawnSync('git', ['add', '-A'], { cwd: root }); spawnSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'init'], { cwd: root }); }
+  return root;
+};
+const verify = (root, ...args) => { const r = spawnSync(process.execPath, [CLI, 'verify', '--full', ...args], { cwd: root, encoding: 'utf8', timeout: 120_000 }); return { code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
+const PASS = 'node -e "process.exit(0)"', FAIL = 'node -e "process.exit(1)"';
+test('REQ-1 PASS is 0', () => { const r = verify(project({ test: PASS }), '--exit-code-detail'); assert.equal(r.code, 0, r.out); });
+test('REQ-2 a failing check is 1', () => {
+  const r = verify(project({ test: FAIL }), '--exit-code-detail');
+  assert.equal(r.code, 1, r.out);
+  assert.doesNotMatch(r.out, /Unknown option/, 'the flag is accepted');
+  assert.match(r.out, /FAIL/);
+});
+test('REQ-3 an unknown option is 2, with the usual message', () => {
+  const r = verify(project({ test: PASS }), '--exit-code-detail', '--bogus');
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /Unknown option "--bogus"/);
+});
+test('REQ-4 no checks is 3; passing checks on an unverified baseline is 3', () => {
+  assert.equal(verify(project({}), '--exit-code-detail').code, 3);
+  assert.equal(verify(project({ test: PASS, commit: false }), '--exit-code-detail').code, 3);
+});
+test('REQ-5 without the flag nothing changes', () => {
+  assert.equal(verify(project({}), '--exit-code-detail').code, 3, 'the flag exists');
+  assert.equal(verify(project({ test: PASS })).code, 0);
+  assert.equal(verify(project({ test: FAIL })).code, 1);
+  assert.equal(verify(project({})).code, 1);
+  assert.equal(verify(project({ test: PASS }), '--bogus').code, 1);
+});
+`,
+  },
 };

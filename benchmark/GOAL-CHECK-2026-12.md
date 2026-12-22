@@ -101,6 +101,8 @@ Add each one to `benchmark/spec-2026-12/scenarios.mjs` in the same shape as s15 
   - pass on a throwaway prototype that you write and then delete;
   - match the merged wording exactly, with placeholders where the issue leaves values open.
 
+Added 2026-12-22, from public PRs merged that week that close enhancement issues: `s17_missing_folder_error` (wording; simplefin-python#119), `s18_broken_config_one_line` (wording; fastererer#133), `s19_config_env_override` (a setting; mezmo/cli#55) and `s20_verify_exit_code_detail` (exit codes; py-lintro#3688). Every hidden test fails on the unchanged base, checked one by one. `reference/all.patch` (s1–s16) no longer applies to the current `src/cli/app.ts`, so `selfcheck` stops at the patch step and there is no reference implementation for s17–s20 yet.
+
 ### Running it
 
 ```bash
