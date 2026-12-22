@@ -302,6 +302,25 @@ function changedSinceStamp(root: string, stampCommit: string | undefined): strin
   return [...files].filter((file) => SOURCE_EXT_RE.test(file));
 }
 
+/**
+ * Source files added, edited or deleted since the graph on disk was built, without rebuilding it:
+ * [] when the graph describes the current files, undefined when that cannot be told. Prompt
+ * context uses it to re-check exactly those files before calling a graph answer complete.
+ */
+export async function filesChangedSinceGraph(root: string, graph: { commit?: string; workspaceHash?: string }): Promise<string[] | undefined> {
+  if (graph.workspaceHash) {
+    try {
+      const state = await graphWorkspaceState(root);
+      if (state.hash === graph.workspaceHash) return [];
+      const recorded = await readSourceHashes(root, graph.workspaceHash);
+      if (recorded) return changedDigests(recorded, state.files).filter((file) => SOURCE_EXT_RE.test(file));
+    } catch { /* fall back to git */ }
+  }
+  // Without a commit stamp, git status alone cannot say what changed before the graph was built.
+  if (!graph.commit) return undefined;
+  return changedSinceStamp(root, graph.commit) ?? undefined;
+}
+
 // Ensure the on-disk graph reflects the current working tree. Best-effort: any
 // failure degrades to the existing (possibly stale) graph with a warning rather
 // than blocking the query.

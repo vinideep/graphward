@@ -3,6 +3,7 @@ import path from "node:path";
 import { nativeScopedSearch, searchCodeContext } from "../providers/cce.js";
 import { requestIntent } from "../routing/catalog.js";
 import { personalisedRank } from "./graph-rank.js";
+import { impactLines, impactList, isImpactQuestion, NAMED_PATH, NAMED_SYMBOL } from "./impact-list.js";
 
 /**
  * Compact, budgeted context for a prompt (hooks.promptContext = "auto"). The benchmark showed
@@ -71,11 +72,6 @@ const DEFAULT_CCE_DEADLINE_MS = 6_000;
 
 interface Span { path: string; startLine: number; endLine: number; content: string }
 interface GraphFile { nodes: Array<{ id: string; kind?: string; label?: string; path?: string; metadata?: { line?: number; sourcePath?: string } }>; edges: Array<{ from: string; to: string; relation: string }> }
-
-/** A file path the prompt names ("src/cli/app.ts", `lib/x.py`). */
-const NAMED_PATH = /(?:^|[\s`'"(])((?:[\w.@-]+\/)+[\w.-]+\.[a-z]{1,5})(?=$|[\s`'"),:;]|\.(?:\s|$))/gi;
-/** An identifier the prompt names: backticked, camelCase, PascalCase with two humps, or snake_case. */
-const NAMED_SYMBOL = /`([A-Za-z_$][\w$]{3,})`|(?<![\w./-])([a-z]+(?:[A-Z][a-z0-9]*)+|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+|[a-z]+(?:_[a-z0-9]+)+)(?![\w(./-])/g;
 
 /**
  * What the prompt names, pinned ahead of search results (TKT-036). Ranked retrieval missed named
@@ -157,6 +153,23 @@ export async function buildPromptContext(root: string, prompt: string, options: 
   const query = retrievalQuery(prompt);
   let graph: GraphFile | undefined;
   try { graph = JSON.parse(await readFile(path.join(root, ".graphward/graph/dependency-graph.json"), "utf8")); } catch { graph = undefined; }
+  // An impact question gets the graph's complete list of importers and callers instead of ranked
+  // search hits: hits that only share words made agents distrust the pack and search again.
+  if (graph && isImpactQuestion(prompt)) {
+    try {
+      const [impact, pinnedForImpact] = await Promise.all([impactList(root, prompt, graph), pinnedSpans(root, prompt, query, graph).catch(() => [] as Span[])]);
+      if (impact && !options.signal?.aborted) {
+        clearTimeout(deadline); options.signal?.removeEventListener("abort", forward);
+        const words = [...new Set((query.toLowerCase().match(/[a-z][a-z0-9_]{3,}/g) ?? []).map(word => word.slice(0, 6)))];
+        const lines = ["GraphWard context for this request (the dependency graph, checked against current files):"];
+        for (const span of pinnedForImpact) lines.push(`- ${span.path}:${span.startLine}-${span.endLine} — ${signature(span.content, words)} (named in the request)`);
+        lines.push(...impactLines(impact));
+        const text = lines.join("\n");
+        const files = [...new Set([...pinnedForImpact.map(span => span.path), ...impact.users.map(user => user.path)])];
+        return { text, tokens: estimate(text), files, pointers: pinnedForImpact.map(span => ({ path: span.path, line: span.startLine, signature: signature(span.content, words) })), provider: "graph", elapsedMs: Date.now() - started };
+      }
+    } catch { /* fall back to the general pack */ }
+  }
   let retrieval: Awaited<ReturnType<typeof searchCodeContext>>;
   let pinned: Span[];
   try {
