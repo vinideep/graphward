@@ -37,6 +37,18 @@ The ticket names the functions and fields and leaves the detailed rules out. A s
 
 GraphWard makes Haiku ask without being told, and Haiku + GraphWard gets level with "told to ask" (about 90%) on tickets it was not tuned on.
 
+## 3. After the first fix (commit 931e1fa, frozen before the held-out runs)
+
+GraphWard now recognises "Let `x` take…" tickets, asks about the request's own rules first and keeps the answers it could match. Haiku, 2 runs per ticket, checks passed:
+
+| | GraphWard before | GraphWard after | Plain, told to ask |
+|---|---|---|---|
+| Tuning tickets x1, x3 | 69% | **93%** | 86% |
+| Held-out tickets x2, x4, x6, x8 | 82% | **78%** | 92% |
+| All six | 77% | **83%** | 90% |
+
+The gain is on the tuning tickets only. On x4 and x6 it asked 6 to 13 questions and passed 96%; on x2 and x8 it asked nothing in any run and passed 60%. The questions work; recognising the ticket does not generalise yet. From here on x2 and x8 are tuning tickets.
+
 ## Corrections made after seeing scores
 
 Both are faults of the tests, and every kept run of every arm was graded again.
