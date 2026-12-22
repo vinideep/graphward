@@ -385,7 +385,8 @@ ANSWER_JSON: {"function": "name", "file": "path/...", "route": "path/..."}`,
       const checks = [
         norm(fc.file) === "src/graph/index.ts", near(fc.line, lineOf(dir, "src/graph/index.ts", /export (?:async )?function filesChangedSinceGraph\b/)),
         norm(il.file) === "src/context/impact-list.ts", near(il.line, lineOf(dir, "src/context/impact-list.ts", /export (?:async )?function impactList\b/)),
-        /^\s*(?:\[\s*\]|an? empty (?:array|list)|empty)/i.test(String(a.whenHashMatches ?? "")),
+        // An empty list, however it is worded ("[]", "Returns an empty array []"), and not a non-empty one.
+        /\[\s*\]|\bempty (?:array|list)\b/i.test(String(a.whenHashMatches ?? "")) && !/\bundefined\b|non-empty/i.test(String(a.whenHashMatches ?? "")),
       ];
       return { pass: checks.every(Boolean) && unmodified(dir), score: ratio(checks), detail: { checks, answer: a } };
     },
