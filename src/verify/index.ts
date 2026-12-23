@@ -24,7 +24,7 @@ import { lstat, mkdir, readFile, writeFile, readdir, realpath, stat } from "node
 import path from "node:path";
 import { runProcess } from "../process/index.js";
 import { parseGitStatusPaths } from "./git-paths.js";
-import { resolveRuntimeInvocation } from "../runtime/invocation.js";
+import { quoteFileArguments, resolveRuntimeInvocation } from "../runtime/invocation.js";
 import { narrowableCommand, scriptTemplate, type NarrowableCommand } from "./test-commands.js";
 import { clearProgress, markRunning, passedChecks, savePassedCheck } from "./progress.js";
 export { runningVerification } from "./progress.js";
@@ -378,7 +378,8 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
   // the platform shell as an argument-array process so all subprocesses still
   // flow through the shared timeout/output/error contract.
   const shell = process.platform === "win32"
-    ? { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", command], windowsVerbatimArguments: true }
+    // With /s cmd.exe drops the first and the last quote: the outer pair, not the command's own.
+    ? { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${command}"`], windowsVerbatimArguments: true }
     : { command: "/bin/sh", args: ["-c", command] };
   const request = args ? { command: process.execPath, args } : shell;
   // A verification launched from inside a Node test process inherits NODE_TEST_CONTEXT, and a
@@ -536,7 +537,7 @@ async function narrowCommands(root: string, commands: string[], tests: string[],
   const found = await affectedTestCommand(root);
   const configured = found === undefined ? undefined : skipBuildWhenUnneeded(found, changed);
   const rootTest = commands.find(command => /^(?:npm test|npm run test|pnpm test|pnpm run test|yarn test|yarn run test)$/.test(command));
-  if (configured && rootTest) return { [rootTest]: configured.replace("{files}", () => tests.map(file => `'${file}'`).join(" ")) };
+  if (configured && rootTest) return { [rootTest]: configured.replace("{files}", () => quoteFileArguments(tests)) };
   const narrowable: Array<{ command: string; runner: NarrowableCommand }> = [];
   for (const command of commands) { const runner = await narrowableCommand(root, command); if (runner) narrowable.push({ command, runner }); }
   if (!narrowable.length) throw new Error(configured ? `required checks have no test command to narrow (${commands.join(", ") || "none"})` : "no affected-test command; set hooks.affectedTestCommand, e.g. \"npm run build && node --test {files}\"");
@@ -884,7 +885,7 @@ export async function verifyKnowledge(root: string): Promise<KnowledgeVerificati
         }
         if (!exists) {
           drift++;
-          details.push({ file: path.relative(root, f), reference: refPath, exists: false });
+          details.push({ file: path.relative(root, f).replace(/\\/g, "/"), reference: refPath, exists: false });
         }
       }
     } catch {

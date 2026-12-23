@@ -246,8 +246,8 @@ export async function runCceIndex(
     sourceHashes: await sourceHashes(workspace.manifestPath),
     indexedPath: toCanonicalPath(workspace.path),
     storagePath,
-    indexedPathRelative: path.relative(canonicalRoot, toCanonicalPath(workspace.path)),
-    storagePathRelative: path.relative(canonicalRoot, storagePath),
+    indexedPathRelative: path.relative(canonicalRoot, toCanonicalPath(workspace.path)).replace(/\\/g, "/"),
+    storagePathRelative: path.relative(canonicalRoot, storagePath).replace(/\\/g, "/"),
     storagePartition: partitionSlug(project),
   };
   await writeAtomic(path.join(root, CCE_RUN_PATH), manifest);
@@ -290,7 +290,7 @@ export async function startBackgroundCceIndex(root: string, invocation: { comman
   const logPath = path.join(canonicalRoot, CCE_BACKGROUND_LOG);
   const fd = openSync(logPath, "w");
   try {
-    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: canonicalRoot, detached: true, stdio: ["ignore", fd, fd], env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: canonicalRoot, detached: true, windowsHide: true, stdio: ["ignore", fd, fd], env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
     if (!child.pid) return { started: false, message: "CCE background indexing could not be started; native scoped retrieval remains active." };
     const job: CceBackgroundJob = { pid: child.pid, startedAt: new Date().toISOString(), logPath: CCE_BACKGROUND_LOG };
     await writeAtomic(path.join(canonicalRoot, CCE_BACKGROUND_PATH), job);

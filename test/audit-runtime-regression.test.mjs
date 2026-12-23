@@ -24,11 +24,14 @@ test('F33 finalized runtime identity rejects transitive implementation drift', a
 });
 
 test('F44 shell quoting transports hostile-looking path names literally', async () => {
-  const {quoteShellArgument} = await import('../dist/runtime/invocation.js');
+  const {quoteShellArgument,quoteFileArguments} = await import('../dist/runtime/invocation.js');
   const literal = "install $HOME $(printf expanded) `printf expanded` 'quoted' path";
   const command = ['printf','%s',literal].map(value=>quoteShellArgument(value,'darwin')).join(' ');
-  assert.equal(execFileSync('/bin/sh',['-c',command],{encoding:'utf8'}),literal);
+  if (process.platform !== 'win32') assert.equal(execFileSync('/bin/sh',['-c',command],{encoding:'utf8'}),literal);
   assert.throws(()=>quoteShellArgument('C:\\unsafe%PATH%','win32'),/unsupported/);
+  // cmd.exe has no single quotes: with them every test path was "not found" on Windows.
+  assert.equal(quoteFileArguments(['test/a b.test.js','test/c.test.js'],'win32'),'"test/a b.test.js" "test/c.test.js"');
+  assert.equal(quoteFileArguments(['test/a.test.js'],'linux'),"'test/a.test.js'");
 });
 
 test('F45 README candidate version matches package metadata without claiming publication', async () => {

@@ -120,7 +120,7 @@ export function startDaemon(env: NodeJS.ProcessEnv = process.env): void {
   try {
     // The host's per-hook project directory is sent with each request, never inherited.
     const { CLAUDE_PROJECT_DIR: _projectDir, ...rest } = env;
-    const child = spawn(process.execPath, [path.join(distRoot, "hooks/daemon.js"), socket], { detached: true, stdio: "ignore", env: rest, cwd: os.homedir() });
+    const child = spawn(process.execPath, [path.join(distRoot, "hooks/daemon.js"), socket], { detached: true, windowsHide: true, stdio: "ignore", env: rest, cwd: os.homedir() });
     child.on("error", () => {});
     child.unref();
   } catch { /* best effort: hooks keep running cold */ }

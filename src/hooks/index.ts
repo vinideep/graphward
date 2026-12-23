@@ -288,7 +288,7 @@ function canonicalTarget(file: string, depth = 0): string {
   for (;;) {
     try {
       if (lstatSync(current).isSymbolicLink()) return canonicalTarget(path.join(path.resolve(path.dirname(current), readlinkSync(current)), ...missing), depth + 1);
-      return path.join(realpathSync(current), ...missing);
+      return path.join(realpathSync.native(current), ...missing);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       const parent = path.dirname(current);
@@ -1046,13 +1046,27 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
   }
 }
 
+/**
+ * When a spec session was last saved, if that was at or after `at` (an ISO timestamp). The session's
+ * own time is compared, not the file's: Linux stamps files with a clock a few milliseconds behind,
+ * so a session saved right after the request looked older than it. The file's time only saves
+ * reading old sessions.
+ */
+async function savedSince(file: string, at: string): Promise<string | undefined> {
+  try {
+    if ((await stat(file)).mtimeMs < Date.parse(at) - 2_000) return undefined;
+    const { updatedAt } = JSON.parse(await readFile(file, "utf8")) as { updatedAt?: unknown };
+    return typeof updatedAt === "string" && updatedAt >= at ? updatedAt : undefined;
+  } catch { return undefined; /* not a session */ }
+}
+
 /** True when a spec session's decisions were written at or after `at` (an ISO timestamp). */
 async function specSessionSince(root: string, at: string): Promise<boolean> {
   const { SPEC_DIR } = await import("../spec/session.js");
   const { readdir } = await import("node:fs/promises");
   try {
     for (const slug of await readdir(path.join(root, SPEC_DIR))) {
-      try { if ((await stat(path.join(root, SPEC_DIR, slug, "decisions.json"))).mtime.toISOString() >= at) return true; } catch { /* not a session */ }
+      if (await savedSince(path.join(root, SPEC_DIR, slug, "decisions.json"), at)) return true;
     }
   } catch { /* no specs yet */ }
   return false;
@@ -1068,12 +1082,10 @@ async function specSessionState(root: string, at: string): Promise<{ session: im
   const { readdir } = await import("node:fs/promises");
   let slugs: string[];
   try { slugs = await readdir(path.join(root, SPEC_DIR)); } catch { return undefined; }
-  let latest: { slug: string; mtime: string } | undefined;
+  let latest: { slug: string; saved: string } | undefined;
   for (const slug of slugs) {
-    try {
-      const mtime = (await stat(path.join(root, SPEC_DIR, slug, "decisions.json"))).mtime.toISOString();
-      if (mtime >= at && (!latest || mtime > latest.mtime)) latest = { slug, mtime };
-    } catch { /* not a session */ }
+    const saved = await savedSince(path.join(root, SPEC_DIR, slug, "decisions.json"), at);
+    if (saved && (!latest || saved > latest.saved)) latest = { slug, saved };
   }
   if (!latest) return undefined;
   const session = await loadSession(root, latest.slug);
@@ -1676,7 +1688,7 @@ async function startEarlyVerify(root: string): Promise<void> {
   if (config.stopVerify !== "auto" || config.verifyScope !== "affected" || config.earlyVerify === "off" || !config.requireValidationOnStop) return;
   const verify = await import("../verify/index.js");
   const invocation = resolveRuntimeInvocation();
-  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: root, detached: true, stdio: "ignore", env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "early" } });
+  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: root, detached: true, windowsHide: true, stdio: "ignore", env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "early" } });
   child.on("error", () => {});
   child.unref();
 }
@@ -1781,7 +1793,7 @@ async function startWiderRun(root: string, required: string[], changed: string[]
   try {
     const invocation = resolveRuntimeInvocation();
     const child = spawn(invocation.command, [...invocation.args, "verify", root], {
-      cwd: root, detached: true, stdio: "ignore",
+      cwd: root, detached: true, windowsHide: true, stdio: "ignore",
       env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "background" },
     });
     child.on("error", () => {});

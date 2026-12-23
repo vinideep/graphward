@@ -16,14 +16,14 @@ async function server(t, reply) {
   return socket;
 }
 
-test('a worker reply becomes hits; the request carries the query and top_k', async t => {
+test('a worker reply becomes hits; the request carries the query and top_k', { skip: process.platform === 'win32' && 'the worker uses a Unix socket' }, async t => {
   let seen;
   const socket = await server(t, (c, request) => { seen = request; c.end(JSON.stringify({ hits: [{ path: 'workspace/src/a.ts', startLine: 3, endLine: 9, score: null }] }) + '\n'); });
   assert.deepEqual(await queryWorker(socket, 'find a', 40, 2000), [{ path: 'workspace/src/a.ts', startLine: 3, endLine: 9, score: null }]);
   assert.deepEqual(seen, { query: 'find a', top_k: 40 });
 });
 
-test('no worker, an error reply, garbage or a slow worker all fall back', async t => {
+test('no worker, an error reply, garbage or a slow worker all fall back', { skip: process.platform === 'win32' && 'the worker uses a Unix socket' }, async t => {
   assert.equal(await queryWorker(path.join(tmpdir(), 'gw-none.sock'), 'q', 5, 500), undefined);
   assert.equal(await queryWorker(await server(t, c => c.end('{"error":"boom"}\n')), 'q', 5, 1000), undefined);
   assert.equal(await queryWorker(await server(t, c => c.end('not json\n')), 'q', 5, 1000), undefined);

@@ -11,6 +11,7 @@ jobs:
   test:
     name: Test (${{ matrix.name }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45 # a hung test held the Windows job for 6 hours
     strategy:
       fail-fast: false
       matrix:

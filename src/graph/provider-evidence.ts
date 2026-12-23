@@ -102,12 +102,13 @@ async function normalizeSourcePath(root: string, providerWorkspace: string, inpu
   let candidate: string;
   if (path.isAbsolute(raw)) {
     const absNorm = normalizePathForComparison(raw);
+    const absolute = toCanonicalPath(raw).replace(/\\/g, "/");
     const wsNorm = normalizePathForComparison(providerWorkspace);
     const rootNorm = normalizePathForComparison(root);
     if (absNorm === wsNorm || absNorm.startsWith(`${wsNorm}/`)) {
-      candidate = absNorm.slice(wsNorm.length).replace(/^\//, "");
+      candidate = absolute.slice(wsNorm.length).replace(/^\//, "");
     } else if (absNorm === rootNorm || absNorm.startsWith(`${rootNorm}/`)) {
-      candidate = absNorm.slice(rootNorm.length).replace(/^\//, "");
+      candidate = absolute.slice(rootNorm.length).replace(/^\//, "");
     } else {
       return undefined;
     }

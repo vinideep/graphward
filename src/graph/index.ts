@@ -264,7 +264,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
   }
 
   return {
-    graphPath: path.relative(root, graphPath),
+    graphPath: path.relative(root, graphPath).replace(/\\/g, "/"),
     nodeCount: result.nodeCount,
     edgeCount: result.edgeCount,
     fileCount: result.fileCount,

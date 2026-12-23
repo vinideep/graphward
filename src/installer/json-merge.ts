@@ -39,7 +39,8 @@ function isObject(value: unknown): value is Json {
  */
 function isOurs(value: unknown): boolean {
   const text = JSON.stringify(value ?? "");
-  return text.includes(OWNERSHIP_MARKER) || /dist[\\/]cli[\\/]index\.js/.test(text) && /[\\"']hook[\\"']| hook /.test(text);
+  // The text is JSON, so one Windows separator is two backslashes in it.
+  return text.includes(OWNERSHIP_MARKER) || /dist[\\/]+cli[\\/]+index\.js/.test(text) && /[\\"']hook[\\"']| hook /.test(text);
 }
 
 /** True for an OBJECT KEY that is ours: our entry inside an `mcpServers` map. */

@@ -5,16 +5,23 @@ import path from "node:path";
 import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.js";
 import { FileHashCache } from "./file-hash-cache.js";
 
+/**
+ * The real path, also for a file that does not exist yet: its nearest existing directory decides.
+ * The native call matters on Windows, where only it expands short names (such as RUNNER~1).
+ */
 export function toCanonicalPath(p: string): string {
-  {
+  const resolved = path.resolve(p);
+  const missing: string[] = [];
+  for (let current = resolved; ; current = path.dirname(current)) {
     try {
-      if (existsSync(p)) {
-        const real = realpathSync.native ? realpathSync.native(p) : realpathSync(p);
-        return real.startsWith("\\\\?\\") ? real.slice(4) : real;
+      if (existsSync(current)) {
+        const real = realpathSync.native(current);
+        return path.join(real.startsWith("\\\\?\\") ? real.slice(4) : real, ...missing);
       }
-    } catch {}
+    } catch { return resolved; }
+    if (path.dirname(current) === current) return resolved;
+    missing.unshift(path.basename(current));
   }
-  return path.resolve(p);
 }
 
 export const PROVIDER_DIR = ".graphward/providers";

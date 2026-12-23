@@ -84,6 +84,11 @@ test('F16 isolated experiment measures exact dirty candidate including untracked
   const before = git(root, 'status', '--porcelain'); const result = await evaluate(root, { useWorktree: true });
   assert.equal(result.measuredValue, 50); assert.equal(git(root, 'status', '--porcelain'), before);
 });
+test('F16 isolated experiment keeps the candidate\'s own line endings when git would write others', async t => {
+  const root = await repo(t); git(root, 'config', 'core.autocrlf', 'true'); // the default of Git for Windows
+  await write(root, 'target.cjs', "module.exports=require('./new-input.cjs');\n"); await write(root, 'new-input.cjs', 'module.exports=50;\n');
+  assert.equal((await evaluate(root, { useWorktree: true })).measuredValue, 50);
+});
 test('F15 metrics or checks changing the frozen candidate preserve later bytes and index', async t => {
   for (const stage of ['metric', 'check']) {
     const root = await repo(t);
