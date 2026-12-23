@@ -1,8 +1,10 @@
 # Can a smaller model with GraphWard match Opus on hard work? (2026-12-23)
 
-**On short tickets, yes, after two fixes** (section 4): Haiku + GraphWard passes 95% of the checks, Opus on its own 75%, and Opus told to ask 91%. With a full specification there is no gap to close. Sections 1 and 2 are the state before the fixes, when GraphWard asked too rarely (77%).
+**On short tickets, yes.** On six tickets written by independent authors and never used to improve GraphWard (section 6), Haiku + GraphWard passes 95% of the hidden checks and Sonnet + GraphWard 93%. Opus on its own passes 87%, and Opus told to ask 96%. This meets the rule fixed before the runs.
 
-Most of these tickets were used to improve GraphWard, so read "What this does and does not show" before quoting a number.
+**The gain comes from asking.** The same small models told "Ask me whatever you need" pass 97% without GraphWard. GraphWard makes them ask without being told; it does not beat being told. With a full specification there is no gap to close (section 1).
+
+Sections 1 to 4 are the history on the first set of tickets, most of which were used to improve GraphWard.
 
 Eight hard tasks (four logic, four cross-file) on a small backend written for this benchmark, graded by hidden tests. Models: Haiku 5.5, Sonnet 5.5 and Opus 5.5 at low effort. Everything ran in Claude Code 2.1.330.
 
@@ -70,7 +72,47 @@ What this does and does not show:
 - **When to ask is shown without a model only.** x2 and x8 were used to widen the recognition, so their new runs are not held out for that. On 48 other short requests (`benchmark/triage/tickets.mjs`), 22 of 24 wide ones are recognised, 9 before; in the half set aside 10 of 12, 5 before. The same author wrote them.
 - **Being level with "told to ask" is the claim, not beating it.** 95% against 90% and 91% is within chance for this many runs.
 - **It costs the user time:** about 12 questions per ticket, twice as many as Opus asks.
-- Sonnet and Opus with the new version were not run.
+- Sonnet with the new version is in section 5. Opus with GraphWard was not run.
+
+## 5. Fewer questions (commit d95fb08, frozen from here on)
+
+Of 100 questions Haiku asked on x1, x2, x3 and x8, 47 brought no new rule. GraphWard now states defaults instead of asking about them, and asks one question per topic. Same four tickets, all used for tuning:
+
+| Haiku + GraphWard | Runs | Questions per ticket | Useful | Checks passed |
+|---|---|---|---|---|
+| Before | 8 | 12.5 | 53% | 95% |
+| Now | 4 | 7.5 | 80% | 96% |
+
+Sonnet on the six tickets of section 2, 1 run each:
+
+| Sonnet | Checks passed | Solved completely | Questions | Agent cost |
+|---|---|---|---|---|
+| Plain | 75% | 1/6 | 0 | $0.214 |
+| + GraphWard before | 75% | 1/6 | 0.7 | $0.230 |
+| **+ GraphWard now** | **97%** | 4/6 | 5.8 | $0.325 |
+| Told to ask | 91% | 3/6 | 4.2 | $0.312 |
+
+## 6. Six tickets by independent authors
+
+Separate Claude sessions (two Opus 5.5, one Sonnet 5.5) wrote the tickets, rules, hidden tests, reference and wrong solutions from `independent/PROMPT.md`. They knew nothing of GraphWard or of the other tickets. **The authors are models, not people.** Tickets, tests and the pass rule were committed before any run, and none was changed afterwards. GraphWard was frozen at d95fb08.
+
+| 6 new tickets | Runs | Checks passed | Solved completely | Questions | Rules drawn out | Agent cost |
+|---|---|---|---|---|---|---|
+| Haiku, plain | 12 | 70% | 1/12 | 0.2 | 3% | $0.017 |
+| **Haiku + GraphWard** | 12 | **95%** | 7/12 | 5.1 | 74% | $0.039 |
+| Haiku, told to ask | 12 | 97% | 6/12 | 6.3 | 80% | $0.027 |
+| Sonnet, plain | 6 | 82% | 0/6 | 0.5 | 6% | $0.268 |
+| **Sonnet + GraphWard** | 6 | **93%** | 3/6 | 3.3 | 72% | $0.238 |
+| Sonnet, told to ask | 6 | 97% | 3/6 | 4.3 | 73% | $0.236 |
+| Opus (low effort), plain | 6 | 87% | 0/6 | 0.8 | 12% | $0.372 |
+| Opus (low effort), told to ask | 6 | 96% | 4/6 | 5.8 | 81% | $0.404 |
+
+The rule was: at least plain Opus's share, and no more than 5 points below Opus told to ask. Both models meet it.
+
+- **One ticket was missed.** GraphWard took `job_retries` for a bug fix, because it opens with a complaint ("just die on the first hiccup"), and asked nothing in all three runs (0.88, 0.69, 0.69). On the five tickets it recognised, Haiku and Sonnet both pass 98%, Opus told to ask 97%.
+- **Three topics are close to earlier tickets** (`filter_ops`, `job_retries`, `seat_change_proration`). On the three new topics Haiku + GraphWard passes 99%, Sonnet + GraphWard 98%, plain Opus 91%, Opus told to ask 100%; on the close ones 90%, 88%, 84% and 93%.
+- **22 runs were repeated.** The computer slept during the runs on `filter_ops` and `top_customers`: no model answered, and the untouched project was graded. Those records were set aside and the same jobs run again with the same build. The runner now marks such a run invalid.
+- One plain Sonnet run on `job_retries` took 40 minutes because of the same sleep. Its work was finished, so it is kept.
 
 ## Corrections made after seeing scores
 
@@ -84,7 +126,8 @@ Both are faults of the tests, and every kept run of every arm was graded again.
 - 1 or 2 runs per cell. Differences below about 10 points should not be quoted.
 - Opus ran at low effort; its plain score at normal effort may be higher.
 - The project is small (about 30 files), so finding code in a large codebase was not tested.
-- The tickets, tests and simulated user's rules have one author, who also works on GraphWard.
+- The tickets, tests and rules of sections 1 to 5 have one author, who also works on GraphWard. Those of section 6 have model authors; none was written by a person who had the need.
+- The user is simulated by a model that knows the rules and answers at once. Real users answer less completely.
 - x2, x4, x6 and x8 are held out: their transcripts were not read. Only their failed check names, returned values and question counts were.
 
 ## Running it
@@ -95,4 +138,5 @@ AB_GIT_SOURCE=<a git copy of project/> node benchmark/ab-2026-11/run.mjs prepare
 AB_TASKS_FILE=benchmark/hard-2026-12/tasks.mjs AB_ARMS=baseline,graphward AB_MODEL=claude-haiku-5-5 node benchmark/ab-2026-11/matrix.mjs $S 2
 SPEC_SCENARIOS_FILE=benchmark/hard-2026-12/scenarios.mjs AB_MODEL=claude-haiku-5-5 node benchmark/spec-2026-12/run.mjs one $S graphward x3_proration 1
 node benchmark/hard-2026-12/summarize-tickets.mjs haiku=$S
+node benchmark/hard-2026-12/independent.mjs    # the graders of section 6; use it as SPEC_SCENARIOS_FILE, and TICKETS=independent.mjs to summarize
 ```
