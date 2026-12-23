@@ -321,3 +321,15 @@ test('a ticket that gives named code a wide new ability without its rules gets a
   assert.equal(route('Let importOrders take mappings: [{ from, to }] again, it crashes since 2.1.'), 'direct fix');
   assert.equal(route('Does compileFilter support IN, LIKE and BETWEEN?'), 'answer');
 });
+
+test('a small request that states its result is built without questions; a new message is not', () => {
+  const free = { gateOff: true, autoApproveAll: true, autoApproveConcrete: true };
+  const route = prompt => triageRequest(prompt, [], free).lane;
+  assert.equal(route('getProfile should return { id, name, email } instead of only the id.'), 'direct');
+  assert.equal(route('Add `--quiet` to the build command; it hides everything except errors.'), 'direct');
+  assert.equal(route('Add a `--number-nonblank` option to `show`. Expected behavior: - Lines with spaces count. - Empty lines get no number. - It wins over `-n`.'), 'direct');
+  // The text of a warning, a whole command and an open wish still need the user.
+  assert.equal(route('`gw context` should warn when it does not use the --budget I gave. It quietly uses 2000 instead.'), 'spec');
+  assert.equal(route("Add a `gw config check` command that tells me what's wrong with my settings."), 'spec');
+  assert.equal(route('We need a way to export claims.'), 'spec');
+});

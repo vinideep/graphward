@@ -234,6 +234,23 @@ function statedRules(text: string): number {
 /** Fewer than one stated rule for every two new things: whoever builds it has to guess the rest. */
 const leavesRulesOpen = (text: string, atLeast: number) => statedRules(text) * 2 < Math.max(breadth(text), atLeast);
 
+/**
+ * A small request that says what should come out, so a question would only repeat it:
+ * - its rules are a list introduced as such ("Expected behaviour: - empty lines get no number …");
+ * - it states the new result against today's or against a case: "`toCsv` must quote … when …",
+ *   "getProfile should return { id, name } instead of the id";
+ * - it adds one flag and says what the flag does and what it leaves alone ("hides everything except errors").
+ * Wide requests and vague goals never count, nor does a new message: its wording is what has to be asked.
+ */
+function saysTheResult(text: string): boolean {
+  if (wideWithoutRules(text) || (text.match(VAGUE_TERMS) ?? []).length) return false;
+  if (statedRules(text) === Infinity && /`[^`\n]+`/.test(text) && /\b(?:expected(?: behaviou?r| results?)?|as follows|rules?|should|must)\s*:/i.test(text)) return true;
+  if (text.length > 400) return false; // a report with a request somewhere in it
+  const result = new RegExp(`${CODE_NAME}(?:\\s+(?:in|from|of)\\s+\\S+)?\\s+(?:should|must|has to|needs to)\\s+(?!be able|(?:also |then )?(?:warn|tell|notify|show|print|say|report|display|explain|log|ask|mention)\\b)[a-z]+\\b[^.?!\\n]*\\b(?:instead of|rather than|when|if|unless|except|only)\\b`).test(text);
+  const flag = /^(?:please\s+)?add\s+(?:an?\s+|the\s+)?`?--?[\w-]+`?[^\n]*\b(?:except|unless|only when|instead of|default(?:s|ing)? to)\b/i.test(text);
+  return result || flag;
+}
+
 /** Says that something is to change: an instruction at the start of a sentence, or a need. */
 const WANTS_CHANGE = /(?:^|[.!?:;]\s+|\n\s*)(?:please\s+)?(?:add|allow|bring|build|change|create|enable|extend|give|implement|introduce|let|make|provide|replace|support|teach|turn)\b(?![.(]\w)|\b(?<!\byou )(?:should|must|has to|have to|needs?(?: to)?|(?:we|i|they|users|customers)(?:'d| would)? (?:want|like|need)(?! to (?:use|know|understand|ask)\b))\b/i;
 /** Work whose result is known although it lists many things: renames, moves, removals, version bumps, tests, documentation. */
@@ -430,6 +447,9 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   // "Update the version in package.json to 2.0.0": a named file and the value it should end up with (settledValue).
   // A wish ("it would be good to warn me when…") says what the user wants, not how it behaves; the
   // file it names is where the change goes. Only a settled value makes it a plain change.
+  if (kind === "feature" && options.gateOff && signals.namedChange !== "open" && saysTheResult(text)) {
+    return { ...base, lane: "direct", kind, reasons: ["small feature whose result the request states"], concrete: true, approvesAnyScope: true, ...ungated };
+  }
   if (kind === "feature" && (((!concrete || wishSurface) && !settledValue) || openSurface) && options.gateOff) {
     reasons.push(openSurface && concrete ? "new command or surface whose behaviour the request does not describe" : "new feature that the request does not fully specify");
     return { ...base, lane: "spec", kind, reasons, concrete };
