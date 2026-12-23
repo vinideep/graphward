@@ -195,14 +195,26 @@ const EXTENDS = /(?:^|[.!?:]\s+|\n\s*)(?:please\s+)?extend\s/i;
 /** Balanced-enough `{ … }` groups: the structured inputs people type into tickets. */
 const SHAPE = /\{[^{}\n]*\}/g;
 
+/** "`retries`, a `backoffMs` and `onGiveUp`": names in code marks, as a list. */
+const NAMED_LIST = /(?:(?:an? |the |optional |new )*`[A-Za-z_][\w.]*`(?:(?:,? (?:and|or)|,)\s+)?)+/.source;
+// The bare verb asks for it ("let a job take `retries`"); "takes", "reports" tell what happens today,
+// and "doesn't accept" what goes wrong.
+const ASKS_FOR_INPUTS = new RegExp(`(?<!n[o']t |never )\\b(?:take|taking|accept|support|carry|needs?|add|introduce)\\s+(${NAMED_LIST})`, "gi");
+const ASKS_FOR_OUTPUTS = new RegExp(`(?<!n[o']t |never )\\b(?:return|report|expose|provide|give back)\\s+(${NAMED_LIST})`, "gi");
+
+/** The names a request asks for outside braces: "take `a` and `b`" is `{ a, b }` in words. */
+function askedNames(text: string, asks: RegExp): string[] {
+  return [...new Set([...text.matchAll(asks)].flatMap(match => match[1].match(/`[^`]+`/g) ?? []))].map(name => name.slice(1, -1));
+}
+
 /** The request without code: signatures, shapes, paths and inline code name things; they state no rules. */
 function prose(text: string): string {
   return text.replace(/`[^`\n]*`/g, " ").replace(SHAPE, " ").replace(/\b[\w.]+\([^()\n]*\)/g, " ").replace(/[\w-]+(?:\/[\w.-]+)+/g, " ");
 }
 
 /**
- * How many new things the request names: fields of structured inputs, functions with a signature and
- * the items of its longest list ("priorities, retries and cancelling"). The verb does not matter:
+ * How many new things the request names: fields of structured inputs, inputs and outputs asked for by
+ * name, functions with a signature and the items of its longest list ("priorities, retries and cancelling"). The verb does not matter:
  * tickets ask in too many ways ("needs", "has to", "Teach", "Turn X into") to list them.
  */
 function breadth(text: string): number {
@@ -216,7 +228,7 @@ function breadth(text: string): number {
   });
   // The longest list only: long reports are full of small ones that have nothing to do with the request.
   // Several structured inputs ("depot { id }, customer { id, window }") are several kinds of thing.
-  return new Set([...fields, ...functions]).size + Math.max(0, shapes.length - 1) + Math.max(0, ...listed);
+  return new Set([...fields, ...functions, ...askedNames(text, ASKS_FOR_INPUTS), ...askedNames(text, ASKS_FOR_OUTPUTS)]).size + Math.max(0, shapes.length - 1) + Math.max(0, ...listed);
 }
 
 /** How many rules the request states: a bullet list, or conditions, limits, numbers and quoted output in its prose. */
@@ -257,6 +269,15 @@ const WANTS_CHANGE = /(?:^|[.!?:;]\s+|\n\s*)(?:please\s+)?(?:add|allow|bring|bui
 const KNOWN_RESULT = /^(?:please\s+)?(?:rename|refactor|restructure|reorganize|move|extract|write|document|update|fix|explain|describe|review|test|remove|drop|delete|deprecate|bump|upgrade|downgrade|pin|unpin)\b/i;
 const WIDE = 4;
 
+/**
+ * Asks for two or more new inputs without their rules. Tickets often open with what goes wrong today
+ * ("our jobs die on the first hiccup, … let a job take `retries` and `backoffMs`"): the complaint is the
+ * reason, not a defect to repair.
+ */
+function newInputsWithoutRules(text: string): boolean {
+  return askedNames(text, ASKS_FOR_INPUTS).length >= 2 && !KNOWN_RESULT.test(text) && !STRONG_DEFECT.test(text.replace(SHAPE, " ")) && !/\?\s*$/.test(text) && leavesRulesOpen(text, 3);
+}
+
 /** Wide new work without its rules, however it is worded. */
 function wideWithoutRules(text: string): boolean {
   // Words like "error" or "instead of" are in tickets as well as in bug reports; only a structured input
@@ -289,7 +310,7 @@ export function requestSignals(prompt: string): RequestSignals {
   // A named change is open already when it extends something as a whole or takes a structured input or a
   // list; without a known verb the request has to name more before it counts as wide.
   const namedChange = asksHowOrWhy ? undefined
-    : wideWithoutRules(text) ? "open"
+    : wideWithoutRules(text) || newInputsWithoutRules(text) ? "open"
     : NAMED_CHANGE.test(text) ? ((EXTENDS.test(text) || breadth(text) >= 2) && leavesRulesOpen(text, 3) ? "open" : "settled")
     : undefined;
   const capability = Boolean(namedChange) || !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));

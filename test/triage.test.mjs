@@ -333,3 +333,15 @@ test('a small request that states its result is built without questions; a new m
   assert.equal(route("Add a `gw config check` command that tells me what's wrong with my settings."), 'spec');
   assert.equal(route('We need a way to export claims.'), 'spec');
 });
+
+test('a ticket that opens with a complaint and asks for new inputs is new work; a bug report that names inputs is not', () => {
+  const free = { gateOff: true, autoApproveAll: true, autoApproveConcrete: true };
+  const route = prompt => { const triage = triageRequest(prompt, [], free); return `${triage.lane} ${triage.kind}`; };
+  assert.equal(route('our jobs just die on the first hiccup so the queue needs retries. in src/queue.js let a job take `retries` and `backoffMs`.'), 'spec feature');
+  assert.equal(route('The dashboard hangs while big reports load, so buildReport needs `onProgress`, `signal` and `chunkSize`.'), 'spec feature');
+  // The same names in a sentence about today's behaviour.
+  assert.equal(route('importRows accepts `delimiter` and `quote` but silently uses a comma anyway. It should use what it is given.'), 'direct fix');
+  assert.equal(route("saveNote doesn't accept `tags` and `author` any more since the last update, it fails with an error."), 'direct fix');
+  // One new input with its value is small enough to build.
+  assert.equal(route('Let `retry` take `max`, default 3.'), 'direct feature');
+});
