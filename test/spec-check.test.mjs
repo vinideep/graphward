@@ -43,10 +43,11 @@ test('grounding: blast radius, untested code and a term that names two things, a
   const grounding = await groundRequest(root, 'Change how render works for orders', ['src/store.ts', 'src/ui.ts', 'test/api.test.mjs']);
   assert.deepEqual(grounding.files.map(file => file.path), ['src/store.ts', 'src/ui.ts'], 'tests are not candidates');
   assert.deepEqual(grounding.files[0], { path: 'src/store.ts', importers: ['src/api.ts'], tests: ['test/api.test.mjs'] });
-  assert.match(grounding.facts[0].answer, /Imported by src\/api\.ts; covered by test\/api\.test\.mjs/);
+  assert.match(grounding.facts[0].answer, /Imported by src\/api\.ts: they keep today's behaviour.*; covered by test\/api\.test\.mjs/);
   const questions = grounding.suggested.map(question => question.question);
-  assert.ok(questions.some(question => /May code that uses src\/store\.ts see a change/.test(question)), questions.join('\n'));
-  assert.ok(questions.some(question => /No test covers src\/ui\.ts/.test(question)));
+  // Whether callers may see a change and whether to add tests are stated, not asked.
+  assert.ok(!questions.some(question => /see a change|add tests/.test(question)), questions.join('\n'));
+  assert.match(grounding.facts[1].answer, /no test covers it, so add tests with the change/);
   const term = grounding.suggested.find(question => question.category === 'terminology');
   assert.ok(term, 'render is exported from two files');
   assert.match(term.question, /"render" names 2 different things/);

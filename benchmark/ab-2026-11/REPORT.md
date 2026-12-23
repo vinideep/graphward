@@ -592,6 +592,26 @@ Medians, 3 runs per cell (2 for Opus, low effort). Every run passed.
 - A third agent (Haiku, 138 s) chased `the early run waits for quiet`, a real race in this repository's tests: 8 of 8 failures on this snapshot under load, 0 of 8 since the fix.
 - **Harness fix.** The first attempt was thrown out: GraphWard's background tests outlived the run, slowed the job next to it, and made the h1 grader report a failure. The harness now ends them once the run's time is measured.
 
+## Round 20 (2026-12-22): the note for a change to every caller
+
+In round 19 all three Haiku runs of the signature change searched again for lines they had been given, opened the definition because the note showed one line of it, and spent 2–4 turns finding out how to build and which tests to run. The note now has the whole definition, says every source file was searched when the message was sent, and gives the command that builds and runs the tests that use the symbol. The first edit no longer brings a second note about the same files.
+
+Medians, 3 runs per cell, every run passed. Only GraphWard's arm was run again, on round 19's snapshot; the plain column is round 19's.
+
+| Model | Task | Tokens: plain | GraphWard, round 19 | GraphWard now | Wall: plain | Round 19 | Now |
+|---|---|---|---|---|---|---|---|
+| Haiku | rename | 643k | 621k | **190k** | 402 s | 138 s | **70 s** |
+| Haiku | signature change | 218k | 258k | **217k** | 325 s | 99 s | **53 s** |
+| Sonnet | rename | 171k | 102k | **67k** | 79 s | 53 s | 62 s |
+| Sonnet | signature change | 377k | 98k | **66k** | 317 s | 41 s | 42 s |
+
+- **Haiku's signature change is no longer worse than plain in tokens** (level, 18% more before), so all four rows meet the goal rule: 30% less of one, nothing more than 10% worse.
+- **Sonnet now needs one tool call:** edit, build and test in a single command, 2 turns in all 6 runs.
+- **Haiku still searches once itself** ("the note was captured earlier") and type-checks a second time after the build. More wording in the note is unlikely to change that.
+- **Sonnet's rename took 9 s longer than in round 19.** Not looked into.
+- The plain agent's times vary widely because it sometimes runs the whole suite. Compare the two GraphWard columns first.
+- Not run on Opus, and still this project's own repository.
+
 ## Suite F (2026-12-22): against Serena
 
 serena-agent 2.1.0, set up as its guide says for Claude Code (`--context claude-code`, project indexed first, about 9 s, not counted). Sonnet, 16 tasks, 2 runs per cell, all arms in one matrix on one machine. Means per task, summed over the 16 tasks:

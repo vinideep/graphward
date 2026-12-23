@@ -226,6 +226,8 @@ export function claudeCodeHookSettings(): string {
 }
 /** Hosts whose rendered Stop hook timeout leaves room for in-hook affected verification. */
 const IN_HOOK_VERIFY_HOSTS: ReadonlySet<HookHost> = new Set(["claude-code", "antigravity", "antigravity-cli"]);
+/** Stop runs the affected tests itself on this host, with this configuration. */
+const verifiesAtStop = (config: HookConfig, host: HookHost) => config.requireValidationOnStop && config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host);
 /** Rendered Claude Code and Antigravity Stop hook timeout; the in-hook verification budget stays below it. */
 export const STOP_HOOK_TIMEOUT_SECONDS = 300;
 const DEFAULT_STOP_VERIFY_MS = 60_000;
@@ -1130,6 +1132,7 @@ async function specReply(root: string, input: HookInput, text: string): Promise<
 async function startSessionForAsk(root: string, request: string, asked: unknown): Promise<string | undefined> {
   const spec = await import("../spec/session.js");
   const { groundRequest, contractQuestions } = await import("../spec/grounding.js");
+  const { RULE_QUESTIONS } = await import("../spec/ask.js");
   const session = await spec.startSession(root, request);
   const resumed = session.nodes.length > 0; // the same request was started before: hand over its next round
   const own = (Array.isArray(asked) ? asked : []).flatMap((item): import("../spec/session.js").CandidateQuestion[] => {
@@ -1153,9 +1156,7 @@ async function startSessionForAsk(root: string, request: string, asked: unknown)
     const { searchCodeContext } = await import("../providers/cce.js");
     const search = searchCodeContext(root, request, [], { topK: 8 }).then(result => result.chunks.map(chunk => chunk.path));
     files = await Promise.race([search, new Promise<string[]>(resolve => setTimeout(() => resolve([]), 8_000).unref())]);
-    // Without the agent's exploration the files are retrieval's guess, so their "may callers see a
-    // change" questions are mostly noise here; tests and glossary conflicts still apply.
-    suggested = (await groundRequest(root, request, files)).suggested.filter(question => !/^May code that uses /.test(question.question));
+    suggested = (await groundRequest(root, request, files)).suggested;
   } catch { /* no index: contract questions below still apply */ }
   // The contract questions come first: the graph's "may callers see a change" questions are about
   // files retrieval guessed at, and four of them filled the whole first round in a trial run.
@@ -1173,6 +1174,7 @@ async function startSessionForAsk(root: string, request: string, asked: unknown)
       ? `GraphWard resumed spec session "${session.slug}" for this request and added your questions. Ask this round instead, in one AskUserQuestion call, as given:`
       : `GraphWard started spec session "${session.slug}" for this request, with your questions and the ones the code raises. Ask this round instead, in one AskUserQuestion call, as given:`,
     round,
+    `That round is only the start: together with its answers, add the rules this request leaves open and ask those next. ${RULE_QUESTIONS}`,
     `Then record what the user chose with spec_session (action "answer", slug "${session.slug}"), add follow-ups and skip what does not apply in the same call, and call "next" until readyToConfirm. Never answer for the user.`,
   ].join("\n");
 }
@@ -1390,9 +1392,15 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   const waiting = input.source === "resume" ? (await readState(root, input)).specTurn : undefined;
   await writeState(root, input, { changedFiles: [], validationCommands: [], ...(waiting ? { specTurn: waiting } : {}) }).catch(() => {});
 
+  // A handoff the user loaded (`graphward handoff load`): the next agent starts from it.
+  const handoff = existsSync(path.join(root, ".graphward/flight/received-handoff.json"))
+    ? await import("../flight/portable.js").then(module => module.receivedHandoffNote(root)).catch(() => undefined)
+    : undefined;
+
   // The stale-document summary cost ~300 ms and several hundred tokens per session, and agents
   // were told to re-verify docs they never needed. It is shown only in strict mode now.
   if (!config.blockStaleEdits) {
+    if (handoff) return context(handoff);
     if (existsSync(path.join(root, ".graphward/knowledge-base"))) return ALLOW;
     // Shown to the user, once a day per project, and never put in the agent's context: agents
     // never acted on it (a short session cannot run the initializer), and as context it cost ~40
@@ -1406,7 +1414,7 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   if (report.scores.length === 0) {
     // No intelligence initialized — nudge, but never block.
     return context(
-      "GraphWard: no persisted intelligence found. Run `initialize-graphward` to document this codebase so future work reuses it instead of re-exploring.",
+      ["GraphWard: no persisted intelligence found. Run `initialize-graphward` to document this codebase so future work reuses it instead of re-exploring.", handoff].filter(Boolean).join("\n"),
     );
   }
 
@@ -1425,6 +1433,7 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
   } else {
     lines.push("All checkable intelligence is fresh — prefer it over re-reading source.");
   }
+  if (handoff) lines.push(handoff);
   return context(lines.join("\n"));
 }
 
@@ -1721,7 +1730,7 @@ async function noteSubagentTask(root: string, input: HookInput): Promise<void> {
  * stronger models hand them more of the work. The task text comes from the Task/Agent call that
  * started it: the oldest pending one of the same agent type, else the oldest pending one.
  */
-async function onSubagentStart(root: string, input: HookInput, config: HookConfig): Promise<HookDecision> {
+async function onSubagentStart(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
   if (config.promptContext !== "auto" || config.subagentContext === "off") return ALLOW;
   const state = await readState(root, input);
   const pending = state.subagentTasks ?? [];
@@ -1730,12 +1739,12 @@ async function onSubagentStart(root: string, input: HookInput, config: HookConfi
   const index = Math.max(0, pending.findIndex(task => type !== undefined && task.type === type));
   const [task] = pending.splice(index, 1);
   await writeState(root, input, { ...state, subagentTasks: pending }).catch(() => {});
-  const pack = await promptContextFor(root, task.prompt, config);
+  const pack = await promptContextFor(root, task.prompt, config, host);
   return pack ? context(pack.text.replace(/^GraphWard context for this request/, "GraphWard context for your task")) : ALLOW;
 }
 
 /** Context pack for a prompt, or undefined when not wanted, empty, failing or too slow. Never throws. */
-async function promptContextFor(root: string, prompt: string, config: HookConfig): Promise<import("../context/prompt-context.js").PromptContext | undefined> {
+async function promptContextFor(root: string, prompt: string, config: HookConfig, host: HookHost): Promise<import("../context/prompt-context.js").PromptContext | undefined> {
   try {
     const { buildPromptContext, wantsPromptContext } = await import("../context/prompt-context.js");
     if (!wantsPromptContext(prompt)) return undefined;
@@ -1744,7 +1753,7 @@ async function promptContextFor(root: string, prompt: string, config: HookConfig
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => { controller.abort(); resolve(undefined); }, limit); });
-    const pack = await Promise.race([buildPromptContext(root, prompt, { budgetTokens: typeof config.promptContextTokens === "number" ? config.promptContextTokens : 1200, signal: controller.signal }), timeout]);
+    const pack = await Promise.race([buildPromptContext(root, prompt, { budgetTokens: typeof config.promptContextTokens === "number" ? config.promptContextTokens : 1200, signal: controller.signal, verifiesAtStop: verifiesAtStop(config, host) }), timeout]);
     if (timer) clearTimeout(timer);
     return pack;
   } catch { return undefined; }
@@ -1967,7 +1976,7 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   let autoNote: string | undefined;
   // Only hosts whose rendered Stop timeout exceeds the in-hook budget. On Antigravity this matters
   // most: it moves a long `gw verify` to the background and the agent polls it on every turn.
-  if (config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host)) {
+  if (verifiesAtStop(config, host)) {
     // The agent already ran these tests on these bytes and the host saw them pass.
     const own = await observedRunCovers(root, state, candidates, config).catch(() => ({ covers: false, passed: [] as string[] }));
     if (own.covers) return ALLOW;
@@ -2120,7 +2129,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           trivialRequest = triageRequest(rawPrompt, []).trivial;
         }
         // An answer needs no code search; a question the user asks back ("which files import it?") does.
-        const pack = config.promptContext === "auto" && promptText && !trivialRequest && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config) : undefined;
+        const pack = config.promptContext === "auto" && promptText && !trivialRequest && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config, host) : undefined;
         let guidance: string | undefined = reply;
         let packText = pack?.text;
         if (config.promptTriage === "auto" && promptText && !observed.confirmed && !reply) {
@@ -2164,6 +2173,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         }
         const backgroundFailure = await unreportedBackgroundFailure(root, []).catch(() => undefined);
         const note = [backgroundFailure, confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
+        if (packText && pack?.covered) await import("./edit-context.js").then(module => module.skipEditContext(root, pack.covered!, sessionId(input))).catch(() => {});
         decision = note ? context(note) : ALLOW; break;
       }
       case "pre-tool-use": {
@@ -2181,7 +2191,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         if ((input.tool_name === "Task" || input.tool_name === "Agent") && typeof input.tool_input?.prompt === "string") await noteSubagentTask(root, input).catch(() => {});
         decision = await onPreToolUse(root, input, config, host); break;
       }
-      case "subagent-start": decision = await onSubagentStart(root, input, config); break;
+      case "subagent-start": decision = await onSubagentStart(root, input, config, host); break;
       case "post-tool-use": {
         if (input.tool_name === 'AskUserQuestion') await noteSpecTurn(root, input, "asked").catch(() => {});
         if (input.tool_name === 'AskUserQuestion' && host === 'claude-code') {

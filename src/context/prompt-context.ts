@@ -3,7 +3,7 @@ import path from "node:path";
 import { nativeScopedSearch, searchCodeContext } from "../providers/cce.js";
 import { requestIntent } from "../routing/catalog.js";
 import { personalisedRank } from "./graph-rank.js";
-import { impactLines, impactList, isCallerChange, isImpactQuestion, NAMED_PATH, NAMED_SYMBOL, useSiteLines, useSites } from "./impact-list.js";
+import { definitionTexts, impactLines, impactList, isCallerChange, isImpactQuestion, NAMED_PATH, NAMED_SYMBOL, useSiteLines, useSites, type ImpactList, type UseSite } from "./impact-list.js";
 
 /**
  * Compact, budgeted context for a prompt (hooks.promptContext = "auto"). The benchmark showed
@@ -12,7 +12,9 @@ import { impactLines, impactList, isCallerChange, isImpactQuestion, NAMED_PATH, 
  * declaration line, plus the tests and direct importers the graph links to those files. It never
  * includes whole spans: pointers cost ~15 tokens each and let the agent open exactly what matters.
  */
-export interface PromptContext { text: string; tokens: number; files: string[]; pointers: Array<{ path: string; line: number; signature: string }>; provider: string; elapsedMs: number }
+export interface PromptContext { text: string; tokens: number; files: string[]; pointers: Array<{ path: string; line: number; signature: string }>; provider: string; elapsedMs: number;
+  /** Files this pack already says everything about: every use, the definition and the tests to run. */
+  covered?: string[] }
 
 const DECLARATION = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class|interface|type|enum|const|let|var|def|fn|func)\s+[A-Za-z_$][\w$]*/;
 const TEST_PATH = /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/;
@@ -143,7 +145,23 @@ function rankCandidates(candidates: Span[], pinned: Span[], graph: GraphFile | u
   return order;
 }
 
-export async function buildPromptContext(root: string, prompt: string, options: { budgetTokens?: number; topK?: number; signal?: AbortSignal; cceDeadlineMs?: number; nativeOnly?: boolean } = {}): Promise<PromptContext | undefined> {
+/** Named in the check command; the rest run when the agent finishes. */
+const MAX_CHECK_TESTS = 6;
+
+/** The command that builds and runs the tests that use the symbol, those with the most uses first. */
+async function checkLine(root: string, list: ImpactList, sites: UseSite[], verifiesAtStop: boolean): Promise<string | undefined> {
+  const uses = new Map<string, number>();
+  const tests = new Set(list.users.filter(user => user.test).map(user => user.path));
+  for (const site of sites) if (tests.has(site.path)) uses.set(site.path, (uses.get(site.path) ?? 0) + 1);
+  // A helper under tests/ is not itself a test.
+  const runnable = [...uses].filter(([file]) => /(?:\.test\.|\.spec\.|_test\.[a-z]+$|(?:^|\/)test_[^/]+$)/.test(file)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([file]) => file);
+  if (!runnable.length) return undefined;
+  const { commandForTests } = await import("../verify/index.js");
+  const command = await commandForTests(root, runnable.slice(0, MAX_CHECK_TESTS), [...new Set(sites.map(site => site.path))]).catch(() => undefined);
+  return command ? `To check the change, run \`${command}\`: the ${runnable.length > MAX_CHECK_TESTS ? `${MAX_CHECK_TESTS} test files that use it most` : "tests that use it"}.${verifiesAtStop ? " GraphWard runs the other affected tests when you finish, so they need no run of yours." : ""}` : undefined;
+}
+
+export async function buildPromptContext(root: string, prompt: string, options: { budgetTokens?: number; topK?: number; signal?: AbortSignal; cceDeadlineMs?: number; nativeOnly?: boolean; /** GraphWard runs the affected tests at the end of the turn. */ verifiesAtStop?: boolean } = {}): Promise<PromptContext | undefined> {
   const started = Date.now();
   const budget = Math.max(200, options.budgetTokens ?? 1200);
   const cceController = new AbortController();
@@ -165,11 +183,17 @@ export async function buildPromptContext(root: string, prompt: string, options: 
         clearTimeout(deadline); options.signal?.removeEventListener("abort", forward);
         const words = [...new Set((query.toLowerCase().match(/[a-z][a-z0-9_]{3,}/g) ?? []).map(word => word.slice(0, 6)))];
         const lines = ["GraphWard context for this request (the dependency graph, checked against current files):"];
-        for (const span of pinnedForImpact) lines.push(`- ${span.path}:${span.startLine}-${span.endLine} — ${signature(span.content, words)} (named in the request)`);
-        lines.push(...sites ? useSiteLines(impact, sites) : impactLines(impact));
+        const rename = /\brename\b/i.test(prompt);
+        const definitions = sites && !rename ? await definitionTexts(root, impact, sites) : [];
+        const listed = new Set(sites?.map(site => site.path));
+        // The list shows a target's own lines; a pointer to them again is noise.
+        for (const span of pinnedForImpact) if (!listed.has(span.path)) lines.push(`- ${span.path}:${span.startLine}-${span.endLine} — ${signature(span.content, words)} (named in the request)`);
+        lines.push(...sites ? useSiteLines(impact, sites, definitions) : impactLines(impact));
+        const check = sites ? await checkLine(root, impact, sites, options.verifiesAtStop ?? false) : undefined;
+        if (check) lines.push(check);
         const text = lines.join("\n");
         const files = [...new Set([...pinnedForImpact.map(span => span.path), ...impact.users.map(user => user.path)])];
-        return { text, tokens: estimate(text), files, pointers: pinnedForImpact.map(span => ({ path: span.path, line: span.startLine, signature: signature(span.content, words) })), provider: "graph", elapsedMs: Date.now() - started };
+        return { text, tokens: estimate(text), files, pointers: pinnedForImpact.map(span => ({ path: span.path, line: span.startLine, signature: signature(span.content, words) })), provider: "graph", elapsedMs: Date.now() - started, ...(check ? { covered: [...listed] } : {}) };
       }
     } catch { /* fall back to the general pack */ }
   }

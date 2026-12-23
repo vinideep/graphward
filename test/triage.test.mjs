@@ -294,3 +294,54 @@ test('an explicit new option is a feature, whatever failures the request describ
   assert.equal(lane('Fix the crash when the `--strict` flag is passed twice.').kind, 'fix');
   assert.equal(lane('`shop check --strict` crashes with a TypeError on an empty file.').kind, 'fix');
 });
+
+test('a ticket that gives named code a wide new ability without its rules gets a spec session', () => {
+  const free = { gateOff: true, autoApproveAll: true, autoApproveConcrete: true };
+  const route = prompt => { const { lane, kind } = triageRequest(prompt, [], free); return `${lane} ${kind ?? ''}`.trim(); };
+  // The reason comes first and the change after it; words like "error" and "can't be read" do not make it a fix.
+  assert.equal(route("Partners send us files. Let importOrders take mappings: [{ from, to, transform }] and a dry run."), 'spec feature');
+  assert.equal(route("Our logs are noisy. Make createLogger in src/log.ts support levels, sampling, redaction and rotation. When a level can't be read, the error needs its name."), 'spec feature');
+  assert.equal(route('Uploads are slow for big shops. Extend `createPool` with priorities.'), 'spec feature');
+  // The wording does not matter, only how much is named and how few rules come with it; defaults in a
+  // signature are not rules, and neither "instead of" nor a field called `exceptions` makes it a defect.
+  assert.equal(route('Our jobs need priorities and retries. Extend src/jobs/pool.js: createPool({ clock, size = 1, attempts = 3, delayMs = 100 }) with add({ id, key, run }) and drain().'), 'spec feature');
+  assert.equal(route('bestRoute in src/routes.js should find the cheapest route instead of the shortest. Stops: depot { id }, customer { id, window }, break { minutes }.'), 'spec feature');
+  assert.equal(route('createBooking must handle recurring bookings { every, interval, until, exceptions } and shared rooms.'), 'spec feature');
+  assert.equal(route('notifyUser only sends email. It has to support SMS, push and Slack, with preferences per user and quiet hours.'), 'spec feature');
+  // A list on the side, or one that says what goes wrong, is no reason to ask.
+  assert.equal(requestSignals('You should be aware that a fake site copies us. I would complain to Google, the registrar, the host and the browser vendors.').namedChange, undefined);
+  assert.equal(route("Pasting styles onto text resets its size, font, alignment and line height. Only the colour should change.").startsWith('spec'), false);
+  // Rules written out: nothing to ask.
+  assert.equal(route('Extend createPool in src/pool.js as follows.\n- A higher number is a higher priority.\n- Equal priorities keep their order.\n- A failed job is tried three times.\n- Closing rejects what is queued.'), 'direct feature');
+  // One new input is a small change, not a feature to specify.
+  assert.equal(route('Let parseDate take an optional locale.'), 'direct feature');
+  assert.equal(route('Make `parseDate` accept lower-case month names.'), 'direct feature');
+  // Defects and questions stay what they are.
+  assert.equal(route('Make loadConfig return null instead of throwing when the file is missing.'), 'direct fix');
+  assert.equal(route('Let importOrders take mappings: [{ from, to }] again, it crashes since 2.1.'), 'direct fix');
+  assert.equal(route('Does compileFilter support IN, LIKE and BETWEEN?'), 'answer');
+});
+
+test('a small request that states its result is built without questions; a new message is not', () => {
+  const free = { gateOff: true, autoApproveAll: true, autoApproveConcrete: true };
+  const route = prompt => triageRequest(prompt, [], free).lane;
+  assert.equal(route('getProfile should return { id, name, email } instead of only the id.'), 'direct');
+  assert.equal(route('Add `--quiet` to the build command; it hides everything except errors.'), 'direct');
+  assert.equal(route('Add a `--number-nonblank` option to `show`. Expected behavior: - Lines with spaces count. - Empty lines get no number. - It wins over `-n`.'), 'direct');
+  // The text of a warning, a whole command and an open wish still need the user.
+  assert.equal(route('`gw context` should warn when it does not use the --budget I gave. It quietly uses 2000 instead.'), 'spec');
+  assert.equal(route("Add a `gw config check` command that tells me what's wrong with my settings."), 'spec');
+  assert.equal(route('We need a way to export claims.'), 'spec');
+});
+
+test('a ticket that opens with a complaint and asks for new inputs is new work; a bug report that names inputs is not', () => {
+  const free = { gateOff: true, autoApproveAll: true, autoApproveConcrete: true };
+  const route = prompt => { const triage = triageRequest(prompt, [], free); return `${triage.lane} ${triage.kind}`; };
+  assert.equal(route('our jobs just die on the first hiccup so the queue needs retries. in src/queue.js let a job take `retries` and `backoffMs`.'), 'spec feature');
+  assert.equal(route('The dashboard hangs while big reports load, so buildReport needs `onProgress`, `signal` and `chunkSize`.'), 'spec feature');
+  // The same names in a sentence about today's behaviour.
+  assert.equal(route('importRows accepts `delimiter` and `quote` but silently uses a comma anyway. It should use what it is given.'), 'direct fix');
+  assert.equal(route("saveNote doesn't accept `tags` and `author` any more since the last update, it fails with an error."), 'direct fix');
+  // One new input with its value is small enough to build.
+  assert.equal(route('Let `retry` take `max`, default 3.'), 'direct feature');
+});

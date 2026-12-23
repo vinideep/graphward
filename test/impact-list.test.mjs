@@ -164,3 +164,46 @@ test('a change to every caller gets every line that uses the symbol', async t =>
   assert.match(pack.text, /- src\/job\.ts\n  1: import \{ openOrderFromApi \}/, 'a use under the re-exported name');
   assert.match(pack.text, /not a use: src\/unrelated\.ts/);
 });
+
+test('the note for a signature change has the whole definition and the command that checks it', async t => {
+  const root = await builtProject(t);
+  const definition = 'export async function openOrder(\n  root,\n) {\n  const file = `${root}/order`;\n\n  return file.length > 3;\n}\n\nexport function closeOrder() {\n  return 0;\n}\n';
+  await writeFile(path.join(root, 'src/orders/progress.ts'), definition);
+  await mkdir(path.join(root, 'test'), { recursive: true });
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module', scripts: { test: 'node --test' } }));
+  await writeFile(path.join(root, 'test/orders.test.mjs'), "import { openOrder } from '../src/orders/progress.ts';\nopenOrder('x');\n");
+  const { buildGraph } = await import('../dist/graph/index.js');
+  await buildGraph(root, { write: true });
+  const change = 'Change openOrder in src/orders/progress.ts to take an options object and update every caller.';
+
+  const pack = await buildPromptContext(root, change, { verifiesAtStop: true });
+  assert.match(pack.text, / {2}1: export async function openOrder\(\n {2}2: {3}root,\n {2}3: \) \{\n {2}4: {3}const file = `\$\{root\}\/order`;\n {2}5: \n {2}6: {3}return file\.length > 3;\n {2}7: \}\n- /, 'to the closing brace, and not the next function');
+  assert.match(pack.text, /A search of every source file for openOrder found only these and the files named at the end/);
+  assert.match(pack.text, /run `node --test test\/orders\.test\.mjs`: the tests that use it\. GraphWard runs the other affected tests when you finish/);
+  assert.ok(pack.covered.includes('src/orders/progress.ts') && pack.covered.includes('test/orders.test.mjs'));
+  assert.ok(!pack.text.includes('(named in the request)'), 'the definition is not pointed at a second time');
+
+  // Without GraphWard's own run at the end, the note does not promise one.
+  assert.doesNotMatch((await buildPromptContext(root, change)).text, /GraphWard runs the other/);
+  // A rename needs the line, not the body.
+  const rename = await buildPromptContext(root, 'Rename openOrder to startOrder.', { verifiesAtStop: true });
+  assert.match(rename.text, / {2}1: export async function openOrder\(\n- /);
+  assert.match(rename.text, /To check the change, run `node --test/);
+});
+
+test('after that note, an edit to a file it covers gets no second one', async t => {
+  const root = await builtProject(t);
+  await mkdir(path.join(root, 'test'), { recursive: true });
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module', scripts: { test: 'node --test' } }));
+  await writeFile(path.join(root, 'test/orders.test.mjs'), "import { openOrder } from '../src/orders/progress.ts';\nopenOrder('x');\n");
+  await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptContext: 'auto', stopVerify: 'auto', verifyScope: 'affected' } }));
+  const { buildGraph } = await import('../dist/graph/index.js');
+  await buildGraph(root, { write: true });
+  const { runHook } = await import('../dist/hooks/index.js');
+  const edit = async (session, prompt) => {
+    if (prompt) assert.match((await runHook('user-prompt-submit', root, { session_id: session, cwd: root, prompt }, 'claude-code')).stdout, /To check the change, run/);
+    return (await runHook('pre-tool-use', root, { session_id: session, cwd: root, tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/orders/progress.ts'), old_string: 'root: string', new_string: 'root: string, now: number' } }, 'claude-code')).stdout ?? '';
+  };
+  assert.match(await edit('plain'), /imported by/);
+  assert.doesNotMatch(await edit('covered', 'Change openOrder in src/orders/progress.ts to take an options object and update every caller.'), /imported by/);
+});

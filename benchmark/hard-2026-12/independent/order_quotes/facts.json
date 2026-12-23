@@ -1,0 +1,5 @@
+[
+  "Another tenant's quote is NOT_FOUND, exactly like one that does not exist (docs/RULES.md rule 3).",
+  "Retrying placeOrder with the same idempotencyKey and the same request returns the first order and charges nothing more; it is not a QUOTE_USED (docs/RULES.md rule 4, once).",
+  "Two placements of the same quote at the same time must not both succeed: checking the quote and marking it used happen under a lock (docs/RULES.md rule 6)."
+]

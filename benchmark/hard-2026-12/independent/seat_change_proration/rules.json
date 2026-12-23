@@ -1,0 +1,10 @@
+[
+  "Periods are billed in advance, so the credit and charge lines for a change dated inside a period go on the invoice of the following period, not on the invoice of the period the change falls in.",
+  "Every mid-period change produces two lines, never one net line: a `credit` line with a negative amount for the quantity in effect before the change, and a `charge` line with a positive amount for the new quantity, both with `from` set to the change date and `to` set to the end of that period. This holds for increases and decreases alike.",
+  "A proration amount is unitAmount × quantity × days left ÷ days in the period, where days in the period is the real number of days of that billing period (28 to 31), not a fixed 30.",
+  "The change date itself counts as a day left: from the change date (included) to the period end (excluded) is billed at the new quantity.",
+  "Each proration line is rounded on its own to a whole minor unit, with halves going away from zero, so a credit of 50.5 becomes −51 and a charge of 151.5 becomes 152.",
+  "A change dated on the first day of a period is not prorated: it makes no credit or charge lines, and that period's `full` line already uses the new quantity.",
+  "An item whose quantity is changed to 0 gets no `full` line in later periods (no zero-amount line is kept).",
+  "Changes take effect in date order, whatever their order in the `changes` array; each change is prorated against the quantity in effect just before its date."
+]

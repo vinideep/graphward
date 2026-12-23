@@ -1,0 +1,1 @@
+A shop owner who exports order lists to spreadsheets and types tickets in one breath between customers.

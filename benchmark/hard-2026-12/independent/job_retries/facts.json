@@ -1,0 +1,5 @@
+[
+  "The queue takes a `clock` option (system clock by default, `fakeClock` from src/lib/clock.js in tests), and waits go through `clock.setTimeout`, in line with docs/RULES.md rule 5.",
+  "Jobs run one at a time, and `add` returns a promise that settles as the job does.",
+  "A caller-actionable failure is a `DomainError` with a `code` (src/lib/errors.js, docs/RULES.md rule 8)."
+]

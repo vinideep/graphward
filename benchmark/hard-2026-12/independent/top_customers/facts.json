@@ -1,0 +1,4 @@
+[
+  "The existing report helpers already settle that currency defaults to USD and only rows in that currency count, that `from` is inclusive and `to` exclusive, that a sale and a refund each fall in the range by their own time, and that only the tenant's own events are read.",
+  "docs/RULES.md says the API route passes on only the fields it names; the route passes `limit`, `currency`, `from` and `to`."
+]

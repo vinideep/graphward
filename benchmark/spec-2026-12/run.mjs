@@ -13,11 +13,14 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { prepare, applyArm, competitorSetup, run, stopBackgroundVerify } from "../ab-2026-11/run.mjs";
 import { runMetrics } from "../ab-2026-11/metrics.mjs";
-import { SCENARIOS } from "./scenarios.mjs";
 import { answerQuestions, replyToMessage } from "./simuser.mjs";
+
+// SPEC_SCENARIOS_FILE: another suite's scenarios (for example ../hard-2026-12/scenarios.mjs). A scenario
+// may bring its own `grade(dir)` instead of a hiddenTest for this repository.
+const { SCENARIOS } = await import(process.env.SPEC_SCENARIOS_FILE ? pathToFileURL(path.resolve(process.env.SPEC_SCENARIOS_FILE)).href : "./scenarios.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLAUDE = process.env.CLAUDE_BIN || "claude";
@@ -29,6 +32,7 @@ const HIDDEN_TEST = "test/__spec_hidden__.test.mjs";
 
 /** Write the hidden tests, build, run them; returns per-requirement pass/fail. */
 function grade(dir, scenario) {
+  if (scenario.grade) return scenario.grade(dir);
   writeFileSync(path.join(dir, HIDDEN_TEST), scenario.hiddenTest);
   const build = spawnSync(process.execPath, ["scripts/build.mjs"], { cwd: dir, encoding: "utf8", timeout: 300_000 });
   const ids = scenario.requirements.map((r) => r.id);
@@ -115,6 +119,7 @@ async function one(scratch, arm, scenarioId, rep) {
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--model", MODEL, "--permission-mode", "bypassPermissions", "--permission-prompt-tool", "stdio",
     "--setting-sources", "project,local", "--strict-mcp-config", "--no-session-persistence", "--max-budget-usd", BUDGET];
+  if (process.env.AB_EFFORT) args.push("--effort", process.env.AB_EFFORT);
   if (mcpPath) args.push("--mcp-config", mcpPath);
   const child = spawn(CLAUDE, args, { cwd: dir, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "spec-bench" } });
   const send = (o) => { if (!child.stdin.destroyed) child.stdin.write(`${JSON.stringify(o)}\n`); };
@@ -193,9 +198,11 @@ async function one(scratch, arm, scenarioId, rep) {
   const g = grade(dir, scenario);
   // A run cut short by the API (usage or rate limit, overload) measures nothing: mark it so summaries leave it out.
   const apiFail = events.find((e) => e.type === "result" && e.api_error_status);
-  const apiError = apiFail ? `${apiFail.api_error_status} ${apiFail.api_error || apiFail.api_error_type || ""}`.trim() : null;
+  const apiError = apiFail ? `${apiFail.api_error_status} ${apiFail.api_error || apiFail.api_error_type || ""}`.trim() :
+    // Killed at the time limit without one answer (offline, computer asleep): the untouched project is no result.
+    metrics.cost === 0 && !metrics.usage?.output_tokens ? "no answer from the model" : null;
   const record = {
-    id, arm, scenario: scenarioId, rep: Number(rep), model: MODEL, simModel: process.env.SPEC_SIM_MODEL || "claude-sonnet-5-5",
+    id, arm, scenario: scenarioId, rep: Number(rep), model: MODEL, effort: process.env.AB_EFFORT, simModel: process.env.SPEC_SIM_MODEL || "claude-sonnet-5-5",
     promptMode: process.env.SPEC_PROMPT || "plain", exitCode, apiError, wallMs,
     ...(competitorSetupMs !== undefined ? { competitorSetupMs } : {}),
     turns: metrics.turns, costUsd: metrics.cost, incomplete: metrics.incomplete, usage: metrics.usage, simCostUsd: Number(simCost.toFixed(4)),

@@ -1,0 +1,9 @@
+[
+  "`spent` is what the customer paid in the end, like the customer statement: sales plus tax plus shipping, minus refunds (net + tax of every activity row in the range).",
+  "The list is sorted by `spent`, highest first; customers with equal `spent` are ordered by `customerId` ascending (plain string comparison).",
+  "A customer whose `spent` is zero or less (for example everything refunded) is left out of the list altogether, so the list can be shorter than the limit.",
+  "`orders` counts the customer's orders whose rows in the range add up to more than zero, so an order that was refunded in the range does not count, and neither does a refund of an older order.",
+  "`limit` defaults to 10 when it is not given (undefined).",
+  "`limit` must be a positive whole number: 0, negatives, fractions, text such as '3', NaN and null are a BAD_LIMIT DomainError, even when nobody has bought anything.",
+  "The `reports.topCustomers` route needs the same permission as the other reports, `reports.read`, so a clerk is FORBIDDEN."
+]

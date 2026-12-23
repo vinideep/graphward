@@ -40,6 +40,15 @@ export function editNeighbourhood(graph: DependencyGraph, rel: string, selectTes
   return { importers: [...importers].sort(), tests: selectTests(rel) };
 }
 
+/** The prompt's own pack listed every use of these files' symbol and the tests to run: no second note. */
+export async function skipEditContext(root: string, files: string[], session: string): Promise<void> {
+  const seenFile = path.join(root, SEEN_DIR, `${session}.edit-context.json`);
+  let seen: string[] = [];
+  try { seen = JSON.parse(await readFile(seenFile, "utf8")) as string[]; } catch { /* first note this session */ }
+  await mkdir(path.dirname(seenFile), { recursive: true });
+  await writeFile(seenFile, JSON.stringify([...new Set([...seen, ...files])]));
+}
+
 /** Builds the note once per file per session; returns undefined when there is nothing useful to say. */
 export async function editContextFor(root: string, rel: string, session: string): Promise<string | undefined> {
   const seenFile = path.join(root, SEEN_DIR, `${session}.edit-context.json`);

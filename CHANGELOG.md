@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+- **A handoff can leave the checkout.** `graphward handoff create --out work.json` packs the starting commit, the uncommitted changes as a git patch, the request and answers of the session, and the recorded checks. `graphward handoff load work.json` applies it in another clone, and the next agent session there is told about it until the work is committed. A check is shown as recorded only when the files are the ones it ran on, and as stale otherwise. Files that look like secrets are left out and named, and nothing is applied over local changes. `--markdown` prints the same for a pull request, without the user's messages.
+- **`npm publish` checks the version lines.** (For maintainers.) It stops when README.md, package-lock.json or CHANGELOG.md does not match package.json; `npm run release:fix` repairs the first two.
+
+### Changed
+- **The note for a change to every caller answers the next questions too.** It now has the whole definition instead of its first line, says that every source file was searched when the message was sent, and gives the command that builds and runs the tests that use the symbol. The first edit no longer brings a second note about the same files. Medians of 3 runs on this repository: a rename on Haiku takes 190k tokens instead of 621k, and on Sonnet 67k instead of 102k; a signature change takes 217k instead of 258k and 66k instead of 98k. Haiku still searches once itself before it edits.
+
+### Fixed
+- **The session handoff reported the oldest check as the last one.** Records are stored newest first.
+- **The session handoff listed only source files as changed.** Configuration, documents and other files are listed too, and `--files` is no longer ignored.
+- **`.graphward/flight/` is git-ignored in projects set up by GraphWard.** Its records hold copies of source files and could be committed by accident. `graphward update` adds the line.
+- **A name found in more than 60 other files is no longer called "only in comments" without a look.** Up to 300 are checked now, and past that nothing is said about them.
+- **An unknown `graphward handoff` action is an error.** A typo used to create a packet.
+
+## 1.6.1 - 2026-12-22
+
 ### Changed
 - **Stop runs the tests closest to the change first.** A change to a module half the project imports selected 38–51 test files; Stop ran them until its 60 s budget ended and reported "not verified". With more than eight selected, it now runs the ones that name what changed, at least one per changed file, and the rest run in the background as before. On this repository a rename goes from 51 files to 10 and a signature change from 38 to 3, and both end in a pass. `hooks.stopTestDepth` set to `hooks.affectedTestDepth` still runs everything at Stop.
 - **Stop skips the test files the agent has already passed.** Agents often write `npm run build 2>&1 | tail -5; node --test a b c`, which was never reused because the pipe could hide a failed build. Stop now runs the build and the remaining tests only: if its build of the same code passes, so did the agent's.

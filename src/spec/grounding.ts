@@ -46,29 +46,11 @@ export async function groundRequest(root: string, request: string, candidatePath
     result.files.push({ path: file, importers, tests });
     result.facts.push({
       question: `Which modules import ${file}, and which tests cover it?`,
-      answer: `${importers.length ? `Imported by ${list(importers)}` : "No other module imports it"}; ${tests.length ? `covered by ${list(tests)}` : "no test covers it"}.`,
+      // Both used to be questions. Users always gave the same answer (2026-12-23: 0 of 8 told the agent
+      // anything), so the usual choice is stated instead.
+      answer: `${importers.length ? `Imported by ${list(importers)}: they keep today's behaviour unless the request changes it` : "No other module imports it"}; ${tests.length ? `covered by ${list(tests)}` : "no test covers it, so add tests with the change"}.`,
       evidence: [{ path: file, note: "dependency graph" }, ...tests.slice(0, 2).map(test => ({ path: test }))],
     });
-    if (importers.length) {
-      result.suggested.push({
-        category: "interfaces", kind: "decision",
-        question: `May code that uses ${file} see a change in behaviour?`,
-        why: `${importers.length} module(s) import it: ${list(importers)}.`,
-        options: ["No: existing callers keep today's behaviour", "Yes: update the callers to match", "Only additions: new behaviour, nothing existing changes"],
-        recommended: 0,
-        evidence: importers.slice(0, 2).map(importer => ({ path: importer, note: `imports ${file}` })),
-      });
-    }
-    if (!tests.length) {
-      result.suggested.push({
-        category: "done", kind: "decision",
-        question: `No test covers ${file}. Should the change add tests there?`,
-        why: "Without one, nothing checks this behaviour later.",
-        options: ["Add tests for the new behaviour", "Accept the risk: no new tests"],
-        recommended: 0,
-        evidence: [{ path: file, note: "no covering test in the dependency graph" }],
-      });
-    }
   }
   result.suggested.push(...glossaryConflicts(graph, request));
   result.suggested.push(...await contractQuestions(root, request, files));

@@ -14,6 +14,8 @@ Use the `session-handoff-engine` capability to package the current execution sta
 3. **Write Handoff Artifact** — Generate `.graphward/handoffs/HO-YYYYMMDD-<task-slug>.md` with task summary, ground truth, modified files, and next immediate steps.
 4. **Output Continuity Instructions** — Provide the exact command for a new session or agent to resume without context loss.
 
+To continue in another clone or with another person, run `graphward handoff create --out <file.json> --note "<state>"`. It packs the uncommitted changes, the user's request and answers, and the recorded checks; `graphward handoff load <file.json>` applies it there. For a pull request description, run `graphward handoff create --markdown`. The file quotes the user: tell them to read it before they share it.
+
 ## Completion Report
 
 Finish with:
