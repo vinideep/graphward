@@ -407,7 +407,7 @@ test('findings log: parallel writers do not drop each other\'s findings or revie
   // Separate processes, like subagents each running the CLI.
   const { execFile } = await import('node:child_process');
   const cli = path.join(process.cwd(), 'dist/cli/index.js');
-  const run = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [cli, 'audit', ...args], { cwd: root }, (error, stdout, stderr) => error ? reject(new Error(stderr || error.message)) : resolve(stdout)));
+  const run = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [cli, 'audit', ...args], { cwd: root }, (error, stdout, stderr) => error ? reject(new Error(`${stderr}${stdout}` || error.message)) : resolve(stdout)));
   await Promise.all(Array.from({ length: 12 }, (_, index) => index % 2
     ? run('record', JSON.stringify({ category: 'logic', severity: 'low', file: `src/f${index}.js`, line: 1, title: `finding ${index}` }))
     : run('reviewed', `src/f${index}.js`)));

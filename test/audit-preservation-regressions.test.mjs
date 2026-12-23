@@ -103,7 +103,7 @@ test('F16 worktree KEEP refuses promotion if the main candidate changed during m
   const head = git(root, 'rev-parse', 'HEAD'); const result = await evaluate(root, { useWorktree: true, commitOnKeep: true, metricConfig: { name: 'fixture', command: 'node mutate-main.cjs', goal: 'minimize' } });
   assert.equal(result.verdict, 'ERROR'); assert.equal(result.qualified, false); assert.match(await readFile(path.join(root, 'target.cjs'), 'utf8'), /LATER/); assert.equal(git(root, 'rev-parse', 'HEAD'), head);
 });
-test('F16 untracked executable mode and binary candidate bytes survive isolated transfer', async t => {
+test('F16 untracked executable mode and binary candidate bytes survive isolated transfer', { skip: process.platform === 'win32' && 'Windows has no executable mode' }, async t => {
   const root = await repo(t); await write(root, 'measure.sh', '#!/bin/sh\nprintf 50\n'); await chmod(path.join(root, 'measure.sh'), 0o755); await writeFile(path.join(root, 'data.bin'), Buffer.from([0, 255, 13, 10, 128]));
   const result = await evaluate(root, { useWorktree: true, metricConfig: { name: 'fixture', command: './measure.sh', goal: 'minimize' } }); assert.equal(result.measuredValue, 50); assert.equal(result.verdict, 'KEEP'); assert.ok(result.candidateHash);
 });

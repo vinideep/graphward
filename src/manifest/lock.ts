@@ -3,6 +3,15 @@ import * as path from 'path';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 
+/**
+ * Someone else holds the lock. While a released lock is still being deleted, Windows answers
+ * "not permitted" or "busy" instead of "exists"; one of several parallel writers then failed.
+ */
+export function lockIsHeld(error: unknown, platform: NodeJS.Platform = process.platform): boolean {
+  const code = (error as NodeJS.ErrnoException).code ?? "";
+  return code === "EEXIST" || platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code);
+}
+
 export interface LockOptions {
   timeoutMs?: number;
   name?: string;
@@ -29,7 +38,7 @@ export async function acquireLock(root: string, options?: LockOptions): Promise<
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (!lockIsHeld(error)) throw error;
       try {
         const raw = await fs.readFile(lockFile, 'utf8');
         const previous = JSON.parse(raw);

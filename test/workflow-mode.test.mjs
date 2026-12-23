@@ -113,7 +113,7 @@ test("concise Stop requires verification after changed source, mode, HEAD or con
     async ({ root }) => writeFile(path.join(root, "src/index.ts"), "changed"),
     async ({ root }) => writeFile(path.join(root, "src/new.ts"), "new"),
     async ({ root }) => rm(path.join(root, "src/index.ts")),
-    async ({ root }) => chmod(path.join(root, "src/index.ts"), 0o755),
+    ...(process.platform === "win32" ? [] : [async ({ root }) => chmod(path.join(root, "src/index.ts"), 0o755)]), // no executable mode there
     async ({ root, git }) => { git("add", "src"); git("commit", "-m", "changed"); await writeFile(path.join(root, "src/index.ts"), "later"); },
     async ({ root }) => writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ workflow: { mode: "concise" }, hooks: { freshnessThreshold: 61 } })),
     async ({ root }) => { await mkdir(path.join(root, "scripts")); await writeFile(path.join(root, "scripts/hidden.mjs"), "new"); },

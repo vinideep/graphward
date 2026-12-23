@@ -559,7 +559,7 @@ async function narrowCommands(root: string, commands: string[], tests: string[],
 export async function commandForTests(root: string, tests: string[], changed: string[]): Promise<string | undefined> {
   if (!tests.length || tests.some(file => !/^[A-Za-z0-9_.@+/-]+$/.test(file) || file.startsWith("-"))) return undefined;
   const narrowed = Object.values(await narrowCommands(root, await requiredCheckCommands(root), tests, changed)).filter((command): command is string => !!command);
-  return narrowed.length ? narrowed.join(" && ").replace(/'([\w.@+/-]+)'/g, "$1") : undefined;
+  return narrowed.length ? narrowed.join(" && ").replace(/(['"])([\w.@+/-]+)\1/g, "$2") : undefined;
 }
 
 /**

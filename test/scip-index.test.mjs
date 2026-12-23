@@ -126,6 +126,7 @@ if (${fail}) { console.error('scip-python: no python environment'); process.exit
 const out = process.argv[process.argv.indexOf('--output') + 1];
 fs.copyFileSync(${JSON.stringify(path.join(bin, 'index.bin'))}, out);
 `, { mode: 0o755 });
+  if (process.platform === 'win32') await writeFile(`${script}.cmd`, '@node "%~dp0scip-python" %*\r\n'); // as npm installs it
   const before = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${before}`;
   t.after(() => { process.env.PATH = before; });

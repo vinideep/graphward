@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 test("schemas", async (t) => {
-  const schemasDir = new URL("../schemas", import.meta.url).pathname;
+  const schemasDir = fileURLToPath(new URL("../schemas", import.meta.url));
 
   await t.test("dependency-graph.schema.json is valid JSON", async () => {
     const content = await readFile(join(schemasDir, "dependency-graph.schema.json"), "utf8");
