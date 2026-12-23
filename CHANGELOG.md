@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **GraphWard works on Windows.** The first complete test run there found these; all tests that apply to Windows pass now.
+  - The tests run at the end of each turn always "failed": file names were quoted in a way `cmd.exe` does not understand.
+  - Every `graphward update` added a second copy of the hooks to `.claude/settings.json`, and uninstall left them. The next update removes the extra copies.
+  - Edited files could look as if they were outside the project when its path has a short name (`RUNNER~1`).
+  - Files were never matched to their `tsconfig.json`, so imports through path aliases were missing from the graph. Freshness, graph and provider paths with backslashes matched nothing.
+  - Parallel writers to the audit log could fail, and SCIP indexers installed with npm could not be started.
+  - A timed-out check ran 3 seconds longer, and background work opened a console window.
+- **A handoff's checks still count when git writes other line endings in the other clone.** The same goes for the files an isolated experiment measures.
+- **A spec session saved right after the request is no longer taken for an older one.** On Linux, files are stamped with a slightly slower clock.
+
 ## 1.7.0 - 2026-12-23
 
 ### Added
