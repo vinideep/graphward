@@ -1,0 +1,8 @@
+[
+  "AND binds tighter than OR: `a OR b AND c` means `a OR (b AND c)`, and `a AND b OR c` means `(a AND b) OR c`; there are no parentheses.",
+  "A row whose field is missing, undefined or null matches no comparison at all, including `!=`.",
+  "`<`, `<=`, `>` and `>=` only accept a whole number on the right; a quoted text after one of them is a BAD_FILTER when the filter is compiled.",
+  "When the row's value is not a number (for example a text, even one made of digits like '10'), an ordering comparison simply does not match; it never throws and never converts the value.",
+  "The words AND and OR inside a quoted text are part of the text, not operators.",
+  "Two single quotes inside a quoted text stand for one single quote character, so 'O''Brien' is the text O'Brien."
+]

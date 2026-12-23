@@ -30,11 +30,12 @@ export const SCENARIOS = Object.fromEntries(ids.map((id) => [id, {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   let bad = 0;
   for (const id of ids) {
-    const attempt = (overlay) => { const dir = mkdtempSync(path.join(tmpdir(), "gw-independent-")); try { cpSync(PROJECT, dir, { recursive: true }); if (overlay) cpSync(overlay, dir, { recursive: true }); return grade(id, dir); } finally { rmSync(dir, { recursive: true, force: true }); } };
+    // A wrong solution goes on top of the reference: one author saved only the file that differs from it.
+    const attempt = (...overlays) => { const dir = mkdtempSync(path.join(tmpdir(), "gw-independent-")); try { cpSync(PROJECT, dir, { recursive: true }); for (const overlay of overlays) cpSync(overlay, dir, { recursive: true }); return grade(id, dir); } finally { rmSync(dir, { recursive: true, force: true }); } };
     const say = (ok, name, result) => { if (!ok) bad++; console.log(`${ok ? "ok " : "BAD"} ${id.padEnd(26)}${name.padEnd(30)}${result.score.toFixed(2)}  ${result.failed.length ? `fails ${result.failed.length}` : ""}`); };
     const reference = attempt(path.join(ROOT, id, "reference")); say(reference.pass, "reference", reference);
     const start = attempt(); say(start.failed.length >= (start.passed.length + start.failed.length) / 2, "untouched project", start);
-    for (const name of readdirSync(path.join(ROOT, id, "mutants"))) { const result = attempt(path.join(ROOT, id, "mutants", name)); say(!result.pass, `wrong: ${name}`, result); }
+    for (const name of readdirSync(path.join(ROOT, id, "mutants"))) { const result = attempt(path.join(ROOT, id, "reference"), path.join(ROOT, id, "mutants", name)); say(!result.pass, `wrong: ${name}`, result); }
   }
   console.log(bad ? `${bad} problem(s)` : `${ids.length} tasks, graders are sound`);
   process.exitCode = bad ? 1 : 0;

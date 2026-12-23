@@ -1,0 +1,4 @@
+[
+  "The existing compileFilter already settles that keywords are case-insensitive, field names are case-sensitive, and = compares strictly (1200 does not equal '1200').",
+  "searchOrders and the orders.search route already pass the filter text to compileFilter, so they need no change."
+]
