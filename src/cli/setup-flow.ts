@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { clineSetupStep } from "../adapters/cline-setup.js";
 import { IDE_IDS, type IdeId } from "../types.js";
 import { Ui, PromptCancelled, type Choice } from "./ui.js";
 
@@ -103,17 +104,20 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
     ...(indexing ? [`${ui.dim("           ")}semantic index is building in the background; built-in search is used until it is ready`] : []),
     ...(conflicts ? [`${ui.yellow("▲")} ${conflicts} file(s) you edited were left as they are; run ${ui.cyan("graphward update --force")} to replace them.`] : []),
   ]);
-  ui.outro(nextSteps(ui, result.setup.ides));
+  ui.outro(nextSteps(ui, result.setup.ides, options.root));
   return result.ok ? 0 : 1;
 }
 
 /** What the user does next, in their agent's words. */
-export function nextSteps(ui: Ui, ides: IdeId[]): string[] {
+export function nextSteps(ui: Ui, ides: IdeId[], root?: string): string[] {
   const lines: string[] = [ui.bold("Next:")];
   if (ides.includes("claude-code")) lines.push(`Open ${ui.cyan("Claude Code")} in this folder (restart it if it is running), accept the folder-trust prompt, then just ask.`);
   if (ides.includes("codex")) lines.push(`Open ${ui.cyan("Codex")} in this folder and approve the project hooks when asked.`);
   const others = ides.filter(id => id !== "claude-code" && id !== "codex");
   if (others.length) lines.push(`Open ${others.map(id => IDE_LABELS[id] ?? id).join(", ")} in this folder; GraphWard's instructions are installed.`);
+  const trusted = ides.filter(id => id === "github-copilot" || id === "gemini-cli" || id === "commandcode");
+  if (trusted.length) lines.push(`Trust the folder when ${trusted.map(id => IDE_LABELS[id] ?? id).join(" or ")} asks; until then its tools and end-of-turn tests stay off.`);
+  if (root && ides.includes("cline")) lines.push(...clineSetupStep(root));
   lines.push(ui.dim(`Check on it any time with ${"graphward status"}.`));
   return lines;
 }

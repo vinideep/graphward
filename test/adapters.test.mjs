@@ -174,8 +174,8 @@ test("all V2 IDE adapters render internally valid native destinations and workfl
   assert.ok(paths.has(".commandcode/commands/initialize-graphward.md"));
   assert.ok(paths.has(".commandcode/commands/graphward.md"));
   assert.ok(paths.has(".commandcode/commands/scope-requirement.md"));
-  assert.match(files.find((item) => item.path === "AGENTS.md").content, /map-architecture/);
-  const codexInstructions = files.find((item) => item.path === "AGENTS.md").content;
+  const codexInstructions = (await renderAdapters(ides, fullRoot)).find((item) => item.path === "AGENTS.md").content;
+  assert.match(codexInstructions, /map-architecture/);
   assert.match(codexInstructions, /When Codex is the active provider and `\.codex\/agents\/\*\.toml` is present/);
   assert.match(codexInstructions, /delegate non-trivial implementation work to the named `graphward` custom agent/);
   assert.match(codexInstructions, /use `engineering-orchestrator` for routing or decomposition/);
@@ -605,7 +605,7 @@ test("Installing claude-code + cursor together dedups gw.config.json without con
 });
 
 test("Roo Code and Cline adapters generate non-recursive skill directories and routing instructions", async () => {
-  const files = await renderAdapters(["roo-code", "cline"], aidlcRoot);
+  const files = await renderAdapters(["roo-code", "cline"], fullRoot);
   const paths = new Set(files.map((item) => item.path));
 
   assert.ok(paths.has(".roo/rules/graphward.md"));

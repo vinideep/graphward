@@ -15,7 +15,7 @@
 
 import { mkdir, readFile, writeFile, appendFile, rename, stat, lstat, rm } from "node:fs/promises";
 import path from "node:path";
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { resolveRuntimeInvocation, quoteShellArgument } from "../runtime/invocation.js";
 import { autoScopeForEdit, checkTaskReadiness, observeUserPrompt, observeNativeQuestionResponse } from "../aidlc/task-contract.js";
@@ -64,11 +64,21 @@ export interface HookResult {
 }
 
 /** Hosts whose lifecycle-hook systems we can wire to. Everything else uses CI + MCP. */
-export type HookHost = "claude-code" | "cursor" | "codex" | "antigravity" | "antigravity-cli";
+export type HookHost = "claude-code" | "cursor" | "codex" | "antigravity" | "antigravity-cli" | "github-copilot" | "gemini-cli" | "commandcode";
 
 export function isHookHost(value: string): value is HookHost {
-  return ["claude-code", "cursor", "codex", "antigravity", "antigravity-cli"].includes(value);
+  return ["claude-code", "cursor", "codex", "antigravity", "antigravity-cli", "github-copilot", "gemini-cli", "commandcode"].includes(value);
 }
+
+/**
+ * Hosts wired only at session start, after an edit and at the end of a turn. Their edit and shell
+ * tools under the names the handlers know; a tool that is not listed keeps its own name.
+ */
+const EDIT_AND_STOP_HOSTS: Partial<Record<HookHost, Record<string, string>>> = {
+  "github-copilot": { edit: "Edit", create: "Write", bash: "Bash", powershell: "PowerShell" },
+  "gemini-cli": { replace: "Edit", write_file: "Write", run_shell_command: "Bash" },
+  commandcode: { edit_file: "Edit", write_file: "Write", shell_command: "Bash" },
+};
 
 // Handlers produce a host-NEUTRAL decision; it is formatted to each host's hook
 // contract at the edge (formatDecision). This keeps one enforcement engine that
@@ -112,7 +122,7 @@ export interface HookConfig {
    */
   stopTestDepth?: number;
   /**
-   * "auto" (seeded for new installs): with verifyScope "affected", the Claude Code and Antigravity Stop hooks run
+   * "auto" (seeded for new installs): with verifyScope "affected", the Stop hook runs
    * the affected tests itself when no passing record covers the change, so agents never run or
    * poll the suite for GraphWard. "instruct" (the default when unset) only tells the agent to run it.
    */
@@ -224,11 +234,21 @@ export function claudeCodeHookSettings(): string {
     2,
   ) + "\n";
 }
-/** Hosts whose rendered Stop hook timeout leaves room for in-hook affected verification. */
-const IN_HOOK_VERIFY_HOSTS: ReadonlySet<HookHost> = new Set(["claude-code", "antigravity", "antigravity-cli"]);
 /** Stop runs the affected tests itself on this host, with this configuration. */
-const verifiesAtStop = (config: HookConfig, host: HookHost) => config.requireValidationOnStop && config.stopVerify === "auto" && config.verifyScope === "affected" && IN_HOOK_VERIFY_HOSTS.has(host);
-/** Rendered Claude Code and Antigravity Stop hook timeout; the in-hook verification budget stays below it. */
+const verifiesAtStop = (config: HookConfig, root: string, host: HookHost) => config.requireValidationOnStop && config.stopVerify === "auto" && config.verifyScope === "affected" && stopHasRoom(root, host);
+/**
+ * GraphWard 1.7 and older gave Codex's Stop hook 30 s and Cursor's no limit of its own. The host would
+ * end the tests halfway there, so the agent is still told to verify until `graphward update` has run.
+ */
+function stopHasRoom(root: string, host: HookHost): boolean {
+  const file = host === "codex" ? ".codex/hooks.json" : host === "cursor" ? ".cursor/hooks.json" : undefined;
+  if (!file) return true;
+  try {
+    const hooks = JSON.parse(readFileSync(path.join(root, file), "utf8")).hooks;
+    return JSON.stringify(hooks.Stop ?? hooks.stop).includes(`"timeout":${STOP_HOOK_TIMEOUT_SECONDS}`);
+  } catch { return false; }
+}
+/** Rendered Stop hook timeout on every host; the in-hook verification budget stays below it. */
 export const STOP_HOOK_TIMEOUT_SECONDS = 300;
 const DEFAULT_STOP_VERIFY_MS = 60_000;
 /** Hosts cap a foreground command near 10 minutes; leave room for hashing and start-up. */
@@ -251,7 +271,7 @@ export function cursorHookSettings(): string {
         preToolUse: [cmd("pre-tool-use")],
         afterFileEdit: [cmd("post-tool-use")],
         afterShellExecution: [cmd("post-tool-use")],
-        stop: [cmd("stop")],
+        stop: [{ ...cmd("stop"), timeout: STOP_HOOK_TIMEOUT_SECONDS }],
       },
     },
     null,
@@ -260,8 +280,8 @@ export function cursorHookSettings(): string {
 }
 
 export function codexHookSettings(): string {
-  const handler = (event: HookEvent) => ({ type: "command", command: hookCommand(event, "codex"), timeout: 30 });
-  return JSON.stringify({ hooks: { SessionStart: [{ hooks: [handler("session-start")] }], UserPromptSubmit: [{ hooks: [handler("user-prompt-submit")] }], PreToolUse: [{ matcher: ".*", hooks: [handler("pre-tool-use")] }], PostToolUse: [{ matcher: ".*", hooks: [handler("post-tool-use")] }], Stop: [{ hooks: [handler("stop")] }] } }, null, 2) + "\n";
+  const handler = (event: HookEvent, timeout = 30) => ({ type: "command", command: hookCommand(event, "codex"), timeout });
+  return JSON.stringify({ hooks: { SessionStart: [{ hooks: [handler("session-start")] }], UserPromptSubmit: [{ hooks: [handler("user-prompt-submit")] }], PreToolUse: [{ matcher: ".*", hooks: [handler("pre-tool-use")] }], PostToolUse: [{ matcher: ".*", hooks: [handler("post-tool-use")] }], Stop: [{ hooks: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] }] } }, null, 2) + "\n";
 }
 export function antigravityHookSettings(host: "antigravity" | "antigravity-cli"): string {
   // Shared IDE/CLI directory must emit identical configuration when co-installed.
@@ -269,6 +289,42 @@ export function antigravityHookSettings(host: "antigravity" | "antigravity-cli")
   // SessionStart, not PreInvocation: PreInvocation fires on every turn and would reset session state.
   // Stop gets the Claude Code limit: it runs the affected tests itself (hooks.stopVerify = "auto").
   return JSON.stringify({ graphward: { enabled: true, SessionStart: [handler("session-start")], PreToolUse: [{ matcher: ".*", hooks: [handler("pre-tool-use")] }], PostToolUse: [{ matcher: ".*", hooks: [handler("post-tool-use")] }], Stop: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] } }, null, 2) + "\n";
+}
+
+const powershellQuote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+/** The same command for PowerShell, which needs `&` to run a quoted path and hands stdin over as `$input`. */
+function powershellHookCommand(event: HookEvent, host: HookHost): string {
+  const invocation = resolveRuntimeInvocation();
+  const quoted = [invocation.command, ...invocation.args].map(powershellQuote).join(" ");
+  return `$input | & ${quoted} hook ${event} --host ${host}`;
+}
+
+/**
+ * `.github/hooks/graphward.json` for GitHub Copilot (CLI and VS Code). Copilot's cloud agent runs
+ * the same file in its own sandbox, where this machine's paths do not exist: there each command
+ * does nothing. Camel-case event names select the payload `normalizeInput` reads.
+ */
+export function copilotHookSettings(): string {
+  const { command, entrypoint } = resolveRuntimeInvocation();
+  const handler = (event: HookEvent, timeoutSec = 30) => ({
+    type: "command",
+    bash: `if [ -x ${quoteShellArgument(command, "linux")} ] && [ -f ${quoteShellArgument(entrypoint, "linux")} ]; then ${quoteShellArgument(command, "linux")} ${quoteShellArgument(entrypoint, "linux")} hook ${event} --host github-copilot; fi`,
+    powershell: `if (Test-Path -LiteralPath ${powershellQuote(entrypoint)}) { ${powershellHookCommand(event, "github-copilot")} }`,
+    timeoutSec,
+  });
+  return JSON.stringify({ version: 1, hooks: { sessionStart: [handler("session-start")], postToolUse: [{ matcher: "edit|create", ...handler("post-tool-use") }], agentStop: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] } }, null, 2) + "\n";
+}
+
+/** The `hooks` part of `.gemini/settings.json`. Gemini CLI counts timeouts in milliseconds and uses PowerShell on Windows. */
+export function geminiHookSettings(platform: NodeJS.Platform = process.platform): string {
+  const handler = (event: HookEvent, seconds = 30) => ({ type: "command", name: `graphward-${event}`, command: platform === "win32" ? powershellHookCommand(event, "gemini-cli") : hookCommand(event, "gemini-cli"), timeout: seconds * 1000 });
+  return JSON.stringify({ hooks: { SessionStart: [{ hooks: [handler("session-start")] }], AfterTool: [{ matcher: "write_file|replace", hooks: [handler("post-tool-use")] }], AfterAgent: [{ hooks: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] }] } }, null, 2) + "\n";
+}
+
+/** `.commandcode/settings.json`: Claude Code's layout with Command Code's own tool names. */
+export function commandCodeHookSettings(): string {
+  const handler = (event: HookEvent, timeout = 30) => ({ type: "command", command: hookCommand(event, "commandcode"), timeout });
+  return JSON.stringify({ hooks: { SessionStart: [{ hooks: [handler("session-start")] }], PostToolUse: [{ matcher: "write|edit", hooks: [handler("post-tool-use")] }], Stop: [{ hooks: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] }] } }, null, 2) + "\n";
 }
 
 function editPaths(input: HookInput): string[] {
@@ -989,6 +1045,7 @@ async function stopFingerprint(root: string): Promise<string | undefined> {
 }
 
 async function startReadOnlySession(root: string, input: HookInput, host: HookHost): Promise<void> {
+  if (EDIT_AND_STOP_HOSTS[host]) return; // shell commands are not seen there, so nothing proves a read-only session
   if ((await loadGwConfig(root)).workflow.mode !== "concise") return;
   const identity = readOnlyIdentity(input, host); if (!identity) return;
   await withLock(root, async () => {
@@ -1337,6 +1394,12 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
   }
   if (decision.kind === "allow") return host === 'cursor' && event === 'pre-tool-use' ? { exitCode: 0, stdout: JSON.stringify({ permission: 'allow' }) } : { exitCode: 0 };
   const message = decision.message ?? "";
+  if (host === "github-copilot") {
+    // Camel-case events answer with top-level fields; a progress line is what the CLI shows the user.
+    if (decision.kind === "context") return { exitCode: 0, stdout: JSON.stringify({ additionalContext: message }) };
+    if (decision.kind === "block") return { exitCode: 0, stdout: JSON.stringify({ decision: "block", reason: message }) };
+    return { exitCode: 0, stdout: JSON.stringify({ type: "progress", message }) };
+  }
   if (decision.kind === "notice") return host === "cursor" ? { exitCode: 0 } : { exitCode: 0, stdout: JSON.stringify({ systemMessage: message }) };
 
   if (host === "cursor") {
@@ -1358,8 +1421,8 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
     }
   }
 
-  // Claude Code and Codex share this contract.
-  const hookEventName = { "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit", "pre-tool-use": "PreToolUse", "post-tool-use": "PostToolUse", stop: "Stop", "subagent-start": "SubagentStart" }[event];
+  // Claude Code, Codex, Command Code and Gemini CLI share this contract; Gemini has its own event names.
+  const hookEventName = host === "gemini-cli" && event === "post-tool-use" ? "AfterTool" : { "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit", "pre-tool-use": "PreToolUse", "post-tool-use": "PostToolUse", stop: "Stop", "subagent-start": "SubagentStart" }[event];
   switch (decision.kind) {
     case "context":
       return {
@@ -1765,7 +1828,7 @@ async function promptContextFor(root: string, prompt: string, config: HookConfig
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => { controller.abort(); resolve(undefined); }, limit); });
-    const pack = await Promise.race([buildPromptContext(root, prompt, { budgetTokens: typeof config.promptContextTokens === "number" ? config.promptContextTokens : 1200, signal: controller.signal, verifiesAtStop: verifiesAtStop(config, host) }), timeout]);
+    const pack = await Promise.race([buildPromptContext(root, prompt, { budgetTokens: typeof config.promptContextTokens === "number" ? config.promptContextTokens : 1200, signal: controller.signal, verifiesAtStop: verifiesAtStop(config, root, host) }), timeout]);
     if (timer) clearTimeout(timer);
     return pack;
   } catch { return undefined; }
@@ -1986,9 +2049,9 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
     return block(message);
   };
   let autoNote: string | undefined;
-  // Only hosts whose rendered Stop timeout exceeds the in-hook budget. On Antigravity this matters
-  // most: it moves a long `gw verify` to the background and the agent polls it on every turn.
-  if (verifiesAtStop(config, host)) {
+  // On Antigravity this matters most: it moves a long `gw verify` to the background and the agent
+  // polls it on every turn.
+  if (verifiesAtStop(config, root, host)) {
     // The agent already ran these tests on these bytes and the host saw them pass.
     const own = await observedRunCovers(root, state, candidates, config).catch(() => ({ covers: false, passed: [] as string[] }));
     if (own.covers) return ALLOW;
@@ -2074,6 +2137,23 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
     const repeated = obj.stop_hook_active === true || obj.continuationActive === true || (typeof obj.executionNum === 'number' && obj.executionNum > 0);
     return { session_id: obj.conversationId as string | undefined, cwd: Array.isArray(roots) ? roots[0] : undefined, tool_name: toolName, tool_input: { ...input, file_path: (input.TargetFile ?? input.file_path) as string | undefined, command: (input.CommandLine ?? input.command) as string | undefined }, transcript_path: obj.transcriptPath as string | undefined, ...(repeated ? { stop_hook_active: true } : {}), ...(typeof obj.lastUserInput === 'string' && obj.lastUserInput.trim() ? { prompt: obj.lastUserInput } : {}) };
   }
+  const tools = EDIT_AND_STOP_HOSTS[host];
+  if (tools) {
+    // Copilot sends camelCase, and its tool arguments as an object or as JSON text.
+    const rawName = obj.tool_name ?? obj.toolName;
+    const rawArgs = obj.tool_input ?? obj.toolArgs;
+    const args = (typeof rawArgs === "string" ? parseHookInput(rawArgs) : rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
+    const text = (...values: unknown[]) => values.find((value): value is string => typeof value === "string" && value.length > 0);
+    return {
+      session_id: text(obj.session_id, obj.sessionId),
+      cwd: text(obj.cwd),
+      hook_event_name: text(obj.hook_event_name),
+      transcript_path: text(obj.transcript_path, obj.transcriptPath),
+      stop_hook_active: obj.stop_hook_active === true,
+      source: text(obj.source),
+      ...(typeof rawName === "string" ? { tool_name: Object.hasOwn(tools, rawName) ? tools[rawName] : rawName, tool_input: { ...args, file_path: text(args.file_path, args.path, args.filePath, args.absolute_path), command: text(args.command) } } : {}),
+    };
+  }
   if (host !== "cursor") return obj as HookInput;
 
   const eventName = typeof obj.hook_event_name === "string" ? obj.hook_event_name : undefined;
@@ -2105,11 +2185,29 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
 }
 
 /**
+ * Cursor and Copilot also run the hooks in `.claude/settings.json`. When their own GraphWard hook
+ * file handles the event, Claude Code's copy stays silent, so notes and tests do not come twice.
+ * Neither can put a prompt note in front of the agent, so that work is skipped there too.
+ */
+function handledByOwnHooks(event: HookEvent, root: string, input: HookInput): boolean {
+  // `cursor_version` is in every Cursor payload. Copilot's Claude-style payload has a `timestamp`
+  // and no `permission_mode`; Claude Code sends no timestamp.
+  const file = typeof input.cursor_version === "string" ? ".cursor/hooks.json"
+    : typeof input.timestamp === "string" && input.permission_mode === undefined ? ".github/hooks/graphward.json" : undefined;
+  if (!file) return false;
+  try {
+    const own = readFileSync(path.join(root, file), "utf8");
+    return own.includes(`hook ${event} --host `) || event === "user-prompt-submit" && own.includes("hook stop --host ");
+  } catch { return false; }
+}
+
+/**
  * Run a hook event. Managed mutation failures deny; advisory event failures
  * remain unavailable rather than certifying readiness.
  */
 export async function runHook(event: HookEvent, root: string, input: HookInput, host: HookHost = "claude-code"): Promise<HookResult> {
   try {
+    if (host === "claude-code" && handledByOwnHooks(event, root, input)) return { exitCode: 0 };
     const config = await loadHookConfig(root);
     let decision: HookDecision;
     switch (event) {

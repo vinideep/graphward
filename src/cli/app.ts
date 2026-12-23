@@ -1718,6 +1718,7 @@ export async function main(): Promise<void> {
     } else {
       output.write("Open your selected AI IDE and invoke the installed initialization workflow.\n");
     }
+    if (ides.includes("cline")) output.write(`${(await import("../adapters/cline-setup.js")).clineSetupStep(options.root).join("\n")}\n`);
   }
   process.exitCode = result.conflicts > 0 ? 1 : 0;
   if (readline) readline.close();

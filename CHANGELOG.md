@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+Run `graphward update` in existing projects to get the changes for Codex, Cursor, Copilot, Gemini CLI, Command Code and Cline. Codex asks you to review its hooks again, because their definition changed.
+
+### Added
+- **The affected tests run at the end of a turn in Codex, Cursor, GitHub Copilot, Gemini CLI and Command Code too.** A failure goes back to the agent once. Codex and Cursor were only told to run `verify`; the other three had no hooks. Copilot, Gemini CLI and Command Code also get the note about callers an edit has not updated.
+- **GraphWard's tools are connected in GitHub Copilot, Gemini CLI and Command Code.** Their instructions already named the tools, but nothing connected them. Your own settings in the same files are kept. For Cline, which has only a global file, the install prints the one step to do.
+
+### Changed
+- **Every IDE gets the short instructions.** Codex, Cursor, Antigravity, Cline, Roo Code and Command Code loaded 4,300 to 13,300 characters in every session; now it is about 620 to 1,620. The long text named an agent and workflows that are not installed by default and asked for approval of each feature. Each text now names only what that IDE has. `"instructions": "full"` keeps the long rules.
+- **Claude Code's hooks stay silent in Cursor and Copilot** when those have their own GraphWard hooks. Both also run `.claude/settings.json`, so tests and notes could come twice.
+
 ### Fixed
 - **GraphWard works on Windows.** The first complete test run there found these; all tests that apply to Windows pass now.
   - The tests run at the end of each turn always "failed": file names were quoted in a way `cmd.exe` does not understand.

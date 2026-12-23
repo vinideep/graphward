@@ -9,7 +9,7 @@ import {
   prepareRendered,
   selectWorkflowMode,
 } from "../token-optimizer.js";
-import { claudeCodeHookSettings, cursorHookSettings, codexHookSettings, antigravityHookSettings, defaultConfigFile } from "../hooks/index.js";
+import { claudeCodeHookSettings, cursorHookSettings, codexHookSettings, antigravityHookSettings, commandCodeHookSettings, copilotHookSettings, geminiHookSettings, defaultConfigFile } from "../hooks/index.js";
 import { MCP_TOOL_SUMMARY, mcpServerRegistration } from "../mcp/index.js";
 import { IDE_IDS, type IdeId, type RenderedFile } from "../types.js";
 import { HOST_PROFILES } from "./capabilities.js";
@@ -106,18 +106,51 @@ Advanced tools (simulation, risk, graph slicing, experiments, handoffs, learned 
 CLI equivalents: \`npx gw map|gate <name>|verify|freshness|context|claims verify|git-analysis .\`. \`gate\` and \`verify\` exit non-zero on failure, so they work in CI too.
 `;
 
+/** What GraphWard really does in a host, so its instructions never promise something that is missing. */
+interface HostReach {
+  /** The host lets a hook add the context note to the user's prompt. */
+  promptNote: boolean;
+  /** The project configuration connects the `graphward` MCP server wherever the host runs. */
+  tools: boolean;
+  /** An end-of-turn hook runs the affected tests and can send the agent back. */
+  runsTests: boolean;
+}
+const HOST_REACH: Record<IdeId, HostReach> = {
+  "claude-code": { promptNote: true, tools: true, runsTests: true },
+  codex: { promptNote: true, tools: true, runsTests: true },
+  antigravity: { promptNote: false, tools: true, runsTests: true },
+  "antigravity-cli": { promptNote: false, tools: true, runsTests: true },
+  cursor: { promptNote: false, tools: true, runsTests: true },
+  // Copilot's cloud agent reads the same instructions but not the project's MCP file.
+  "github-copilot": { promptNote: false, tools: false, runsTests: true },
+  "gemini-cli": { promptNote: false, tools: true, runsTests: true },
+  commandcode: { promptNote: false, tools: true, runsTests: true },
+  // Cline reads MCP servers only from a global file, which the user edits once.
+  cline: { promptNote: false, tools: false, runsTests: false },
+  "roo-code": { promptNote: false, tools: true, runsTests: false },
+  generic: { promptNote: false, tools: false, runsTests: false },
+};
+
+/** Hosts that read the same AGENTS.md. */
+const AGENTS_MD_HOSTS: readonly IdeId[] = ["codex", "antigravity-cli", "commandcode", "generic"];
+
+/** One file, several readers: it may only say what is true in every one of them. */
+function sharedReach(ides: readonly IdeId[]): HostReach {
+  const reach = ides.map(ide => HOST_REACH[ide]);
+  return { promptNote: reach.every(item => item.promptNote), tools: reach.every(item => item.tools), runsTests: reach.every(item => item.runsTests) };
+}
+
 /**
  * `"instructions": "lean"` (seeded for new installs): a ~150-token block instead of ~1.5k tokens
  * of process rules the model re-reads every turn. It names only what changes the agent's behaviour:
  * use the context note, use the graph tools for callers/impact, let Stop run the tests.
  */
-const leanInstructions = (nativeHooks: boolean) => `# GraphWard
+const leanInstructions = (reach: HostReach) => `# GraphWard
 
 GraphWard keeps a code graph and search index of this repository.
 
-- A request may arrive with a short GraphWard context note (relevant files, tests, importers). Start from it instead of searching broadly.
-- For "where is X defined", "who calls X" or "what breaks if I change Y", call the \`graphward\` MCP tools \`find_symbol\`, \`who_calls\` or \`analyze_change_impact\` instead of repeated grep.
-- Run only the specific tests you need, not the whole suite.${nativeHooks ? " When you finish, GraphWard runs the affected tests and reports failures; fix those." : " Before finishing, run `npx gw verify .`."}
+${reach.promptNote ? "- A request may arrive with a short GraphWard context note (relevant files, tests, importers). Start from it instead of searching broadly.\n" : ""}- For "where is X defined", "who calls X" or "what breaks if I change Y", call the \`graphward\` MCP tools \`find_symbol\`, \`who_calls\` or \`analyze_change_impact\`${reach.tools ? "" : ", when they are connected,"} instead of repeated grep.
+- Run only the specific tests you need, not the whole suite.${reach.runsTests ? " When you finish, GraphWard runs the affected tests and reports failures; fix those." : " Before finishing, run `npx gw verify .`."}
 - Workflows such as \`initialize-graphward\`, \`sync-graphward\`, \`analyze-impact\` and \`review-engineering-change\` are available when asked for; they are optional.
 `;
 
@@ -127,9 +160,7 @@ function providerInstructions(options: {
   indexPath: string;
   nativeHooks: boolean;
   workflowMode?: WorkflowMode;
-  lean?: boolean;
 }): string {
-  if (options.lean) return leanInstructions(options.nativeHooks);
   const agentLine = options.agentsPath
     ? `- When the ${options.agentsPath} directory is available, start non-trivial work with the engineering-orchestrator custom agent. It routes the request to the right specialist and keeps the workflow evidence-based.`
     : "- This provider has no installed custom-agent surface; route non-trivial work through a GraphWard entry workflow.";
@@ -137,7 +168,7 @@ function providerInstructions(options: {
   return modeInstructions(options.workflowMode)
     .replace(/- When a provider-installed custom-agent directory[^\n]+/, agentLine)
     .replace(/- \*\*Route before loading skills\.\*\*[^\n]+/, routingLine)
-    + `\n- ${options.nativeHooks ? "Native hook integration is generated. Discovery, connection and enforcement require separate host qualification; hooks are guardrails with documented bypasses." : "This provider has no GraphWard runtime hooks; run `gw verify` and applicable `gw gate` commands in CI before completion."}\n`
+    + `\n- ${options.nativeHooks ? "Native hook integration is generated. Discovery, connection and enforcement require separate host qualification; hooks are guardrails with documented bypasses." : "GraphWard hooks run here after edits and when you finish, where they run the affected tests and report failures; fix those. Edits are not gated. Run applicable `gw gate` commands in CI."}\n`
     + (options.nativeHooks ? options.workflowMode === "concise"
       ? "- **Task gate.** Hooks retain mutation readiness and conservative tool-effect checks; names and read-only request intent never grant authority. To edit: `propose_task_contract` with the native host/session → obtain the user's current confirmation through `howToConfirm` → `prepare_task_context` with taskId → `get_task_readiness`. Respect actual target scope, project/domain safeguards and native permissions. Finish changed source with verification: under `hooks.stopVerify: \"auto\"` the Stop hook runs the affected tests itself, so just finish and fix any failure it reports; otherwise run the `verify` command Stop names, once (in the foreground with a long timeout, or in the background when Stop says it takes longer, then end your turn; never poll or restart it); unchanged read-only sessions may exempt pre-existing dirt only when complete bound provenance proves it.\n"
       : "- **Task gate.** Until a task is confirmed, hooks gate file edits inside the project, write-capable shell commands, and MCP filesystem/local execution effects. Read-only search and safe source pipelines remain available; tool names alone grant no exemption. Browser operations with local output paths are edits. Trusted GraphWard recovery tools remain reachable; running checks is not read-only provenance. To edit: `propose_task_contract` (pass host and sessionId; scope accepts prefixes or globs) → follow its `howToConfirm` (Claude Code: `AskUserQuestion` containing the exact challenge with an `Approve scope` option) → `prepare_task_context` with taskId → `get_task_readiness`. Edits inside the confirmed scope keep context valid; external file edits remain governed by native permissions; finish with verification: under `hooks.stopVerify: \"auto\"` the Stop hook runs the affected tests itself, so just finish and fix any failure it reports; otherwise run the `verify` command Stop names, once (in the foreground with a long timeout, or in the background when Stop says it takes longer, then end your turn; never poll or restart it). Checks, builds and housekeeping with no behavior change use contract kind `chore`. **Request lanes:** under `hooks.promptTriage: \"auto\"` the prompt hook tells you how to handle each request: answer questions with the supplied context; make concrete fixes directly (scope and verification are automatic); for a vague change request ask the listed questions with AskUserQuestion before editing, then proceed with the answers. Under `hooks.taskGate: \"auto\"` the user's request (with those answers) approves any fix, chore, feature or refactor, so just make it: no proposal or `Approve scope` question, except when GraphWard blocks a sensitive file (.claude, .github, auth, secrets, migrations, gw.config, lockfiles). Under `\"auto-low-risk\"` only a fully specified feature or refactor with a narrow non-sensitive scope is approved by the request; any other feature or refactor is proposed and approved with AskUserQuestion in the same turn, never by ending your turn.\n" : "");
@@ -577,7 +608,12 @@ implementation request:
   );
 }
 
-async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: WorkflowMode, lean = false): Promise<RenderedFile[]> {
+async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: WorkflowMode, lean: boolean, installed: readonly IdeId[]): Promise<RenderedFile[]> {
+  // AGENTS.md is rendered by every host that reads it, so its text must not depend on which one renders it.
+  const agentsMd = () => block("AGENTS.md", lean ? leanInstructions(sharedReach(AGENTS_MD_HOSTS.filter(id => installed.includes(id)))) : modeInstructions(workflowMode), ide);
+  // Hosts with an always-on rule file: the short text, or the full rules with the skill routing.
+  const ruleText = async (routingPath?: string, indexPath?: string) => lean ? leanInstructions(HOST_REACH[ide])
+    : prepareRendered(await readModeTemplate("rules", "graphward", workflowMode)) + (routingPath && indexPath ? `\n\n${routingInstructions(routingPath, indexPath)}` : "");
   switch (ide) {
     case "antigravity": {
       const [bundle, agents, workflows] = await Promise.all([
@@ -598,7 +634,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         ...bundle,
         ...agents,
         ...workflows,
-        await antigravityRule(ide, workflowMode),
+        antigravityRule(ide, await ruleText()),
       ];
     }
     case "antigravity-cli": {
@@ -618,8 +654,8 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         ...agents,
         ...workflows,
         // The CLI reads the same always-on workspace rules as the IDE (checked with agy 2026-11-29).
-        await antigravityRule(ide, workflowMode),
-        block("AGENTS.md", modeInstructions(workflowMode), ide),
+        antigravityRule(ide, await ruleText()),
+        agentsMd(),
       ];
     }
     case "codex": {
@@ -643,7 +679,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         ...workflows,
         ...codexAgents,
 
-        block("AGENTS.md", modeInstructions(workflowMode), ide),
+        agentsMd(),
       ];
     }
     case "generic": {
@@ -657,7 +693,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         }),
         workflowsAt(".agents/workflows", ide, workflowMode),
       ]);
-      return [...bundle, ...workflows, block("AGENTS.md", modeInstructions(workflowMode), ide)];
+      return [...bundle, ...workflows, agentsMd()];
     }
     case "claude-code": {
       const [bundle, agents, commands] = await Promise.all([
@@ -678,14 +714,13 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         jsonMerge(".claude/settings.json", claudeCodeHookSettings(), ide),
         jsonMerge(".mcp.json", mcpServerRegistration(projectRoot), ide),
         seed(".graphward/gw.config.json", defaultConfigFile(), ide),
-        block("CLAUDE.md", providerInstructions({ agentsPath: ".claude/agents/", routingPath: ".claude/WORKFLOW-ROUTING.md", indexPath: ".claude/skills/SKILLS-INDEX.md", nativeHooks: true, workflowMode, lean }) + (lean ? "" : workflowMode === "concise" ? claudeCodeInstructions
+        block("CLAUDE.md", lean ? leanInstructions(HOST_REACH[ide]) : providerInstructions({ agentsPath: ".claude/agents/", routingPath: ".claude/WORKFLOW-ROUTING.md", indexPath: ".claude/skills/SKILLS-INDEX.md", nativeHooks: true, workflowMode }) + (workflowMode === "concise" ? claudeCodeInstructions
           .replace("a validation command actually ran", "a passing verification receipt covers changed source")
           .replace("Hooks are fail-safe: with no intelligence installed they do nothing.", "Managed mutation-readiness errors remain fail-closed; discovery and native permissions retain their own boundaries.") : claudeCodeInstructions), ide),
       ];
     }
     case "cursor": {
-      const ruleContent = prepareRendered(await readModeTemplate("rules", "graphward", workflowMode));
-      const rule = `---\ndescription: GraphWard orchestration and synchronization rules\nalwaysApply: true\n---\n\n${ruleContent}\n\n${routingInstructions(".cursor/WORKFLOW-ROUTING.md", ".cursor/skills/SKILLS-INDEX.md")}`;
+      const rule = `---\ndescription: GraphWard orchestration and synchronization rules\nalwaysApply: true\n---\n\n${await ruleText(".cursor/WORKFLOW-ROUTING.md", ".cursor/skills/SKILLS-INDEX.md")}`;
       const [bundle, commands] = await Promise.all([
         skillBundle(ide, {
           workflowMode,
@@ -729,7 +764,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         ...bundle,
         ...agentFiles,
         ...promptFiles,
-        block(".github/copilot-instructions.md", providerInstructions({ agentsPath: ".github/agents/", routingPath: ".github/WORKFLOW-ROUTING.md", indexPath: ".github/skills/SKILLS-INDEX.md", nativeHooks: false, workflowMode, lean }), ide),
+        block(".github/copilot-instructions.md", lean ? leanInstructions(HOST_REACH[ide]) : providerInstructions({ agentsPath: ".github/agents/", routingPath: ".github/WORKFLOW-ROUTING.md", indexPath: ".github/skills/SKILLS-INDEX.md", nativeHooks: false, workflowMode }), ide),
       ];
     }
     case "gemini-cli": {
@@ -771,7 +806,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
       return [
         ...bundle,
         ...commands,
-        block("GEMINI.md", providerInstructions({ routingPath: ".agents/WORKFLOW-ROUTING.md", indexPath: ".agents/skills/SKILLS-INDEX.md", nativeHooks: false, workflowMode, lean }), ide),
+        block("GEMINI.md", lean ? leanInstructions(HOST_REACH[ide]) : providerInstructions({ routingPath: ".agents/WORKFLOW-ROUTING.md", indexPath: ".agents/skills/SKILLS-INDEX.md", nativeHooks: false, workflowMode }), ide),
       ];
     }
     case "commandcode": {
@@ -796,13 +831,11 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
       return [
         ...bundle,
         ...commands,
-        block("AGENTS.md", modeInstructions(workflowMode), ide),
+        agentsMd(),
       ];
     }
     case "roo-code": {
-      const ruleContent = prepareRendered(await readModeTemplate("rules", "graphward", workflowMode));
-      const routing = routingInstructions(".roo/WORKFLOW-ROUTING.md", ".roo/skills/SKILLS-INDEX.md");
-      const finalRule = `${ruleContent}\n\n${routing}`;
+      const finalRule = await ruleText(".roo/WORKFLOW-ROUTING.md", ".roo/skills/SKILLS-INDEX.md");
       const [bundle] = await Promise.all([
         skillBundle(ide, {
           workflowMode,
@@ -819,9 +852,7 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
       ];
     }
     case "cline": {
-      const ruleContent = prepareRendered(await readModeTemplate("rules", "graphward", workflowMode));
-      const routing = routingInstructions(".cline/WORKFLOW-ROUTING.md", ".cline/skills/SKILLS-INDEX.md");
-      const finalRule = `${ruleContent}\n\n${routing}`;
+      const finalRule = await ruleText(".cline/WORKFLOW-ROUTING.md", ".cline/skills/SKILLS-INDEX.md");
       const [bundle] = await Promise.all([
         skillBundle(ide, {
           workflowMode,
@@ -864,6 +895,22 @@ async function hostIntegration(ide: IdeId, projectRoot: string, workflowMode: Wo
     outputs.push(jsonMerge(".agents/hooks.json", antigravityHookSettings(ide), ide));
     outputs.push(seed(".graphward/gw.config.json", defaultConfigFile(), ide));
   }
+  // Copilot (CLI and VS Code) and Command Code read the same project file as Claude Code.
+  if (ide === "github-copilot") {
+    outputs.push(jsonMerge(".mcp.json", mcpServerRegistration(projectRoot), ide));
+    outputs.push(file(".github/hooks/graphward.json", copilotHookSettings(), ide));
+    outputs.push(seed(".graphward/gw.config.json", defaultConfigFile(), ide));
+  }
+  if (ide === "commandcode") {
+    outputs.push(jsonMerge(".mcp.json", mcpServerRegistration(projectRoot), ide));
+    outputs.push(jsonMerge(".commandcode/settings.json", commandCodeHookSettings(), ide));
+    outputs.push(seed(".graphward/gw.config.json", defaultConfigFile(), ide));
+  }
+  if (ide === "gemini-cli") {
+    const settings = { ...JSON.parse(mcpServerRegistration(projectRoot)), ...JSON.parse(geminiHookSettings()) };
+    outputs.push(jsonMerge(".gemini/settings.json", JSON.stringify(settings, null, 2) + "\n", ide));
+    outputs.push(seed(".graphward/gw.config.json", defaultConfigFile(), ide));
+  }
   if (ide === "cursor") outputs.push(...await agentsAt(".cursor/agents", ide, workflowMode));
   return outputs;
 }
@@ -883,8 +930,7 @@ function isKvCachePinned(path: string): boolean {
  */
 export const ANTIGRAVITY_VERIFY_NOTE = "## Verification (Antigravity)\n\nUnder `hooks.stopVerify: \"auto\"` (the default for new installs) GraphWard's Stop hook runs the tests affected by your change when you finish. Do not run the test suite, `npm test` or `gw verify` yourself, and never poll a background test run: just finish, and fix any failure the Stop hook reports. Run a single focused test file only when you need it to debug a failure.";
 
-async function antigravityRule(owner: IdeId, workflowMode: WorkflowMode): Promise<RenderedFile> {
-  const ruleContent = prepareRendered(await readModeTemplate("rules", "graphward", workflowMode));
+function antigravityRule(owner: IdeId, ruleContent: string): RenderedFile {
   return file(".agents/rules/graphward.md", `---\ntrigger: always_on\n---\n\n${ruleContent}\n\n${ANTIGRAVITY_VERIFY_NOTE}\n`, owner);
 }
 
@@ -926,7 +972,7 @@ export async function renderAdapters(ides: IdeId[], projectRoot = process.cwd())
   const { createConsolidatedRegistry } = await import("../mcp/consolidated.js");
   const toolContracts = (await createConsolidatedRegistry(projectRoot)).list();
   const outputs = await surfaceStore.run(installSurface(config), () =>
-    Promise.all(unique.map(async ide => [...await renderAdapter(ide, projectRoot, workflowMode, lean), ...await hostIntegration(ide, projectRoot, workflowMode)])));
+    Promise.all(unique.map(async ide => [...await renderAdapter(ide, projectRoot, workflowMode, lean, unique), ...await hostIntegration(ide, projectRoot, workflowMode)])));
   const invocation = resolveRuntimeInvocation();
   const command = [invocation.command, ...invocation.args].map(value => quoteShellArgument(value)).join(' ');
   const files = mergeRenderedFiles([...outputs.flat(), { path: ".graphward/providers/tool-contracts.json", content: JSON.stringify({ schemaVersion: 1, tools: toolContracts }, null, 2) + "\n", kind: "file", owners: unique }]);
