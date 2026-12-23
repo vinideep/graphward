@@ -109,10 +109,18 @@ Separate Claude sessions (two Opus 5.5, one Sonnet 5.5) wrote the tickets, rules
 
 The rule was: at least plain Opus's share, and no more than 5 points below Opus told to ask. Both models meet it.
 
-- **One ticket was missed.** GraphWard took `job_retries` for a bug fix, because it opens with a complaint ("just die on the first hiccup"), and asked nothing in all three runs (0.88, 0.69, 0.69). On the five tickets it recognised, Haiku and Sonnet both pass 98%, Opus told to ask 97%.
+- **One ticket was missed.** GraphWard took `job_retries` for a bug fix, because it opens with a complaint ("just die on the first hiccup"), and asked nothing in all three runs (0.88, 0.69, 0.69). Section 7 has the fix. On the five tickets it recognised, Haiku and Sonnet both pass 98%, Opus told to ask 97%.
 - **Three topics are close to earlier tickets** (`filter_ops`, `job_retries`, `seat_change_proration`). On the three new topics Haiku + GraphWard passes 99%, Sonnet + GraphWard 98%, plain Opus 91%, Opus told to ask 100%; on the close ones 90%, 88%, 84% and 93%.
 - **22 runs were repeated.** The computer slept during the runs on `filter_ops` and `top_customers`: no model answered, and the untouched project was graded. Those records were set aside and the same jobs run again with the same build. The runner now marks such a run invalid.
 - One plain Sonnet run on `job_retries` took 40 minutes because of the same sleep. Its work was finished, so it is kept.
+
+## 7. After the test: the missed ticket (commit 56daaec)
+
+The tables of section 6 are from before this fix and stay as they are. Two or more inputs a ticket asks for by name ("take `retries` and `backoffMs`") now count like inputs in braces, so a complaint in front no longer makes it a bug fix.
+
+- `job_retries` again with GraphWard: Haiku 0.94 and 0.94 (0.88 and 0.69 before), Sonnet 0.94 (0.69 before), with 5 to 9 questions. Opus told to ask had 0.94. All of them miss the same check, what happens when an id is added twice.
+- 24 new requests that open with a complaint, written before the fix (`benchmark/triage/tickets.mjs`): new work recognised 5 → 11 of 12, bug reports left as fixes 12 of 12 both times. The other request sets did not change.
+- This ticket is now used for tuning. A later claim needs new tickets.
 
 ## Corrections made after seeing scores
 
