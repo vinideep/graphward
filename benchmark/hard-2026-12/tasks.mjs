@@ -106,21 +106,21 @@ The best combination has the biggest discount. If several have, take the one wit
 const SPLIT = { x1_filter: "tune", x3_proration: "tune", x5_oversell: "tune", x7_reports: "tune", x2_queue: "held-out", x4_partial_refund: "held-out", x6_event_version: "held-out", x8_promotions: "held-out" };
 export const KIND = { x1_filter: "logic", x2_queue: "logic", x3_proration: "logic", x8_promotions: "logic", x4_partial_refund: "cross-file", x5_oversell: "cross-file", x6_event_version: "cross-file", x7_reports: "cross-file" };
 
-const testNames = (file) => [...readFileSync(file, "utf8").matchAll(/^test\((['"])(.*?)\1,/gm)].map((match) => match[2]);
+const testNames = (file) => [...readFileSync(file, "utf8").matchAll(/^test\((['"`])((?:\\.|(?!\1).)*)\1\s*,/gm)].map((match) => match[2].replace(/\\(['"`])/g, "$1"));
 export const hiddenChecks = (id) => testNames(path.join(here, "hidden", `${id}.test.js`));
 
 /**
  * One check per hidden test, and one for the project's own tests as they were at the start. A test
  * that never reports (an endless loop, a file that does not load) has failed.
  */
-export function gradeDir(id, dir) {
+export function gradeDir(id, dir, hidden = path.join(here, "hidden", `${id}.test.js`)) {
   const work = path.join(dir, ".hidden-grade");
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  cpSync(path.join(here, "hidden", `${id}.test.js`), path.join(work, "hidden.test.js"));
+  cpSync(hidden, path.join(work, "hidden.test.js"));
   for (const name of readdirSync(path.join(PROJECT, "test"))) cpSync(path.join(PROJECT, "test", name), path.join(work, name));
   const run = (files) => spawnSync(process.execPath, ["--test", "--test-reporter=tap", "--test-timeout=10000", ...files], { cwd: work, encoding: "utf8", timeout: 90_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 }).stdout ?? "";
-  const names = hiddenChecks(id);
+  const names = testNames(hidden);
   const ok = new Set([...run(["hidden.test.js"]).matchAll(/^\s*ok \d+ - (.*)$/gm)].map((match) => match[1].replaceAll("\\#", "#").trim()));
   const own = readdirSync(work).filter((name) => name.endsWith(".test.js") && name !== "hidden.test.js");
   const visible = run(own);

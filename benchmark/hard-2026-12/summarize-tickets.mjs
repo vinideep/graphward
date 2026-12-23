@@ -3,7 +3,10 @@
 // Short-ticket runs (../spec-2026-12/run.mjs with scenarios.mjs): share of hidden checks passed.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { SCENARIOS } from "./scenarios.mjs";
+import { pathToFileURL } from "node:url";
+
+// TICKETS=independent.mjs for the tickets written by others.
+const { SCENARIOS } = await import(process.env.TICKETS ? pathToFileURL(path.resolve(import.meta.dirname, process.env.TICKETS)).href : "./scenarios.mjs");
 
 const NAMES = { "baseline plain": "plain", "baseline ask": "plain, told to ask", "graphward plain": "+ GraphWard" };
 const cells = new Map();
