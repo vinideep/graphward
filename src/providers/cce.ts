@@ -6,6 +6,7 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
+import { hostEnv } from "../process/host-env.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
 import { defaultProviderHome, providerStatus } from "./manager.js";
 import { computeProviderSourceSnapshot, PROVIDER_DIR, pruneProviderWorkspace, syncProviderWorkspace, toCanonicalPath } from "./workspace.js";
@@ -173,7 +174,7 @@ export async function runCceIndex(
     "",
   ].join("\n"));
   const cceEnv = {
-    ...process.env,
+    ...hostEnv(),
     NO_COLOR: "1",
     PYTHONUNBUFFERED: "1",
     CCE_EMBED_BACKEND: "fastembed",
@@ -289,7 +290,7 @@ export async function startBackgroundCceIndex(root: string, invocation: { comman
   const logPath = path.join(canonicalRoot, CCE_BACKGROUND_LOG);
   const fd = openSync(logPath, "w");
   try {
-    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: canonicalRoot, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: canonicalRoot, detached: true, stdio: ["ignore", fd, fd], env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
     if (!child.pid) return { started: false, message: "CCE background indexing could not be started; native scoped retrieval remains active." };
     const job: CceBackgroundJob = { pid: child.pid, startedAt: new Date().toISOString(), logPath: CCE_BACKGROUND_LOG };
     await writeAtomic(path.join(canonicalRoot, CCE_BACKGROUND_PATH), job);
@@ -412,7 +413,7 @@ async function verifiedChunk(root: string, relative: string, startLine: number, 
 }
 
 /** Words that describe the request rather than the code, so they must not drive ranking. */
-const QUERY_STOPWORDS = new Set(("the and for that this with from which what where when how does into only its are was were has have had fix bug bugs find cause please make sure function functions file files code project report reports should must not all any one run running whose there then than also still use used using new add change changes decide decides whether current gets get set sets let like want need would could can will about after before every each some such them they their there here our your you why who whom being been more most other others same very just via per").split(" "));
+const QUERY_STOPWORDS = new Set(("the and for that this with from which what where when how does into only its are was were has have had fix bug bugs find cause please make sure function functions file files code project report reports should must not all any one run running whose there then than also still use used using new add change changes decide decides whether current gets get set sets let like want need would could can will about after before every each some such them they their there here our your you why who whom being been more most other others same very just via per speed faster slow slower quick quickly improve better big bigger large larger huge small lot lots implemented implement").split(" "));
 const CODE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".java", ".rb", ".php", ".cs", ".kt", ".swift", ".scala", ".c", ".h", ".cc", ".cpp", ".hpp", ".vue", ".svelte", ".sql", ".sh"]);
 
 /** Lines longer than this are damped (prose in strings, generated text); weight falls as sqrt(LONG_LINE / length). */
@@ -461,7 +462,13 @@ export async function nativeScopedSearch(root: string, query: string, approvedPa
   const scored: Array<{ path: string; start: number; end: number; score: number }> = [];
   for (const { relative, lines } of files) {
     const lowerPath = relative.toLowerCase();
-    const pathScore = terms.reduce((score, term) => score + (lowerPath.includes(term) ? 0.5 * (idf.get(term) ?? 0) : 0), 0);
+    // A term that names a directory or the file itself ("freshness" → src/freshness/) marks the module
+    // the request is about, however common the word is in the rest of the code: without this, "Speed up
+    // the freshness report" ranked a regex mentioning "faster" above src/freshness (TKT-036).
+    const segments = lowerPath.replace(/\.[a-z0-9]+$/, "").split(/[/._-]/).filter(Boolean);
+    const pathScore = terms.reduce((score, term) => score
+      + (segments.some(segment => segment.startsWith(term) && segment.length - term.length <= 6) ? Math.max(1, idf.get(term) ?? 0)
+        : lowerPath.includes(term) ? 0.5 * (idf.get(term) ?? 0) : 0), 0);
     const extension = path.extname(relative).toLowerCase();
     const kindWeight = !CODE_EXTENSIONS.has(extension) ? 0.6 : /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\./.test(relative) ? 0.8 : 1;
     const present = lines.map(line => terms.filter(term => line.includes(term)));
@@ -505,7 +512,8 @@ export async function nativeScopedSearch(root: string, query: string, approvedPa
   return chunks.filter((chunk): chunk is RetrievedCodeChunk => Boolean(chunk));
 }
 
-type SearchOptions = { topK?: number; runner?: ProcessRunner; providerHome?: string; signal?: AbortSignal; cache?: boolean };
+/** `nativeOnly`: skip CCE whatever the policy (the model-free retrieval benchmark ranks natively). */
+type SearchOptions = { topK?: number; runner?: ProcessRunner; providerHome?: string; signal?: AbortSignal; cache?: boolean; nativeOnly?: boolean };
 
 export async function searchCodeContext(root: string, query: string, approvedPaths: string[], options: SearchOptions = {}): Promise<CodeRetrievalResult> {
   // Work started in parallel finishes before returning, on every path, so callers never see
@@ -519,7 +527,7 @@ async function searchCodeContextWith(root: string, query: string, approvedPaths:
   const topK = Math.max(1, Math.min(options.topK ?? 5, 50));
   const runner = options.runner ?? runProcess;
   const config = await loadGwConfig(root);
-  if (config.providers.policy === "native") {
+  if (config.providers.policy === "native" || options.nativeOnly) {
     return { chunks: await nativeScopedSearch(root, query, approvedPaths, topK), provider: "native", providerHealth: "disabled", fallbackUsed: false, staleRejected: 0, scopeRejected: 0, message: "Native lexical retrieval selected explicitly; no provider invoked." };
   }
   // Independent reads run together; the native ranking used for fusion starts now as well, so it
@@ -559,7 +567,7 @@ async function searchCodeContextWith(root: string, query: string, approvedPaths:
   const cached = useCache ? await readCachedSearch(cacheKey) : undefined;
   let result: { command: string; args: string[]; exitCode: number; stdout: string; stderr: string; error?: string; timedOut?: boolean };
   let providerInvoked = false;
-  const cceEnv = { ...process.env, CI: "1", NO_COLOR: "1", HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", CCE_EMBED_BACKEND: "fastembed", CCE_FASTEMBED_CACHE_PATH: modelCache };
+  const cceEnv = { ...hostEnv(), CI: "1", NO_COLOR: "1", HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", CCE_EMBED_BACKEND: "fastembed", CCE_FASTEMBED_CACHE_PATH: modelCache };
   // A warm worker (cce-worker.ts) answers in ~15 ms instead of a ~1.2 s CLI start. Test runners
   // (an injected runner) always use the CLI path.
   const warmIdentity = JSON.stringify([resolved!.storagePath, resolved!.partition, manifest.generatedAt, binaryHash]);

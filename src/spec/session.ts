@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { matchUserAnswer, readUserWords } from "./answers.js";
+import { ASK_IN_CHAT, RULES_LEFT } from "./ask.js";
 
 /**
  * Grounded question sessions (docs/plans/2026-12-specs-and-clarification.md).
@@ -241,12 +242,16 @@ export async function recordAnswers(root: string, slug: string, answers: Array<{
     if (!checked) { unmatched.push(id); continue; }
     updates.push([node, { answer: checked.answer, userSaid: checked.userSaid, verified: true }]);
   }
-  if (unmatched.length) {
-    throw new Error(`No answer from the user found for ${unmatched.join(", ")}. Ask through AskUserQuestion (the question text as "next" returns it), or pass quote with the user's exact words from their message. Never answer for the user; if they said to use your judgement, record that with their words as the quote.`);
+  // One answer that cannot be matched must not cost the others: agents asked the user everything again.
+  if (updates.length) {
+    session.round += 1;
+    for (const [node, update] of updates) Object.assign(node, { status: "answered", answeredBy: "user", round: session.round, answeredAt: now, reason: undefined, ...update });
+    await saveSession(root, session);
   }
-  session.round += 1;
-  for (const [node, update] of updates) Object.assign(node, { status: "answered", answeredBy: "user", round: session.round, answeredAt: now, reason: undefined, ...update });
-  await saveSession(root, session);
+  if (unmatched.length) {
+    const kept = updates.length ? `Recorded: ${updates.map(([node]) => node.id).join(", ")} (do not ask these again). ` : "";
+    throw new Error(`${kept}No answer from the user found for ${unmatched.join(", ")}. Ask through AskUserQuestion (the question text as "next" returns it), or pass quote with the user's exact words from their message. Never answer for the user; if they said to use your judgement, record that with their words as the quote.`);
+  }
   return session;
 }
 
@@ -321,6 +326,14 @@ export interface NextStep {
   instruction: string;
 }
 
+/**
+ * Exact wording is the requirement agents miss most once they ask at all: in spec rounds 6–8 every miss
+ * of both GraphWard and a plain agent told to ask was a message's text (a line number in a warning, a
+ * "Changed <ID>" line, a setup message). A summary that says "prints the config location" hides the
+ * wording; a quoted line lets the user correct it before it is built.
+ */
+export const QUOTE_OUTPUT = "If the change prints anything new or changed (a success line, warning, error, label or help text), quote in that same question the exact text of each such line as you will print it, with placeholders like <path> or <id> and where it goes (stdout or stderr), and ask the user to correct the wording.";
+
 export function nextStep(session: SpecSession): NextStep {
   const status = new Map(session.nodes.map(node => [node.id, node.status]));
   const open = session.nodes.filter(node => node.status === "open");
@@ -333,10 +346,10 @@ export function nextStep(session: SpecSession): NextStep {
   let instruction: string;
   if (session.confirmedAt) instruction = "Confirmed. Write the spec from these decisions; do not re-ask them.";
   else if (facts.length) instruction = "First answer the open facts from the repository (search, read, find_symbol/who_calls) and record them with file:line evidence (action \"resolve\", or several at once as facts with answer + evidence in action \"add\"). Never ask the user a fact.";
-  else if (round.length) instruction = `Ask these ${round.length} question(s) in ONE AskUserQuestion call (as given: recommended option first), then record the answers with action "answer" (in the same call, add any follow-up questions and skip categories that do not apply). Do not ask anything the repository can answer.`;
+  else if (round.length) instruction = `Ask these ${round.length} question(s) in ONE AskUserQuestion call (as given: recommended option first), then record the answers with action "answer" (in the same call, add any follow-up questions and skip categories that do not apply). Do not ask anything the repository can answer. ${ASK_IN_CHAT}`;
   else if (open.length) instruction = "Open questions are waiting on prerequisites that are themselves open; settle those first.";
-  else if (cov.uncovered.length) instruction = `Coverage is incomplete: ${cov.uncovered.map(id => `${id} (${CATEGORIES[id]})`).join(", ")}. For each, add the questions this request raises (facts or decisions) with action "add", or mark the category not applicable with a reason using action "skip". Do it in one call: questions, facts with answer + evidence, and categories to skip together.`;
-  else instruction = "Every category is settled. Show the summary to the user and ask for a final yes; on yes call action \"confirm\". On changes, record them with \"answer\" first.";
+  else if (cov.uncovered.length) instruction = `Coverage is incomplete: ${cov.uncovered.map(id => `${id} (${CATEGORIES[id]})`).join(", ")}. Mark each not applicable with a reason (action "skip") unless the request leaves a real choice there; never make up a question to fill a category. Do it in one call: questions, facts with answer + evidence, and categories to skip together.`;
+  else instruction = `Every category is settled. ${RULES_LEFT} Then show the summary to the user and ask for a final yes. ${QUOTE_OUTPUT} On yes call action "confirm". On changes, record them with "answer" first.`;
   return {
     slug: session.slug, round: session.round,
     factsToResolve: facts.map(node => ({ id: node.id, question: node.question, hints: node.evidence })),

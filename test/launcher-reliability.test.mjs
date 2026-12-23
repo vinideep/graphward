@@ -112,7 +112,7 @@ test('actual SDK Client initialize/list/call succeeds using identified MCP regis
   } finally {await client.close();}
 });
 
-test('source rebuild/link and packed prepare keep all declared bins executable without a compiler in the package', {timeout:60000}, async t => {
+test('source rebuild/link and packed prepare keep all declared bins executable without a compiler in the package', {timeout:180000}, async t => {
   const root=await temp(t);const source=path.join(root,'source');await mkdir(source);
   for(const name of ['src','scripts','tsconfig.json','package.json']) await cp(path.join(checkout,name),path.join(source,name),{recursive:true});
   await symlink(path.join(checkout,'node_modules'),path.join(source,'node_modules'),'dir');

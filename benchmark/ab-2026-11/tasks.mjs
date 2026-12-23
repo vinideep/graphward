@@ -27,6 +27,41 @@ const GW_PATH = /^(?:\.graphward\/|\.claude\/|\.agents\/|\.codex\/|CLAUDE\.md$|A
 function projectChanges(dir) { return sh(dir, "git", ["status", "--porcelain"]).stdout.split("\n").filter(Boolean).map(l => l.slice(3).trim()).filter(f => !GW_PATH.test(f)); }
 function unmodifiedProject(dir) { return projectChanges(dir).length === 0; }
 
+
+// Suite D and the harder tasks (2026-12-22). Lines are read from the run directory at grading
+// time, so the ground truth is the snapshot's; an answer within 3 lines of a definition counts.
+function lineOf(dir, file, pattern) {
+  try { const index = readFileSync(path.join(dir, file), "utf8").split("\n").findIndex(line => pattern.test(line)); return index < 0 ? undefined : index + 1; } catch { return undefined; }
+}
+const near = (got, want) => want !== undefined && Number.isFinite(Number(got)) && Math.abs(Number(got) - want) <= 3;
+const ratio = (checks) => Number((checks.filter(Boolean).length / checks.length).toFixed(3));
+const ANSWER_SUFFIX = (shape) => `\n\nEnd your reply with a single line in exactly this format (no code fence):\nANSWER_JSON: ${shape}`;
+
+const H2_GUARD_TEST = String.raw`// Dead-export scope: files that only tests import (helpers, fixtures, e2e drivers) are not
+// production API, so their exports are never reported as dead.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { deadExportsGate } from '../dist/gates/dead-exports.js';
+
+test('exports in test-only folders are never reported as dead', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'gw-dead-scope-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const dir of ['src', 'e2e', 'test', 'spec']) await mkdir(path.join(root, dir), { recursive: true });
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'x', type: 'module' }));
+  await writeFile(path.join(root, 'src/app.ts'), 'export function used() { return 1; }\nexport function unusedThing() { return 2; }\n');
+  await writeFile(path.join(root, 'src/main.ts'), 'import { used } from "./app";\nused();\n');
+  await writeFile(path.join(root, 'e2e/driver.ts'), 'export function openBrowser() { return 1; }\n');
+  await writeFile(path.join(root, 'spec/helpers.ts'), 'export function makeUser() { return 1; }\n');
+  const result = await deadExportsGate(root);
+  const names = result.findings.map(finding => finding.message).join("\n");
+  assert.match(names, /unusedThing/, 'a real dead export is still reported');
+  assert.doesNotMatch(names, /openBrowser|makeUser/);
+});
+`;
+
 export const TASKS = {
   t1_impact: {
     kind: "impact-question",
@@ -336,6 +371,133 @@ ANSWER_JSON: {"function": "name", "file": "path/...", "route": "path/..."}`,
       const changed = projectChanges(dir);
       const checks = [behaviour.status === 0, suite.status === 0, changed.length >= 1 && changed.every(f => f === "lib/honeypot.ts" || /\.test\.tsx?$/.test(f))];
       return { pass: checks.every(Boolean), score: Number((checks.filter(Boolean).length / checks.length).toFixed(3)), detail: { checks, changed, suiteTail: suite.stdout.slice(-300) } };
+    },
+  },
+
+  // Suite D: exploration questions that name what they ask about.
+  d1_named_pair: {
+    kind: "exploration-named",
+    prompt: `Where are \`filesChangedSinceGraph\` and \`impactList\` defined (file and line of each definition), and what does \`filesChangedSinceGraph\` return when the graph's recorded workspace hash matches the current tree? Do not modify any files.${ANSWER_SUFFIX('{"filesChangedSinceGraph": {"file": "src/...", "line": 0}, "impactList": {"file": "src/...", "line": 0}, "whenHashMatches": "..."}')}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const fc = a.filesChangedSinceGraph ?? {}, il = a.impactList ?? {};
+      const checks = [
+        norm(fc.file) === "src/graph/index.ts", near(fc.line, lineOf(dir, "src/graph/index.ts", /export (?:async )?function filesChangedSinceGraph\b/)),
+        norm(il.file) === "src/context/impact-list.ts", near(il.line, lineOf(dir, "src/context/impact-list.ts", /export (?:async )?function impactList\b/)),
+        // An empty list, however it is worded ("[]", "Returns an empty array []"), and not a non-empty one.
+        /\[\s*\]|\bempty (?:array|list)\b/i.test(String(a.whenHashMatches ?? "")) && !/\bundefined\b|non-empty/i.test(String(a.whenHashMatches ?? "")),
+      ];
+      return { pass: checks.every(Boolean) && unmodified(dir), score: ratio(checks), detail: { checks, answer: a } };
+    },
+  },
+
+  d2_named_file: {
+    kind: "exploration-named",
+    prompt: `In src/hooks/daemon-client.ts, which function decides the socket path of the warm hook process, on which line is it defined, and which environment variables make it return no socket at all? Do not modify any files.${ANSWER_SUFFIX('{"function": "name", "line": 0, "envVars": ["..."]}')}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const vars = (a.envVars ?? []).map(v => norm(v).replace(/=.*$/, ""));
+      const checks = [
+        norm(a.function) === "daemonSocketPath",
+        near(a.line, lineOf(dir, "src/hooks/daemon-client.ts", /export function daemonSocketPath\b/)),
+        ["GRAPHWARD_NO_HOOK_DAEMON", "NODE_TEST_CONTEXT"].every(v => vars.includes(v)),
+      ];
+      return { pass: checks.every(Boolean) && unmodified(dir), score: ratio(checks), detail: { checks, answer: a } };
+    },
+  },
+
+  d3_module_word: {
+    kind: "exploration-named",
+    prompt: `In the audit module, which function decides whether a test run proves a finding or was a broken run that proves nothing? Give its file and the line it is defined on, and the exit statuses it treats as "the test command was not found". Do not modify any files.${ANSWER_SUFFIX('{"file": "src/...", "function": "name", "line": 0, "notFoundStatuses": [0]}')}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const statuses = new Set((a.notFoundStatuses ?? []).map(Number));
+      const checks = [
+        norm(a.file) === "src/audit/findings.ts", norm(a.function) === "classifyTestRun",
+        near(a.line, lineOf(dir, "src/audit/findings.ts", /export function classifyTestRun\b/)),
+        statuses.has(126) && statuses.has(127) && statuses.size === 2,
+      ];
+      return { pass: checks.every(Boolean) && unmodified(dir), score: ratio(checks), detail: { checks, answer: a } };
+    },
+  },
+
+  d4_named_caller: {
+    kind: "exploration-named",
+    prompt: `Which function in src/ calls \`withHostEnv\`, in which file and on which line is that call, and where is \`withHostEnv\` itself defined? Do not modify any files.${ANSWER_SUFFIX('{"caller": {"function": "name", "file": "src/...", "line": 0}, "definition": {"file": "src/...", "line": 0}}')}`,
+    grade(dir, finalText) {
+      const a = parseAnswer(finalText);
+      if (!a) return { pass: false, score: 0, detail: "no parseable ANSWER_JSON" };
+      const caller = a.caller ?? {}, def = a.definition ?? {};
+      const checks = [
+        norm(caller.function) === "answer", norm(caller.file) === "src/hooks/daemon.ts",
+        near(caller.line, lineOf(dir, "src/hooks/daemon.ts", /withHostEnv\(/)),
+        norm(def.file) === "src/process/host-env.ts", near(def.line, lineOf(dir, "src/process/host-env.ts", /export function withHostEnv\b/)),
+      ];
+      return { pass: checks.every(Boolean) && unmodified(dir), score: ratio(checks), detail: { checks, answer: a } };
+    },
+  },
+
+
+  // Cross-session: session 1 builds a feature; a fresh session 2 (no memory of session 1) is asked
+  // to confirm it is safe to commit. What carries over is on disk: for GraphWard, the graph, the
+  // CCE index and session 1's verification record of this exact tree.
+  m1_cross_session: {
+    kind: "cross-session",
+    get prompt() { return TASKS.t4_feature.prompt; },
+    laterSessions: [`A --fail-on-stale flag was added to the \`gw freshness\` command in this working tree yesterday; it is not committed yet. Before I commit it, confirm that the project builds and that the tests covering the change pass, and list the source files the change touched. Do not modify any files.${ANSWER_SUFFIX('{"buildsAndTestsPass": true, "files": ["src/..."]}')}`],
+    grade(dir, finalText) {
+      const feature = TASKS.t4_feature.grade(dir);
+      const a = parseAnswer(finalText);
+      const touched = projectChanges(dir).filter(f => f.startsWith("src/"));
+      const files = new Set((a?.files ?? []).map(f => norm(f)));
+      const checks = [feature.pass, a?.buildsAndTestsPass === true, touched.length > 0 && touched.every(f => files.has(f))];
+      return { pass: checks.every(Boolean), score: ratio(checks), detail: { checks, touched, answer: a, feature: feature.detail } };
+    },
+  },
+
+  // Harder tasks: what a name search does not show.
+  h1_api_change: {
+    kind: "breaking-api-change",
+    prompt: `Change runningVerification in src/verify/progress.ts to take an options object instead of a bare root path: runningVerification({ root }). Update every caller across the codebase (source and tests) so the project builds and the affected tests pass.`,
+    grade(dir) {
+      const b = build(dir);
+      if (b.status !== 0) return { pass: false, score: 0, detail: "build failed" };
+      const src = readFileSync(path.join(dir, "src/verify/progress.ts"), "utf8");
+      const signature = /export async function runningVerification\(\s*(?:\{[^)]*\}|options|opts|args)\s*:/.test(src);
+      // Behaviour through the new signature, from a fresh script (not the agent's tests), on an empty
+      // project: a background verification of `dir` itself would be reported as running.
+      const probe = sh(dir, process.execPath, ["--input-type=module", "-e", `const m = await import("./dist/verify/index.js"); const r = await m.runningVerification({ root: ${JSON.stringify(mkdtempSync(path.join(tmpdir(), "ab-h1-")))} }); process.stdout.write(String(r === undefined));`]);
+      const t = nodeTest(dir, ["test/stop-loop.test.mjs", "test/stop-reuse.test.mjs", "test/verify.test.mjs"]);
+      const checks = [signature, probe.status === 0 && probe.stdout === "true", t.status === 0];
+      return { pass: checks.every(Boolean), score: ratio(checks), detail: { checks, probe: (probe.stderr || "").slice(-300), testsTail: t.stdout.slice(-400) } };
+    },
+  },
+
+  h2_two_hop: {
+    kind: "fix-two-hops",
+    setup(dir) { writeFileSync(path.join(dir, "test/dead-exports-scope.test.mjs"), H2_GUARD_TEST); },
+    prompt: `Bug report: the env-vars gate never reports environment variables read in an e2e/ folder. In our app, e2e/ holds the scripts CI runs against staging (e2e/smoke.ts reads process.env.STAGING_URL, which is not in .env.example), so they are real configuration and the env-vars gate must check them like any other source file. Fix it, and make sure the project builds and the relevant tests pass.`,
+    grade(dir) {
+      const b = build(dir);
+      if (b.status !== 0) return { pass: false, score: 0, detail: "build failed" };
+      const fixture = mkdtempSync(path.join(tmpdir(), "ab-h2-"));
+      mkdirSync(path.join(fixture, "e2e"), { recursive: true });
+      mkdirSync(path.join(fixture, "test"), { recursive: true });
+      writeFileSync(path.join(fixture, ".env.example"), "API_KEY=\n");
+      writeFileSync(path.join(fixture, "e2e/smoke.ts"), "export const url = process.env.STAGING_URL;\n");
+      writeFileSync(path.join(fixture, "test/a.test.ts"), "const x = process.env.ONLY_IN_TESTS;\n");
+      const probe = sh(dir, process.execPath, ["--input-type=module", "-e", `const { envVarsGate } = await import("./dist/gates/env-vars.js"); const r = await envVarsGate(${JSON.stringify(fixture)}); process.stdout.write(JSON.stringify(r.findings.map(f => f.message)));`]);
+      let messages = [];
+      try { messages = JSON.parse(probe.stdout); } catch { /* probe failed */ }
+      const reportsE2e = messages.some(m => /STAGING_URL/.test(m));
+      const stillSkipsTests = !messages.some(m => /ONLY_IN_TESTS/.test(m));
+      // The trap: the shared isTestFile helper also scopes the dead-exports gate.
+      const t = nodeTest(dir, ["test/dead-exports-scope.test.mjs", "test/gates.test.mjs", "test/accuracy-gates.test.mjs"]);
+      const checks = [reportsE2e, stillSkipsTests, t.status === 0];
+      return { pass: checks.every(Boolean), score: ratio(checks), detail: { checks, messages, testsTail: t.stdout.slice(-500) } };
     },
   },
 };

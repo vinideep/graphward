@@ -1,0 +1,11 @@
+[
+  "The counted number is everything physically on the shelf, including units held for orders that are not paid yet, so onHand becomes exactly the counted number (not counted plus reserved), and available becomes counted minus reserved.",
+  "A count is all or nothing: if any line is below what is reserved for that product, the whole count fails with COUNT_BELOW_RESERVED and no product's stock changes.",
+  "A product listed more than once in the same count is BAD_COUNT; the lines are not added together.",
+  "Only products in the tenant's catalog can be counted; a sku with no product is NOT_FOUND and no stock row is created for it.",
+  "changes lists only the products whose counted number differs from the stock before the count, in the order the count listed them.",
+  "difference is counted minus before, so it is negative when units are missing and positive when extra units were found.",
+  "losses adds up, per product, the missing units times the product's unitAmount; products with extra units add nothing and do not reduce the losses of other products.",
+  "losses is an object keyed by the product's own currency, with a separate total per currency; a currency with no missing units does not appear, so a count with nothing missing has losses {}.",
+  "Only managers may count stock: the stock.count permission is given to the manager role and not to clerks or viewers."
+]

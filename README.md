@@ -4,7 +4,7 @@
 
 GraphWard helps coding agents understand existing behavior, clarify a request, identify affected callers and tests, and record what was validated. It combines project-owned knowledge, dependency graphs and current source evidence. It does not replace your assistant or guarantee correct code or complete dependency coverage.
 
-> **Current source candidate — December 8, 2026:** this checkout declares package version `1.5.0`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
+> **Current source candidate — December 23, 2026:** this checkout declares package version `1.7.0`. This identifies local source, not a published release or a running IDE process. Use `gw --version` for the invoked version and MCP `provider_status.runtime` for the loaded process/build generation. Native host, remote platform and measured outcome qualification remain separate from local tests.
 
 ## Quick start
 
@@ -48,6 +48,20 @@ Older commands (`initialize`, `install`, `health`, `freshness`, `map`, `gate`, �
 Results depend on integration, context coverage, requirements quality and meaningful tests.
 
 **Kept light by default.** The MCP server lists 15 core tools instead of 31. Agents that load every tool schema up front use about 55% fewer tokens for them. The other tools still answer when called by name. To list them all, add `"mcp": { "tools": "all" }` to `.graphward/gw.config.json`. On projects with more than 400 source files, setup builds the semantic search index in the background and uses built-in search until the index is ready.
+
+### During a Claude Code session
+
+The hooks add the following. Each can be turned off in `hooks` in `.graphward/gw.config.json`.
+
+| When | What the agent gets | Setting |
+|---|---|---|
+| Each prompt | A short context pack: the files, lines and tests for the request. Files the prompt names come first. Search hits are then ranked by graph distance from them (imports and calls), and tests come after source. | `promptContext` |
+| A sub-agent starts | The same pack for the sub-agent's own task. | `subagentContext` |
+| After compaction | The task state from GraphWard's records: the request, the user's answers word for word, changed files, verification status and callers not yet updated. | `compactState` |
+| After an edit that changes a function's parameters or removes it | The call sites in other files that still use the old form. | `callerCheck` |
+| After a JS/TS edit | Audit rule findings on the lines the edit changed, such as boolean sort comparators, un-awaited async calls, unit slips, and missing permission or tenant checks that sibling code has. Costs about 0.2–0.4 s per edit. | `editAudit` |
+| After an edit | The affected tests start in the background once edits pause for 4 s, so Stop usually finds them done. | `earlyVerify` |
+| At Stop | Of many affected tests, the ones that name what changed run first; the rest run in the background. Test files the agent already passed on the same code are not run again. | `stopTestDepth` |
 
 ## Advanced reference
 
@@ -277,6 +291,18 @@ Use an identified runtime in the intended project. `--yes` suppresses current CL
 | `graphward sync . --files src/invoice.ts,test/invoice.test.ts --json --yes` | Refresh affected evidence; prose may need agent synchronization. |
 | `graphward visualize . --open --yes` | Existing architecture visualization. |
 | `graphward prune . --ttl-days 30 --yes` | Expired constraints/attempt records. |
+| `graphward handoff create --out work.json` | Pack unfinished work for another clone. |
+| `graphward handoff load work.json` | Continue it there. |
+
+### Hand unfinished work to another clone
+
+`graphward handoff create --out work.json --note "tests still red"` writes one file with the commit you started from, your uncommitted changes as a git patch, what you asked and answered in the session, and the recorded checks. Send it, or commit it on the branch. In the other clone, `graphward handoff load work.json` applies the changes without committing them, and the next Claude Code session there starts from the request, the decisions and the state of the checks.
+
+- **Nothing is overwritten.** If a file it brings has local changes, or the changes do not fit the checkout, nothing is applied and the message says what to do.
+- **A check counts only for the files it ran on.** It is shown as recorded when the files are the same, also after you commit them, and as stale otherwise, with the file that differs.
+- **Files that look like secrets stay behind.** Files named like `.env` or `*.pem` are never packed. A file with a line that looks like a key is left out and named; `--force` includes it when that is a false alarm.
+- **Read the file before you share it.** It quotes your messages, with recognised keys and email addresses removed; `--no-request` leaves them out.
+- `graphward handoff create --markdown` prints the goal, decisions, open files and checks for a pull request, without your messages or the patch. `--files a,b` limits either form to those files.
 
 Agent entries include `initialize-graphward`, `graphward`, `scope-requirement`, `analyze-impact`, `map-architecture`, `sync-graphward`, `review-engineering-change` and `handoff`. Use the host's actual invocation mechanism. `decompose-backlog` plans Epic → Feature → Ticket work; `deliver-backlog` implements approved features. Planning alone does not authorize edits.
 
@@ -337,6 +363,8 @@ Artifacts are inspectable files; some provider/runtime storage is binary. Deleti
 
 Dependency extraction supports TypeScript/JavaScript, Python, Go, Rust, Ruby, Java and Kotlin to varying depths. Compiler-backed TypeScript/JavaScript paths resolve aliases and semantic calls when configuration is available; lexical extraction and optional tree-sitter parsers provide other coverage.
 
+**SCIP indexes.** If a SCIP indexer has written `index.scip` at the repository root or under `.graphward/scip/`, every graph build reads its call edges. Indexers include scip-python, scip-typescript, scip-java, rust-analyzer (`rust-analyzer scip .`) and scip-go. These edges are resolved with the language's type information, so `obj.method()` in Python and calls in Java, Rust and Go are found, which name matching misses. Files edited after the index was written are skipped until the indexer runs again. When scip-python, scip-java, scip-go or rust-analyzer is installed (on `PATH` or in `node_modules/.bin`) and the project has files in its language, `gw map`, initialize and setup run it first and write `.graphward/scip/<tool>.scip`. They run it only when that index is missing or older than those files, never from a hook, and a failed or slow indexer (3 minutes; `graph.scipTimeoutMs`) leaves the graph built without it. TypeScript and JavaScript already get compiler-resolved calls, so scip-typescript is read but not run. `"graph": { "scip": "read" }` reads indexes without running indexers; `"off"` turns both off.
+
 Dynamic calls/imports, unsupported languages, incomplete configuration and unresolved relationships remain gaps. Missing edges do not prove a module is unaffected. Confidence is estimated, not empirically calibrated coding accuracy.
 
 ## Troubleshooting
@@ -371,6 +399,8 @@ Recorded reliability evidence from **October 11, 2026**:
 - A Claude Code exact-candidate canary asked feature questions, accepted provider contribution and denied an unapproved mutation.
 - Five exact Codex checkout hooks were reviewed and reported trusted/enabled.
 
+To release, run `npm version <version> --no-git-tag-version`, which updates the README and the lockfile too, and add the CHANGELOG entry. `npm publish` stops when these do not agree; `npm run release:fix` repairs the README and the lockfile after a hand edit of `package.json`.
+
 Evidence applies to its recorded candidate/scenarios, not future packages or every host path. Current-candidate Codex/Antigravity qualification, wider platform evidence and held-out measurements remain open. The subsequent preservation defects were not covered by the passing suite.
 
 Agent accuracy/performance remain unqualified until measured held-out runs are available:
@@ -394,5 +424,10 @@ node scripts/evaluate-efficiency-runs.mjs --spec frozen-efficiency-spec.json --r
 ```
 
 `graphward telemetry` reports observational cohorts. Missing token categories, unsupported host formats, and unknown child transcript accounting remain incomplete. Explicit authorized child manifests and complete category accounting are required by `usageFromTelemetry` before a sample can enter a complete efficiency comparison; no raw prompt content is stored in the telemetry log.
+
+Two benchmarks in this checkout need no model:
+
+- `node benchmark/retrieval/run.mjs --split tune` scores the per-prompt context pack against the files 69 past commits changed, in about 5 seconds. It reports recall, hit@1, precision and MRR. Tune on the tune half only; see [benchmark/retrieval/README.md](benchmark/retrieval/README.md).
+- The agent A/B harness (`benchmark/ab-2026-11/run.mjs`) also runs competitor tools as arms named `cmp-<name>`, set up from `benchmark/ab-2026-11/competitors.json`. Copy `competitors.example.json` to start; it has Claude Context, Serena, codebase-memory and the TypeScript LSP plugin.
 
 Schemas: [schemas/](schemas/). Further background: [WORKFLOW_GUIDE.md](WORKFLOW_GUIDE.md), [graphward-blueprint.md](graphward-blueprint.md). Use this README's current-candidate status/contracts when assessing behavior and qualification.

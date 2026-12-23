@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const root=path.resolve(process.argv[2]??path.join(path.dirname(fileURLToPath(import.meta.url)),'..'));
 const {version}=JSON.parse(readFileSync(path.join(root,'package.json'),'utf8'));
 const readmePath=path.join(root,'README.md');
 const readme=readFileSync(readmePath,'utf8');

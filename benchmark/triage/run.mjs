@@ -68,7 +68,7 @@ const splits = { heldout: score(results.filter((r) => r.split === "heldout")), t
 const detailRows = splitArg === "all" ? results : results.filter((r) => r.split === splitArg);
 const misses = detailRows.filter((row) => !row.ok);
 
-// The 11 spec-benchmark prompts must keep routing to the spec lane (EPIC-004 regression guard).
+// The spec-benchmark prompts must keep routing to the spec lane (EPIC-004 regression guard).
 const { SCENARIOS } = await import(path.join(REPO, "benchmark/spec-2026-12/scenarios.mjs"));
 const scenarioResults = Object.entries(SCENARIOS).map(([id, scenario]) => ({ id, lane: triageRequest(scenario.prompt, [], corpus.options).lane }));
 const scenarioRegressions = scenarioResults.filter((row) => row.lane !== "spec");

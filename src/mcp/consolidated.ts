@@ -334,6 +334,7 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
     handler: async (args) => {
       const root = rootOf(args, projectRoot);
       const spec = await import("../spec/session.js");
+      const { RULE_QUESTIONS } = await import("../spec/ask.js");
       const slug = args.slug as string | undefined;
       const need = () => { if (!slug) throw new Error(`Action "${args.action}" needs the session slug returned by start.`); return slug; };
       // Evidence for a new decision: the two best retrieval hits, so the question can cite what the code does today.
@@ -385,6 +386,7 @@ export async function createConsolidatedRegistry(projectRoot: string): Promise<M
       }
       return {
         ...spec.nextStep(session), path: `${spec.SPEC_DIR}/${session.slug}/decisions.md`,
+        ...(args.action === "start" ? { rulesFirst: RULE_QUESTIONS } : {}),
         ...(grounding && args.action === "start" ? { categories: spec.CATEGORIES } : {}),
         ...(grounding ? { grounding: { ...grounding, use: "facts are already known from the code graph: use them, do not ask them. Add the suggested questions that apply to this request (action add, as given or adjusted); ignore the rest." } } : {}),
       };

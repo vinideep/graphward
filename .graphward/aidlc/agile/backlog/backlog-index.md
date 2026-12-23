@@ -2,8 +2,8 @@
 
 ## Counters
 - next-epic: 5
-- next-feature: 14
-- next-ticket: 29
+- next-feature: 15
+- next-ticket: 37
 
 ## Status Rollup
 | ID | Type | Title | Parent | Status | Approval | Priority |
@@ -40,7 +40,7 @@
 | FEAT-009 | feature | Carry decisions and verification across clones | EPIC-003 | proposed | pending | P2 |
 | TKT-019 | ticket | Design the handoff record and compatibility rules | FEAT-009 | parked | — | P0 |
 | TKT-020 | ticket | Verify portable handoffs across clones | FEAT-009 | parked | — | P0 |
-| TKT-025 | ticket | Make the session handoff travel with the branch | FEAT-009 | todo | — | P2 |
+| TKT-025 | ticket | Make the session handoff travel with the branch | FEAT-009 | done | — | P2 |
 | FEAT-010 | feature | Compare specialist tools and qualify the pilot hosts | EPIC-003 | parked | — | P1 |
 | TKT-021 | ticket | Measure discovery precision and context cost | FEAT-010 | parked | — | P1 |
 | TKT-022 | ticket | Verify installed pilot workflows | FEAT-010 | parked | — | P1 |
@@ -55,3 +55,11 @@
 | TKT-028 | ticket | Re-run real requests with the plain-ask arm | FEAT-013 | done | — | P0 |
 | TKT-029 | ticket | Spec reminder for shell edits wrapped in other commands | FEAT-013 | done | — | P0 |
 | TKT-030 | ticket | Route questions that look like requests to the answer lane | FEAT-012 | done | — | P0 |
+| FEAT-014 | feature | Grounded behaviour questions | EPIC-004 | done | approved | P1 |
+| TKT-031 | ticket | Behaviour questions and held-out round 7 | FEAT-014 | done | — | P1 |
+| TKT-032 | ticket | Route issue titles that state the change | FEAT-012 | done | — | P0 |
+| TKT-033 | ticket | Three runs per cell on s7–s14 (spec round 8) | FEAT-014 | done | — | P1 |
+| TKT-034 | ticket | Quote every new output line before the final yes (spec round 9) | FEAT-014 | done | — | P1 |
+| TKT-035 | ticket | Send a spec-lane turn built without questions back once at Stop | FEAT-014 | done | — | P1 |
+| TKT-036 | ticket | Close the measured gaps before the goal check | FEAT-014 | done | — | P1 |
+| TKT-037 | ticket | Build the December improvement plan (verification reuse, competitor arms, retrieval benchmark, callers, sub-agents, compaction, graph ranking, SCIP, edit audit) | FEAT-014 | done | — | P1 |

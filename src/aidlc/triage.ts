@@ -1,5 +1,6 @@
 import { requestIntent } from "../routing/catalog.js";
 import { classifyRequest } from "../context/orchestrator.js";
+import { ASK_IN_CHAT } from "../spec/ask.js";
 
 /**
  * Per-request triage (hooks.promptTriage = "auto"). Six benchmark rounds showed one fixed workflow
@@ -117,8 +118,8 @@ const REQUEST_AS_QUESTION = /^(?:so,?\s+)?(?:can|could|would|will) (?:we|you|it|
 const CAPABILITY_REQUEST = new RegExp([
   /^\[?(?:feature(?: request| suggestion)?|proposal|request|rfc|enhancement|idea|feat)\]?\s*[:\-–]/.source,
   /^(?:please\s+)?(?:add|create|build|implement|introduce|write|generate|support|allow|let|enable|expose|extend|provide|configure|parallel[iz]e|honou?r|respect|warn|notify|send|reload|indicate|manage|align|accept|avoid|prevent)\s/.source,
-  /(?:^|[.!?;]\s+)(?:please\s+)?(?:warn|notify|tell|let|allow|show|ask|prompt)\s+(?:me|us|users?|the user|people)\b(?! know\b)/.source,
-  /^make\b[^.?!]{1,60}\b(?:configurable|optional|customi[sz]able|possible|available|work with)\b/.source,
+  /(?:^|[.!?;]\s+)(?:please\s+)?(?:warn|notify|tell|let|allow|show|ask|prompt)\s+(?:me|us|users?|the user|people)\b(?! know\b)(?!\s+(?:who|what|where|which|how|why|all|the|a list|everything)\b)/.source,
+  /^make\b[^.?!]{1,60}\b(?:configurable|optional|customi[sz]able|possible|available|work with|ready|compatible)\b/.source,
   /^(?:an? )?(?:option|ability|way|setting|flag|mode|support) (?:to|for)\b/.source,
   /\b(?:would|'d|will)(?: also| really| definitely)? be (?:so |very |really )?(?:nice|great|good|useful|helpful|handy|cool)\b|\bwould be (?:more |much more )?(?:logical|preferable|consistent|intuitive|convenient)\b|\b(?:i|we)(?: would|'d) love\b/.source,
   /\bshould (?:also )?(?:be )?(?:displayed|shown|printed|offered|prompted|available|possible|optional|configurable)\b/.source,
@@ -126,6 +127,27 @@ const CAPABILITY_REQUEST = new RegExp([
   /\b(?:there is|there's|has|have) no (?:way|option|setting|support|ability)\b|\bno way to\b|\b(?:does ?n[o']t|do not|don'?t|cannot|can'?t) (?:yet )?support\b|\bnot (?:yet )?supported\b|\b(?:can ?not|can'?t) be (?:configured|disabled|changed|customi[sz]ed|turned off)\b/.source,
   /\b(?:should|could|would) (?:also |optionally |now )?(?:support|allow|offer|provide|accept|warn|notify|let|be able to|have an? (?:option|way|setting|flag)|return|print|default to|include|check|detect|validate)\b/.source,
   /\b(?:a|an|the) (?:way|option|ability|setting) to\b|\bsupport for\b|\badd(?:ing)? support\b|\bmake (?:it|this|them) (?:configurable|optional|possible)\b|\bconfigurable\b/.source,
+  // Issue titles that state the change (TKT-032): more change verbs ("Scrub…", "Highlight…", "Auto-detect…"),
+  // "<thing> should <do>" in the title line, and a named new option ("A `--x` option to…"). Read verbs
+  // (show, list, display, print) stay out: in chat they ask to see something.
+  /^(?:please\s+)?(?:scrub|strip|redact|mask|highlight|offer|auto-?detect|preserve|reuse|treat|persist|hide)\s/.source,
+  /^(?![^\n]*\?)(?!(?:what|where|when|which|who|whom|why|how|should|shall|is|are|can|could|do|does|did|would|will)\b)[^.?!;,\n]{2,80}?\bshould (?:not |only |just |also |always |never )?(?:be )?(?!work\b|working\b|crash|fail|panic|error|throw|happen)[a-z]{3,}/.source,
+  /^(?:an? |the )?(?:[^\s.?!]+ ){1,3}(?:option|flag|setting|mode|subcommand|command) (?:to|for|that)\b/.source,
+  /\bwould (?:really |greatly |also |definitely )?help\b(?! (?:me |us )?(?:to )?(?:know|understand|see|find|figure|learn|decide)\b)/.source,
+  // Proposals in the body (TKT-036, tune half only): "I suggest adding…", "would be a valuable feature",
+  // "Should we support…", "Need some toggling option", "we can make it preserve…", a "Supporting X" title,
+  // and the benefit a change would bring ("would give clearer feedback").
+  /\bi(?: would|'d)? (?:suggest|propose) (?:adding|to add|supporting|making|allowing|introducing|changing|exposing|an? (?:new |separate )?(?:option|flag|setting|way|mode|command)|that (?:\w+ ){1,4}(?:should|could|be|is)\b)/.source,
+  /\bwould be (?:a |an )?(?:very |really |extremely |super )?(?:valuable|useful|nice|great|welcome|helpful|handy|good) (?:feature|addition|improvement|option|enhancement)\b/.source,
+  /(?:^|[.!?]\s+|\n\s*)should we (?:also )?(?:support|allow|offer|add|provide|expose)\b(?![^?\n]*\b(?:already|or not|instead)\b)/.source,
+  /\bneed (?:some|an?|the|another) (?:\w+ ){0,2}(?:option|setting|toggle|switch|flag|mode|button)\b/.source,
+  /\b(?:we|you) (?:can|could) make (?:it|this|them) (?!work\b)[a-z]{4,}/.source,
+  /^supporting\s/.source,
+  /\bwould (?:give|provide|make for) (?:a |much )?(?:clearer|better|nicer|more useful|more helpful)\b/.source,
+  // An output verb opening a title, then a description of what the program does today: a change to
+  // what the program prints ("Report the number of X. Right now it simply lists…"), not a request to
+  // show the agent's own findings. "Show me…" stays a read.
+  /^(?:report|show|display|print|log|count|list|indicate|surface|mention|include)\s+(?!(?:me|us)\b)[^\n?]{3,140}?(?:[.!:]\s|\s{2,}|\n)[\s\S]{0,300}?\b(?:right now|currently|at the moment|at present|as of now|by default)\b/.source,
   /^(?:when|whenever|if|once|after|before)\b[^,.;]{3,},\s*(?:please\s+)?(?:warn|add|show|print|log|let|allow|support|send|notify|ask|prompt|skip|use|create|make|display|offer|fail|exit|refuse|stop|return|emit|raise|report|keep|retry|include|offer)\b/.source,
 ].join("|"), "i");
 
@@ -138,6 +160,132 @@ const WEAK_DEFECT = /\b(?:bug|wrong(?:ly)?|incorrect(?:ly)?|misleading|misread\w
 /** Maintenance with a known result: dependency and version bumps, lockfile refreshes, removals, advisories, typos. */
 const CHORE = /^(?:remove|drop|delete|deprecate|bump|upgrade|downgrade|pin|unpin)\b|\b(?:bump|upgrade|downgrade)\b[^.]{0,60}\b(?:to|from)\b|\bupdate\b[^.]{0,60}\bto (?:v?\d|the latest|a fixed)|\brefresh\b[^.]{0,40}\block\w*|\b(?:remove|delete|drop)\s+(?:the\s+)?(?:unused|dead|deprecated|stale|obsolete|leftover)\b|\bunused (?:import|variable|code|dependency|function)s?\b|\btypo\b|\bspelling\b|\bcve\b|\bcve-\d|\bghsa-|\brustsec-|\bsecurity (?:fix|patch|update|advisory)\b/i;
 
+/**
+ * Asks the program to print a different message and does not say which: "print a clear error instead",
+ * "it should just say that the folder is missing". Users and scripts read that text, so it is theirs
+ * to choose, even when the request also reads like a defect report.
+ */
+const MESSAGE_CHANGE = /(?:^|[.!?;,:]\s+|\b(?:should|must|to|and|please|just)\s+)(?:just |only |simply )?(?:report|print|show|say|display|output|emit|give|return)\s+(?!(?:me|us)\b)([^.?!\n]{0,160})/gi;
+const MESSAGE_NOUN = /\b(?:clear|clearer|friendly|friendlier|short|single|one|one-line|helpful|useful|readable|better|proper|plain|nice|nicer|simple|meaningful|human[- ]readable)\s(?:[\w-]+\s){0,3}(?:errors?|messages?|lines?|warnings?|notices?|hints?)\b/i;
+/** The text itself, in quotes: `print "Error: folder not found"`. A quoted command is not a message. */
+const GIVEN_TEXT = /["“][^"”\n]*[A-Za-z]{2,}[^"”\n]*["”]|`[^`\n]*(?::\s|\s\w+\s\w+\s)[^`\n]*`/;
+
+/**
+ * "Add an opt-in `--detail` flag with separate exit codes": an explicit ask for a new option or command
+ * is a feature, whatever failures the rest of the request describes.
+ */
+const ADDS_SURFACE = /(?:^|[.!?;:]\s+)(?:please\s+)?(?:add|introduce)\s+(?:an?\s+|the\s+)?(?:(?!to\b|in\b|for\b)[\w-]+\s+){0,3}(?:`?--?[a-z][\w-]*`?\s+)?(?:flag|option|switch|setting|command|subcommand|endpoint)\b/i;
+
+export function asksForUnstatedMessage(text: string): boolean {
+  for (const match of text.matchAll(MESSAGE_CHANGE)) if (MESSAGE_NOUN.test(match[1]) && !GIVEN_TEXT.test(match[1])) return true;
+  return false;
+}
+
+/** A code name as people type it: `x`, src/a.ts, camelCase, snake_case or PascalCase. */
+const CODE_NAME = /(?:`[^`\n]+`|[\w-]+(?:\/[\w.-]+)*\.[a-z]{1,5}|[a-z]+[A-Z]\w*|[a-z]+_\w+|[A-Z][a-z]+[A-Z]\w*)(?:\(\))?/.source;
+/**
+ * "Let `refund` take…", "Make parseQuery in src/q.js support…", "Extend `createPool`…": a sentence
+ * anywhere in the request that gives existing code a new ability. Tickets open with the reason
+ * ("Customers want to…") and name the change afterwards, so it is not tied to the first words.
+ */
+const NAMED_CHANGE = new RegExp(`(?:^|[.!?:]\\s+|\\n\\s*)(?:[Pp]lease\\s+)?(?:(?:[Ll]et|[Mm]ake|[Hh]ave)\\s+${CODE_NAME}(?:\\s+(?:in|from|of)\\s+[\\w./\`-]+)?\\s+(?:also |optionally |now )?(?:take|accept|support|understand|allow|offer)\\b|[Ll]et\\s+${CODE_NAME}\\s+[a-z]{3,}\\b|[Ee]xtend\\s+(?:the\\s+(?:[\\w-]+\\s+){1,3}(?:in|of)\\s+)?${CODE_NAME})`);
+
+const EXTENDS = /(?:^|[.!?:]\s+|\n\s*)(?:please\s+)?extend\s/i;
+
+/** Balanced-enough `{ … }` groups: the structured inputs people type into tickets. */
+const SHAPE = /\{[^{}\n]*\}/g;
+
+/** "`retries`, a `backoffMs` and `onGiveUp`": names in code marks, as a list. */
+const NAMED_LIST = /(?:(?:an? |the |optional |new )*`[A-Za-z_][\w.]*`(?:(?:,? (?:and|or)|,)\s+)?)+/.source;
+// The bare verb asks for it ("let a job take `retries`"); "takes", "reports" tell what happens today,
+// and "doesn't accept" what goes wrong.
+const ASKS_FOR_INPUTS = new RegExp(`(?<!n[o']t |never )\\b(?:take|taking|accept|support|carry|needs?|add|introduce)\\s+(${NAMED_LIST})`, "gi");
+const ASKS_FOR_OUTPUTS = new RegExp(`(?<!n[o']t |never )\\b(?:return|report|expose|provide|give back)\\s+(${NAMED_LIST})`, "gi");
+
+/** The names a request asks for outside braces: "take `a` and `b`" is `{ a, b }` in words. */
+function askedNames(text: string, asks: RegExp): string[] {
+  return [...new Set([...text.matchAll(asks)].flatMap(match => match[1].match(/`[^`]+`/g) ?? []))].map(name => name.slice(1, -1));
+}
+
+/** The request without code: signatures, shapes, paths and inline code name things; they state no rules. */
+function prose(text: string): string {
+  return text.replace(/`[^`\n]*`/g, " ").replace(SHAPE, " ").replace(/\b[\w.]+\([^()\n]*\)/g, " ").replace(/[\w-]+(?:\/[\w.-]+)+/g, " ");
+}
+
+/**
+ * How many new things the request names: fields of structured inputs, inputs and outputs asked for by
+ * name, functions with a signature and the items of its longest list ("priorities, retries and cancelling"). The verb does not matter:
+ * tickets ask in too many ways ("needs", "has to", "Teach", "Turn X into") to list them.
+ */
+function breadth(text: string): number {
+  const shapes = text.match(SHAPE) ?? [];
+  const fields = shapes.flatMap(shape => shape.slice(1, -1).split(",")).map(field => /^\s*(?:\.\.\.)?([A-Za-z_]\w*)/.exec(field)?.[1]).filter(Boolean);
+  const functions = (text.match(/\b[A-Za-z_]\w*\((?=[^()\n]*\))/g) ?? []);
+  // Only a list in a sentence that asks for something: "X resets its size, font and alignment" tells what happens today.
+  const listed = prose(text).split(/[.!?](?:\s|$)|\n/).filter(sentence => WANTS_CHANGE.test(sentence.trim())).map(sentence => {
+    const commas = (sentence.match(/[\w)]\s*,\s/g) ?? []).length;
+    return commas && /\b(?:and|or)\b/i.test(sentence) ? commas + 2 : commas >= 2 ? commas + 1 : 0;
+  });
+  // The longest list only: long reports are full of small ones that have nothing to do with the request.
+  // Several structured inputs ("depot { id }, customer { id, window }") are several kinds of thing.
+  return new Set([...fields, ...functions, ...askedNames(text, ASKS_FOR_INPUTS), ...askedNames(text, ASKS_FOR_OUTPUTS)]).size + Math.max(0, shapes.length - 1) + Math.max(0, ...listed);
+}
+
+/** How many rules the request states: a bullet list, or conditions, limits, numbers and quoted output in its prose. */
+function statedRules(text: string): number {
+  // Also in one line, as issue forms and chat boxes flatten them.
+  const bullets = (text.match(/(?:^|\s)(?:[-*•]|\d+[.)])\s+(?=[`"'A-Za-z])/gm) ?? []).length;
+  if (bullets >= 3) return Infinity;
+  const plain = prose(text);
+  const quoted = (plain.match(/"[^"\n]{1,80}"|“[^”\n]{1,80}”/g) ?? []).length;
+  const numbers = (plain.match(/\b\d+(?:\.\d+)?\b/g) ?? []).length;
+  const conditions = (plain.match(/\b(?:when|whenever|if|unless|otherwise|until|at most|at least|(?:no|not) (?:more|less|longer) than|never|always|exactly|by default|default(?:s|ing)? to|except)\b/gi) ?? []).length;
+  return quoted + numbers + conditions;
+}
+
+/** Fewer than one stated rule for every two new things: whoever builds it has to guess the rest. */
+const leavesRulesOpen = (text: string, atLeast: number) => statedRules(text) * 2 < Math.max(breadth(text), atLeast);
+
+/**
+ * A small request that says what should come out, so a question would only repeat it:
+ * - its rules are a list introduced as such ("Expected behaviour: - empty lines get no number …");
+ * - it states the new result against today's or against a case: "`toCsv` must quote … when …",
+ *   "getProfile should return { id, name } instead of the id";
+ * - it adds one flag and says what the flag does and what it leaves alone ("hides everything except errors").
+ * Wide requests and vague goals never count, nor does a new message: its wording is what has to be asked.
+ */
+function saysTheResult(text: string): boolean {
+  if (wideWithoutRules(text) || (text.match(VAGUE_TERMS) ?? []).length) return false;
+  if (statedRules(text) === Infinity && /`[^`\n]+`/.test(text) && /\b(?:expected(?: behaviou?r| results?)?|as follows|rules?|should|must)\s*:/i.test(text)) return true;
+  if (text.length > 400) return false; // a report with a request somewhere in it
+  const result = new RegExp(`${CODE_NAME}(?:\\s+(?:in|from|of)\\s+\\S+)?\\s+(?:should|must|has to|needs to)\\s+(?!be able|(?:also |then )?(?:warn|tell|notify|show|print|say|report|display|explain|log|ask|mention)\\b)[a-z]+\\b[^.?!\\n]*\\b(?:instead of|rather than|when|if|unless|except|only)\\b`).test(text);
+  const flag = /^(?:please\s+)?add\s+(?:an?\s+|the\s+)?`?--?[\w-]+`?[^\n]*\b(?:except|unless|only when|instead of|default(?:s|ing)? to)\b/i.test(text);
+  return result || flag;
+}
+
+/** Says that something is to change: an instruction at the start of a sentence, or a need. */
+const WANTS_CHANGE = /(?:^|[.!?:;]\s+|\n\s*)(?:please\s+)?(?:add|allow|bring|build|change|create|enable|extend|give|implement|introduce|let|make|provide|replace|support|teach|turn)\b(?![.(]\w)|\b(?<!\byou )(?:should|must|has to|have to|needs?(?: to)?|(?:we|i|they|users|customers)(?:'d| would)? (?:want|like|need)(?! to (?:use|know|understand|ask)\b))\b/i;
+/** Work whose result is known although it lists many things: renames, moves, removals, version bumps, tests, documentation. */
+const KNOWN_RESULT = /^(?:please\s+)?(?:rename|refactor|restructure|reorganize|move|extract|write|document|update|fix|explain|describe|review|test|remove|drop|delete|deprecate|bump|upgrade|downgrade|pin|unpin)\b/i;
+const WIDE = 4;
+
+/**
+ * Asks for two or more new inputs without their rules. Tickets often open with what goes wrong today
+ * ("our jobs die on the first hiccup, … let a job take `retries` and `backoffMs`"): the complaint is the
+ * reason, not a defect to repair.
+ */
+function newInputsWithoutRules(text: string): boolean {
+  return askedNames(text, ASKS_FOR_INPUTS).length >= 2 && !KNOWN_RESULT.test(text) && !STRONG_DEFECT.test(text.replace(SHAPE, " ")) && !/\?\s*$/.test(text) && leavesRulesOpen(text, 3);
+}
+
+/** Wide new work without its rules, however it is worded. */
+function wideWithoutRules(text: string): boolean {
+  // Words like "error" or "instead of" are in tickets as well as in bug reports; only a structured input
+  // tells them apart. A report that merely lists what goes wrong stays a fix.
+  const reportsDefect = WEAK_DEFECT.test(text) && (text.match(SHAPE) ?? []).length === 0;
+  return !reportsDefect && breadth(text) >= WIDE && WANTS_CHANGE.test(text) && !KNOWN_RESULT.test(text) && !STRONG_DEFECT.test(text.replace(SHAPE, " ")) && !/\?\s*$/.test(text) && leavesRulesOpen(text, WIDE);
+}
+
 export interface RequestSignals {
   /** Asks how to do something or whether behaviour is intended. */
   asksHowOrWhy: boolean;
@@ -147,6 +295,10 @@ export interface RequestSignals {
   defect?: "strong" | "weak";
   /** Maintenance with a known result. */
   chore: boolean;
+  /** Asks for a different message without giving its text. */
+  openMessage: boolean;
+  /** Gives named existing code a new ability; "open" when it is wide and its rules are not stated. */
+  namedChange?: "open" | "settled";
 }
 
 /** Reads the request signals from the user's words (the first sentence of a title weighs like the rest). */
@@ -155,12 +307,19 @@ export function requestSignals(prompt: string): RequestSignals {
   const asksHowOrWhy = ASKS_HOW_OR_WHY.test(text) || (OPEN_QUESTION.test(text) && !EXPLICIT_ASK.test(text) && !STRONG_DEFECT.test(text));
   // Issue titles often start with an area ("API: Expose…", "Actions: optional priority…"); the request follows it.
   const unprefixed = text.replace(/^[\w./@-]{1,25}(?: [\w./@-]{1,25})?:\s+/, "");
-  const capability = !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));
-  const defect = STRONG_DEFECT.test(text) ? "strong" : WEAK_DEFECT.test(text) ? "weak" : undefined;
-  return { asksHowOrWhy, capability, defect, chore: CHORE.test(text) };
+  // A named change is open already when it extends something as a whole or takes a structured input or a
+  // list; without a known verb the request has to name more before it counts as wide.
+  const namedChange = asksHowOrWhy ? undefined
+    : wideWithoutRules(text) || newInputsWithoutRules(text) ? "open"
+    : NAMED_CHANGE.test(text) ? ((EXTENDS.test(text) || breadth(text) >= 2) && leavesRulesOpen(text, 3) ? "open" : "settled")
+    : undefined;
+  const capability = Boolean(namedChange) || !asksHowOrWhy && [text, unprefixed].some(candidate => CAPABILITY_REQUEST.test(candidate) || REQUEST_AS_QUESTION.test(candidate));
+  // A field called `exceptions` in a structured input is not a crash.
+  const defect = STRONG_DEFECT.test(text.replace(SHAPE, " ")) ? "strong" : WEAK_DEFECT.test(text) ? "weak" : undefined;
+  return { asksHowOrWhy, capability, defect, chore: CHORE.test(text), openMessage: !asksHowOrWhy && asksForUnstatedMessage(text), ...(namedChange ? { namedChange } : {}) };
 }
 
-const SPEC_SESSION_STEPS ="start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip.";
+const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, the rules the request leaves open first (start lists what to go through), marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip. " + ASK_IN_CHAT;
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
@@ -218,6 +377,9 @@ export function explicitFeature(prompt: string): string | undefined {
   return request || undefined;
 }
 
+/** The request forbids changing anything ("Do not modify any files", "Before I do, tell me…"). */
+const FORBIDS_CHANGES = /\b(?:do not|don't|dont|without) (?:modify|modifying|change|changing|edit|editing|touch|touching|write to|writing to) (?:any(?:thing| files?| code)?|the (?:code|files?|repo(?:sitory)?)|files?|code)\b|\b(?:do not|don't) make (?:any )?(?:changes|edits)\b|\bbefore (?:i|we) (?:do|change|make|start)(?: (?:it|this|that|the change))?, (?:tell|show|list|explain)\b|\bread[- ]only (?:question|analysis|review)\b/i;
+
 export function triageRequest(prompt: string, pointers: TriagePointer[] = [], options: TriageOptions = {}): Triage {
   // `/graphward audit …` reads and reports; its own intent questions go through the audit tool.
   if (explicitAudit(prompt) !== undefined) return { anchors: [], vague: [], questions: [], trivial: false, lane: "answer", reasons: ["audit request (/graphward audit): no change is asked for"] };
@@ -234,6 +396,9 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   const signals = requestSignals(text);
 
   if (intent === "plan") return { ...base, lane: "plan", reasons: ["planning or design request"] };
+  // "Before I change X, tell me what would break. Do not modify any files.": the user forbids the
+  // change in so many words, so whatever verbs the request uses, it asks for an answer.
+  if (FORBIDS_CHANGES.test(text)) return { ...base, lane: "answer", reasons: ["the request says not to change anything yet"] };
   // "Is it possible to have…?", "When the graph is stale, warn…": a request that reads like a question.
   if ((intent === "read" || intent === "discuss") && !signals.capability) return { ...base, lane: "answer", reasons: [`${intent} request: no change is asked for`] };
   if (signals.asksHowOrWhy && !signals.capability && intent !== "mutate") return { ...base, lane: "answer", reasons: ["asks how to do something or whether it is intended"] };
@@ -267,18 +432,28 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   // capability ("…would be nice", "should warn"); a crash or regression is a fix either way. Without a
   // gate, a security/API/database defect is a fix too: there is no approval to route it to.
   const ordinaryKind = classification.kind === "feature" || classification.kind === "bug" || classification.kind === "simple";
-  const defectFix = (signals.defect === "strong" || (signals.defect === "weak" && !signals.capability)) && (ordinaryKind || Boolean(options.gateOff));
+  const addsSurface = ADDS_SURFACE.test(text);
+  const defectFix = !addsSurface && (signals.defect === "strong" || (signals.defect === "weak" && !signals.capability)) && (ordinaryKind || Boolean(options.gateOff));
   const chore = signals.chore && !signals.capability && (ordinaryKind || Boolean(options.gateOff));
   const kind: Triage["kind"] = RENAME_OR_REFACTOR.test(text) && classification.kind !== "bug" && !defectFix && !chore && !signals.capability ? "refactor"
-    : classification.kind === "bug" || defectFix ? "fix"
+    : (classification.kind === "bug" && !addsSurface) || defectFix ? "fix"
     : chore || (classification.kind === "simple" && !CAPABILITY.test(text) && !signals.capability) ? "chore"
     : "feature";
   const ungated = options.gateOff ? { ungated: true } : {};
+  // Only without a gate, like the spec lane below.
+  if (signals.openMessage && options.gateOff && kind !== "refactor") {
+    return { ...base, lane: "spec", kind: "feature", reasons: ["asks for a different message without giving its text"], concrete: false };
+  }
+  // Before the fix and chore lanes: a ticket for new work often mentions an error or an exception.
+  if (signals.namedChange === "open" && options.gateOff && signals.defect !== "strong") {
+    return { ...base, lane: "spec", kind: "feature", reasons: ["names what the code should take or support, but not the rules it should follow"], concrete: false };
+  }
   if (kind === "fix" || kind === "chore") {
     reasons.push(`concrete ${kind}: ${[...targets, ...behaviour].join(", ")}`);
     return { ...base, lane: "direct", kind, reasons, trivial: kind === "chore" && anchors.includes("file path"), ...ungated };
   }
-  const concrete = concreteChangeKind(text) !== undefined;
+  // Without a gate a named change with its rules stated (or only one new input) is ready to build.
+  const concrete = concreteChangeKind(text) !== undefined || (signals.namedChange === "settled" && Boolean(options.gateOff));
   // A new feature with no concrete target or stated behaviour leaves its real decisions open
   // (who, limits, failure handling, compatibility). Without a task gate nothing else asks them.
   // A bare "I want…" counts only when it names a command or flag ("I'd like `gw verify --history`…");
@@ -293,6 +468,9 @@ export function triageRequest(prompt: string, pointers: TriagePointer[] = [], op
   // "Update the version in package.json to 2.0.0": a named file and the value it should end up with (settledValue).
   // A wish ("it would be good to warn me when…") says what the user wants, not how it behaves; the
   // file it names is where the change goes. Only a settled value makes it a plain change.
+  if (kind === "feature" && options.gateOff && signals.namedChange !== "open" && saysTheResult(text)) {
+    return { ...base, lane: "direct", kind, reasons: ["small feature whose result the request states"], concrete: true, approvesAnyScope: true, ...ungated };
+  }
   if (kind === "feature" && (((!concrete || wishSurface) && !settledValue) || openSurface) && options.gateOff) {
     reasons.push(openSurface && concrete ? "new command or surface whose behaviour the request does not describe" : "new feature that the request does not fully specify");
     return { ...base, lane: "spec", kind, reasons, concrete };

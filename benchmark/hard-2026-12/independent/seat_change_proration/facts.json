@@ -1,0 +1,5 @@
+[
+  "Billing periods run month by month from the anchor date, start included and end excluded, as `periodAt` in src/billing/periods.js computes them.",
+  "An invoice's subtotal is the sum of all its line amounts and its tax is `percentOf(subtotal, taxBp)`, as `billSubscription` already does.",
+  "Amounts are whole minor units with no fractions (docs/RULES.md rule 1), so a prorated amount has to be rounded somehow."
+]

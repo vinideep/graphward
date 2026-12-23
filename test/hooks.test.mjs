@@ -178,7 +178,7 @@ test("Stop stays blocked when verification actually fails", async () => {
   assert.match(JSON.parse(blocked.stdout).reason, /FAILED/, "surfaces the failure");
 });
 
-test("SessionStart resets session state and injects context", async () => {
+test("SessionStart resets session state and tells the user, not the agent, about missing intelligence", async () => {
   const root = await tmpRoot();
   const sid = "start";
   // Seed stale state from a previous session with the same id.
@@ -188,8 +188,8 @@ test("SessionStart resets session state and injects context", async () => {
   const result = await runHook("session-start", root, { session_id: sid });
   assert.equal(result.exitCode, 0);
   const out = JSON.parse(result.stdout);
-  assert.equal(out.hookSpecificOutput.hookEventName, "SessionStart");
-  assert.match(out.hookSpecificOutput.additionalContext, /GraphWard/);
+  assert.match(out.systemMessage, /GraphWard/);
+  assert.equal(out.hookSpecificOutput, undefined, "nothing added to the agent's context");
   assert.deepEqual((await readState(root, sid)).changedFiles, [], "session state reset on start");
 });
 

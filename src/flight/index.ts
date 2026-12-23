@@ -2,6 +2,7 @@ import { mkdir, writeFile, readFile, readdir, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseGitStatusPaths } from "../verify/git-paths.js";
+import { changedFiles, readRecords } from "../verify/index.js";
 import { analyzeImpact } from "../graph/index.js";
 import { runProcessSync } from "../process/index.js";
 
@@ -329,6 +330,8 @@ export interface SessionHandoffPacket {
   targetIde?: string;
   note?: string;
   intent?: string;
+  /** HEAD when the packet was made. */
+  baseCommit?: string;
   dirtyFiles: string[];
   activeFlight?: {
     id: string;
@@ -339,6 +342,8 @@ export interface SessionHandoffPacket {
   validationSummary?: {
     receiptCount: number;
     lastVerdict?: string;
+    /** HEAD when the last check ran. */
+    commit?: string;
   };
   aidlcSummary?: {
     phase?: string;
@@ -362,25 +367,17 @@ export async function createSessionHandoff(
   await mkdir(dir, { recursive: true });
 
   const sessionId = data.sessionId || `session-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4).toString(36)}`;
-  const dirty = dirtyFiles(root);
+  // Every changed file, not only source: a config or a doc is work in progress too.
+  const only = data.files?.length ? new Set(data.files.map(norm)) : undefined;
+  const dirty = (await changedFiles(root)).filter((file) => !only || only.has(norm(file)));
   const openFlight = await latestOpenFlight(root);
 
-  let validationSummary: { receiptCount: number; lastVerdict?: string } | undefined;
-  try {
-    const receiptsPath = path.join(root, ".graphward", ".verify", "verification-records.json");
-    if (existsSync(receiptsPath)) {
-      const receiptsContent = await readFile(receiptsPath, "utf8");
-      const records = JSON.parse(receiptsContent);
-      if (Array.isArray(records) && records.length > 0) {
-        validationSummary = {
-          receiptCount: records.length,
-          lastVerdict: records[records.length - 1]?.verdict,
-        };
-      }
-    }
-  } catch {
-    // best effort
-  }
+  // Newest first.
+  const records = await readRecords(root).catch(() => []);
+  const validationSummary = records.length > 0
+    ? { receiptCount: records.length, lastVerdict: records[0].verdict, ...(records[0].head ? { commit: records[0].head } : {}) }
+    : undefined;
+  const baseCommit = head(root);
 
   let aidlcSummary: { phase?: string; stage?: string } | undefined;
   try {
@@ -405,6 +402,7 @@ export async function createSessionHandoff(
     targetIde: data.targetIde,
     note: data.note,
     intent: data.intent || openFlight?.intent,
+    ...(baseCommit ? { baseCommit } : {}),
     dirtyFiles: dirty,
     activeFlight: openFlight
       ? {

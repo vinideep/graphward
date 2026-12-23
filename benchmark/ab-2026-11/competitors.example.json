@@ -1,0 +1,48 @@
+{
+  "_readme": "Competitor arms for the A/B and spec harnesses. Copy to competitors.json (or point AB_COMPETITORS at a copy), check each entry against the tool's current README, then run an arm named cmp-<key>, e.g. AB_ARMS=baseline,graphward,cmp-serena. '{dir}' becomes the run's project path. Keep secrets as ${VAR}: Claude Code expands them from your environment. 'setup' runs before the agent starts and is timed separately (competitorSetupMs). Keys starting with '_' are ignored.",
+  "claude-context": {
+    "_source": "https://github.com/zilliztech/claude-context (hybrid BM25 + vector search; needs an embedding key and a Milvus or Zilliz Cloud store)",
+    "mcpServers": {
+      "claude-context": {
+        "command": "npx",
+        "args": ["-y", "@zilliz/claude-context-mcp@latest"],
+        "env": { "OPENAI_API_KEY": "${OPENAI_API_KEY}", "MILVUS_ADDRESS": "${MILVUS_ADDRESS}", "MILVUS_TOKEN": "${MILVUS_TOKEN}" }
+      }
+    },
+    "claudeMd": "Before searching the code, index this codebase at {dir} with the claude-context index_codebase tool if it is not indexed yet, then use search_code.\n"
+  },
+  "serena": {
+    "_source": "https://github.com/oraios/serena (language-server symbol tools). Checked against serena-agent 2.1.0, 2026-12-22: the claude-code context and `project index`, from its user guide. The dashboard is off so runs open no browser windows; SERENA_HOME keeps its settings and language server apart from your own Serena. `project create --ls` because `project index` stops to ask which languages to enable; change typescript for other projects.",
+    "mcpServers": {
+      "serena": {
+        "command": "uvx",
+        "args": ["-p", "3.13", "--from", "serena-agent==2.1.0", "serena", "start-mcp-server", "--context", "claude-code", "--project", "{dir}", "--enable-web-dashboard", "false", "--open-web-dashboard", "false"],
+        "env": { "SERENA_HOME": "${HOME}/.cache/graphward-bench-serena" }
+      }
+    },
+    "setup": ["SERENA_HOME=\"$HOME/.cache/graphward-bench-serena\" uvx -p 3.13 --from serena-agent==2.1.0 serena project create --ls typescript --index {dir} < /dev/null"]
+  },
+  "serena-told": {
+    "_source": "The serena entry plus an instruction to use it: without one, Sonnet called Serena in 1 of 32 runs (2026-12-22).",
+    "mcpServers": {
+      "serena": {
+        "command": "uvx",
+        "args": ["-p", "3.13", "--from", "serena-agent==2.1.0", "serena", "start-mcp-server", "--context", "claude-code", "--project", "{dir}", "--enable-web-dashboard", "false", "--open-web-dashboard", "false"],
+        "env": { "SERENA_HOME": "${HOME}/.cache/graphward-bench-serena" }
+      }
+    },
+    "setup": ["SERENA_HOME=\"$HOME/.cache/graphward-bench-serena\" uvx -p 3.13 --from serena-agent==2.1.0 serena project create --ls typescript --index {dir} < /dev/null"],
+    "claudeMd": "This project is set up with Serena. Before working with the code, read Serena's initial instructions with its initial_instructions tool, then use Serena's symbolic tools to find, read and edit code.\n"
+  },
+  "codebase-memory": {
+    "_source": "https://github.com/DeusData/codebase-memory-mcp (tree-sitter graph in SQLite; install the binary first)",
+    "mcpServers": {
+      "codebase-memory": { "command": "codebase-memory-mcp", "args": [] }
+    },
+    "claudeMd": "Index this repository ({dir}) with the codebase-memory index_repository tool before exploring it.\n"
+  },
+  "lsp-typescript": {
+    "_source": "https://code.claude.com/docs/en/plugins/code-intelligence (official LSP plugin; the language server binary must be on PATH and the plugin installed once with /plugin)",
+    "settings": { "enabledPlugins": { "typescript-lsp@claude-plugins-official": true } }
+  }
+}

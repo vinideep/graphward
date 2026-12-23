@@ -1,5 +1,5 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -59,6 +59,10 @@ interface Options {
   providerName?: ProviderName;
   note?: string;
   targetIde?: string;
+  /** handoff: where to write the portable packet. */
+  out?: string;
+  markdown?: boolean;
+  withoutRequest?: boolean;
   title?: string;
   rule?: string;
   description?: string;
@@ -138,6 +142,10 @@ Advanced commands (the 4 verbs above orchestrate these; use directly if you want
   impact <file...> [--json]            who-calls <symbol> [--transitive] [--json]
   verify [path] [--strict] [--json]    visualize [path] [--open]
   preflight --intent "<s>" [file...]   postflight [--id <flight>] [--strict]
+  handoff create --out <file.json> [--note "<s>"] [--files a,b]   pack the uncommitted work for another clone
+  handoff create --markdown            the same as text for a pull request
+  handoff load <file.json>             apply it here and tell the next agent session
+  handoff get [<file.json>]            show a packet, with checks that no longer hold marked stale
   evidence-record [path]               evidence-check [path] [--strict] [--json]
   freshness [path] [--threshold 60]    git-analysis [path] [--window 90]
   experiment candidates|history [path] [--json]
@@ -145,6 +153,9 @@ Advanced commands (the 4 verbs above orchestrate these; use directly if you want
   user-profile [path] [--json]         prune [path] [--ttl-days 30] [--json]
 `;
 }
+
+/** `handoff load <file>` and `handoff get <file>` name a packet, not a project directory. */
+const takesHandoffFile = (command: string, action: string | undefined) => command === "handoff" && (action === "load" || action === "get");
 
 function parseArgs(args: string[]): Options {
   let command: Command = "install";
@@ -203,6 +214,9 @@ function parseArgs(args: string[]): Options {
   let transitive = false;
   let note: string | undefined;
   let targetIde: string | undefined;
+  let out: string | undefined;
+  let markdown = false;
+  let withoutRequest = false;
   let title: string | undefined;
   let rule: string | undefined;
   let description: string | undefined;
@@ -344,6 +358,15 @@ function parseArgs(args: string[]): Options {
       targetIde = remaining[++index];
     } else if (arg.startsWith("--target-ide=") || arg.startsWith("--target=")) {
       targetIde = arg.slice(arg.indexOf("=") + 1);
+    } else if (arg === "--out") {
+      out = remaining[++index];
+      if (!out) throw new Error("--out requires a file path.");
+    } else if (arg.startsWith("--out=")) {
+      out = arg.slice("--out=".length);
+    } else if (arg === "--markdown") {
+      markdown = true;
+    } else if (arg === "--no-request") {
+      withoutRequest = true;
     } else if (arg === "--title") {
       title = remaining[++index];
     } else if (arg.startsWith("--title=")) {
@@ -411,7 +434,7 @@ function parseArgs(args: string[]): Options {
       providerName = arg;
     } else if (!target) {
       target = arg;
-      if (command === "aidlc" || command === "experiment" || command === "ask" || command === "guard" || command === "impact" || command === "who-calls" || command === "audit") {
+      if (command === "aidlc" || command === "experiment" || command === "ask" || command === "guard" || command === "impact" || command === "who-calls" || command === "audit" || takesHandoffFile(command, positional)) {
         positionals.push(arg);
       }
     } else {
@@ -420,7 +443,7 @@ function parseArgs(args: string[]): Options {
     }
   }
   // For commands whose positionals are a payload (not a path), the root is cwd.
-  const positionalIsPayload = command === "impact" || command === "who-calls" || command === "preflight" || command === "ask" || command === "guard" || command === "aidlc" || command === "audit";
+  const positionalIsPayload = command === "impact" || command === "who-calls" || command === "preflight" || command === "ask" || command === "guard" || command === "aidlc" || command === "audit" || takesHandoffFile(command, positional);
   return {
     command,
     root: path.resolve(positionalIsPayload ? process.cwd() : (target ?? process.cwd())),
@@ -461,6 +484,9 @@ function parseArgs(args: string[]): Options {
     providerName,
     note,
     targetIde,
+    out,
+    markdown,
+    withoutRequest,
     title,
     rule,
     description,
@@ -822,7 +848,9 @@ export async function main(): Promise<void> {
 
   if (options.command === "verify") {
     const { runVerification, changedFiles, runningVerification, readRecords, requiredCheckCommands, differingFiles, VERIFYING_ENV, VERIFY_ORIGIN_ENV } = await import("../verify/index.js");
-    const { loadHookConfig } = await import("../hooks/index.js");
+    const { loadHookConfig, runEarlyVerify } = await import("../hooks/index.js");
+    // Started by the post-edit hook: wait for quiet, then run what Stop would. Never prints.
+    if (process.env[VERIFY_ORIGIN_ENV] === "early") { await runEarlyVerify(options.root).catch(() => undefined); if (readline) readline.close(); return; }
     const config = await loadHookConfig(options.root);
     const cf = await changedFiles(options.root);
     // Progress goes to stderr: a background run must show what it is doing before it finishes.
@@ -1050,6 +1078,8 @@ export async function main(): Promise<void> {
       result = await buildGraph(options.root, {
         update: options.update_,
         files: options.files.length > 0 ? options.files : undefined,
+        // A hook-started background rebuild never runs indexers; an explicit `gw map` does.
+        scipIndexers: process.env.GRAPHWARD_BACKGROUND_INDEX !== "1",
       });
     } finally {
       // Started by the hook fast path: clear its marker so the next deferral can start a new job.
@@ -1058,6 +1088,11 @@ export async function main(): Promise<void> {
     output.write(`Graph built: ${result.graphPath}\n`);
     output.write(`  ${result.nodeCount} nodes, ${result.edgeCount} edges (${result.fileCount} source files scanned)\n`);
     if (result.wasIncremental) output.write("  [incremental update]\n");
+    for (const run of result.scipIndexers ?? []) {
+      if (run.skipped === "not-installed") continue;
+      output.write(`  ${run.tool}: ${run.skipped === "current" ? "index current" : run.ok ? `indexed in ${(run.elapsedMs / 1000).toFixed(1)} s` : `failed (${run.detail}); graph built without it`}\n`);
+    }
+    if (result.scip?.indexes.length) output.write(`  SCIP: ${result.scip.edgesAdded} call edges added, ${result.scip.edgesConfirmed} confirmed\n`);
     if (readline) readline.close();
     return;
   }
@@ -1160,6 +1195,7 @@ export async function main(): Promise<void> {
           output.write(`  ${c.label}  [${c.confidence}]  ${c.evidence[0] ?? ""}\n`);
         }
         if (result.callers.length === 0) output.write("  No callers found in the graph.\n");
+        if (result.alsoUsedIn) output.write(`Also used in (no call edge in the graph):\n${result.alsoUsedIn.map(use => `  ${use}\n`).join("")}`);
       }
     }
     if (readline) readline.close();
@@ -1211,6 +1247,58 @@ export async function main(): Promise<void> {
   if (options.command === "handoff") {
     const { createSessionHandoff, getSessionHandoff, listActiveFlights } = await import("../flight/index.js");
     const subAction = options.positional || "create";
+    if (!["create", "get", "list", "load"].includes(subAction)) throw new Error(`Unknown handoff action "${subAction}". Use create, get, list or load.`);
+    const portable = await import("../flight/portable.js");
+    const packetFile = options.positionals[0];
+
+    if (subAction === "load") {
+      if (!packetFile) throw new Error("Usage: graphward handoff load <file.json>");
+      const loaded = await portable.loadPortableHandoff(options.root, packetFile);
+      if (options.json) {
+        output.write(`${JSON.stringify({ id: loaded.handoff.id, applied: loaded.applied, leftOut: loaded.handoff.leftOut, checks: loaded.checks, review: loaded.review }, null, 2)}\n`);
+      } else {
+        output.write(`Loaded ${loaded.handoff.id} (from ${loaded.handoff.base.commit.slice(0, 7)}${loaded.handoff.base.branch ? ` on ${loaded.handoff.base.branch}` : ""}).\n`);
+        output.write(loaded.applied.length ? `  Applied, not committed: ${loaded.applied.join(", ")}\n` : "  It carries no uncommitted changes.\n");
+        for (const item of loaded.handoff.leftOut) output.write(`  Not in it: ${item.path} (${item.reason})\n`);
+        for (const check of loaded.checks) output.write(`  Check ${check.verdict === "pass" ? "passed" : "FAILED"}: ${check.commands.join(" && ")}${check.status === "stale" ? ` — stale: ${check.reason}` : " — recorded on these exact files"}\n`);
+        if (loaded.review.length) output.write(`  Look at these before you start an agent or install; they change what runs on its own: ${loaded.review.join(", ")}\n`);
+        output.write("  The next agent session here is told about it.\n");
+      }
+      if (readline) readline.close();
+      return;
+    }
+
+    if (subAction === "get" && packetFile && !(existsSync(packetFile) && statSync(packetFile).isDirectory())) {
+      const packet = await portable.readPortableHandoff(path.resolve(options.root, packetFile));
+      if ("version1" in packet) {
+        output.write(`${JSON.stringify(packet.version1, null, 2)}\n`);
+      } else {
+        const checks = await portable.checkStatuses(options.root, packet.checks, packetFile);
+        output.write(options.json ? `${JSON.stringify({ ...packet, checks }, null, 2)}\n` : portable.renderHandoffMarkdown(packet, checks));
+      }
+      if (readline) readline.close();
+      return;
+    }
+
+    if (subAction === "create" && (options.out || options.markdown)) {
+      const packet = await portable.createPortableHandoff(options.root, { note: options.note, intent: options.intent, files: options.files, out: options.out, withoutRequest: options.withoutRequest, force: options.force });
+      if (!options.out) output.write(portable.renderHandoffMarkdown(packet));
+      else {
+        const markdownFile = options.markdown || /\.md$/i.test(options.out);
+        const written = await portable.writePortableHandoff(options.root, packet, markdownFile && !/\.md$/i.test(options.out) ? `${options.out}.md` : options.out);
+        if (options.json) output.write(`${JSON.stringify({ id: packet.id, path: written, files: packet.changes.files, leftOut: packet.leftOut, checks: packet.checks.length }, null, 2)}\n`);
+        else {
+          output.write(`Wrote ${written}\n  Starts from ${packet.base.commit.slice(0, 7)}${packet.base.branch ? ` on ${packet.base.branch}` : ""}; ${packet.changes.files.length} uncommitted file(s)${markdownFile ? " named" : " packed"}, ${packet.checks.length} recorded check(s).\n`);
+          for (const item of packet.leftOut) output.write(`  Left out: ${item.path} (${item.reason})\n`);
+          if (!markdownFile) {
+            if (packet.request?.length || packet.answers?.length) output.write(`  It quotes what you wrote in the session (${packet.request?.length ?? 0} message(s), ${packet.answers?.length ?? 0} answer(s)); read it before you share it, or use --no-request.\n`);
+            output.write(`  In another clone: graphward handoff load ${path.basename(written)}\n`);
+          }
+        }
+      }
+      if (readline) readline.close();
+      return;
+    }
 
     if (subAction === "list") {
       const flights = await listActiveFlights(options.root);
@@ -1228,7 +1316,7 @@ export async function main(): Promise<void> {
     }
 
     if (subAction === "get") {
-      const packet = await getSessionHandoff(options.root, options.id);
+      const packet = await getSessionHandoff(packetFile ? path.resolve(options.root, packetFile) : options.root, options.id);
       if (options.json) {
         output.write(`${JSON.stringify(packet, null, 2)}\n`);
       } else if (!packet) {

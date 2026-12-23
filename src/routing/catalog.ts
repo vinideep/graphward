@@ -110,9 +110,13 @@ export function requestIntent(prompt: string): RequestIntent {
   // their versions… it would be nice to have a diagnostic dump. Can you create a diagnostic
   // argument?" (jrnl#727). A wish or a "can you add…" sentence anywhere counts.
   if ((LATER_WISH.test(raw) || ASKS_TO_MAKE.test(raw)) && !/\b(?:to (?:know|understand|learn|ask)|your (?:opinion|thoughts|view))\b/i.test(raw)) return asksForPlan(raw) ? "plan" : "mutate";
-  const text = prompt.trim().replace(/^(?:please\s+|(?:can|could|would) you\s+|help me\s+|i (?:want|need) (?:you )?to\s+|we need to\s+|let'?s\s+)+/i, "");
+  // A leading place ("In src/cli/app.ts, make…", "In the audit command add…") says where, not what (TKT-036).
+  const text = prompt.trim()
+    .replace(/^(?:in|inside|within)\s+(?:`[^`\n]+`|[\w./-]+\.[a-z]{1,5}|the [\w-]+ (?:command|module|file|function|class|component|hook|script))\s*,?\s+(?=[a-z])/i, "")
+    .replace(/^(?:please\s+|(?:can|could|would) you\s+|help me\s+|i (?:want|need) (?:you )?to\s+|we need to\s+|let'?s\s+)+/i, "");
   // A verb followed by "." or "(" names code ("build.cache: …", "update() drops…"), not a request.
-  const mutation = /^(?:implement|fix|add|build|create|change|modify|edit|update|upgrade|refactor|remove|delete|rename|rotate|migrate|patch|replace|deploy|deliver|scaffold)\b(?![.(]\w|\()/i;
+  // "Make `gw audit` print…" is a change; "make sure…", "make sense of…" are not.
+  const mutation = /^(?:implement|fix|add|build|create|change|modify|edit|update|upgrade|refactor|remove|delete|rename|rotate|migrate|patch|replace|deploy|deliver|scaffold|make(?!\s+(?:sure|sense|certain|it clear)\b))\b(?![.(]\w|\()/i;
   const coordinatedMutation = /(?:\band\b|\bthen\b|\balso\b|[;.!?])\s*(?:please\s+)?(?:implement|fix|add|build|create|change|modify|edit|update|refactor|remove|delete|rotate|migrate|patch|deploy)\b/i.test(text);
   const forbidsEdits = /\b(do not (?:edit|modify|change) (?:anything|any files|files)|no changes(?!\s+(?:to|outside|in|within|beyond)\b)|analysis only|review only)\b/i.test(text);
   // A request for a plan anywhere in the prompt ("…so first build a proper plan and let me know
@@ -127,6 +131,9 @@ export function requestIntent(prompt: string): RequestIntent {
   if (mutation.test(text)) return forbidsEdits ? "ambiguous" : "mutate";
   if (forbidsEdits || /\bread[- ]only\b/i.test(text)) return coordinatedMutation ? "ambiguous" : "read";
   if (coordinatedMutation) return "mutate";
+  // "When the lockfile is missing, `install` prints a stack trace. Print one clear line instead.":
+  // the opening states what happens today, and a later sentence says what should happen.
+  if (WHEN_STATEMENT.test(text) && !/^[^.!]*\?/.test(text) && LATER_CHANGE.test(text)) return "mutate";
   if (/^(?:plan|design|propose|scope|clarify|compare|grill|stress[- ]test|give (?:me )?(?:a |the )?plan)\b/i.test(text)) return "plan";
   if (/^(?:explain|discuss|describe|what|why|how|where|which|who|when|is|are|does|do we|tell me)\b/i.test(text)) return "discuss";
   if (/^(?:review|audit|inspect|read|locate|find|search|show|list|analy[sz]e|assess|discover|understand|explore|map|check|investigate|research|look (?:into|at)|evaluate)\b/i.test(text)) return "read";
@@ -142,6 +149,17 @@ const WISH = /^(?:i'?d like|i would like|i'?d love|i want|i need|we want|we'?d l
 const LATER_WISH = /(?:^|[.!?;:]\s+|,\s+(?:but|so|and)\s+)(?:(?:so|and|but|also),?\s+)?(?:i'?d (?:like|love)|i would like|we'?d like|it would (?:also |really )?be (?:nice|great|good|useful|helpful)(?: to| if)|(?:it'?s|it is) (?:a )?(?:missing|needed))\b/i;
 /** "Can you create a diagnostic argument?", "Could you please add…" anywhere in the prompt. */
 const ASKS_TO_MAKE = /(?:^|[.!?;:]\s+)(?:so,?\s+)?(?:can|could|would|will) you\s+(?:please\s+)?(?:add|create|build|implement|make|write|introduce|support|provide)\b/i;
+
+/** "When X happens, …" as a statement. "When does X happen" is a question. */
+const WHEN_STATEMENT = /^(?:when|whenever|if|where)\s+(?!(?:is|are|was|were|do|does|did|will|would|can|could|should|has|have)\b)/i;
+/**
+ * A later sentence that tells the program to behave differently. An output verb ("print", "report")
+ * may also ask the agent for an answer, so it counts only with "instead" or a message as its object.
+ */
+const LATER_CHANGE = new RegExp([
+  /[.!]\s+(?:please\s+)?(?:make(?!\s+(?:sure|sense|certain)\b)|stop|use|return|treat|skip|replace|handle|exit|fail|raise)\s+(?!(?:me|us)\b)/.source,
+  /[.!]\s+(?:please\s+)?(?:report|print|show|display|output|emit|log|say|give)\s+(?!(?:me|us)\b)[^.?!]*\b(?:instead\b|(?:a|an|one|single|clear|short|friendly)\s[^.?!]{0,40}\b(?:line|message|error|warning)\b)/.source,
+].join("|"), "i");
 
 /** The deliverable is a plan or proposal rather than a change to the code. */
 function asksForPlan(text: string): boolean {

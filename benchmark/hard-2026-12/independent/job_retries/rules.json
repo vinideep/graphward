@@ -1,0 +1,11 @@
+[
+  "`retries` is the number of extra tries after the first one, not the total: `retries: 2` means a job runs at most 3 times. Leaving it out means 0, so the job runs once.",
+  "The wait before the n-th retry is backoffMs × 2^(n−1) (backoffMs, then twice that, then four times, and so on). Each wait is counted from the moment the failed attempt ended, not from when it started.",
+  "A job that throws a `DomainError` is never retried: its promise rejects at once with that error, whatever `retries` says.",
+  "When every allowed try has failed, the job's promise rejects with the error thrown by the last attempt.",
+  "A job waiting out its backoff does not hold up the queue: the jobs behind it keep running in the meantime.",
+  "When a job's wait is over, it goes to the back of the line, behind the jobs that are already queued, not to the front.",
+  "`size()` puts each unfinished job in exactly one count: `queued` is jobs in line that have not started, `running` is the one job being run (0 or 1) and is not also counted in `queued`, and `waiting` is jobs waiting out a backoff.",
+  "Adding a job whose `id` is still queued, running or waiting for a retry does not add it again: it returns the existing job's promise, and the new `run` is ignored. Once that job has finished, the same id can be added again and runs normally.",
+  "`drain()` resolves only when no job is queued, running or waiting for a retry, so it also waits for pending retries."
+]

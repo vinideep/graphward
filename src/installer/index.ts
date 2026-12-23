@@ -274,6 +274,7 @@ memory/users/
 telemetry/
 providers/
 .verify/
+flight/
 experiment-baselines/
 knowledge-base/
 graph/

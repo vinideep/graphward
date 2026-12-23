@@ -3,9 +3,9 @@
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { TASKS } from "./tasks.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
+const { TASKS } = await import(process.env.AB_TASKS_FILE ? pathToFileURL(path.resolve(process.env.AB_TASKS_FILE)).href : "./tasks.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [scratch, conc = "4"] = process.argv.slice(2);
 // AB_QUICK=1: a few-minute smoke comparison — 4 short tasks, 2 arms, 1 rep.

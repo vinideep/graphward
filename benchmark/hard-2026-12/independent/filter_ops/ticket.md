@@ -1,0 +1,1 @@
+Filters need to do more than `=` and `AND`. Add `OR` and `!=`, `<`, `<=`, `>`, `>=` to `compileFilter` in src/search/filter.js, so I can ask orders.search for things like `status = 'refunded' OR total >= 5000`. Anything it can't read stays a `BAD_FILTER`.

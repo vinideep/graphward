@@ -118,3 +118,54 @@ The maintainer asked to start both.
 - **TKT-029:** the spec reminder now reads shell edits wrapped in other commands, the s7 skip in round 6.
 - **TKT-030:** 67 question-labelled issues were added to the tune half. A new question signal took tune question → edit from 27% to 14%. Held-out is unchanged at 2 of 7, so that EPIC-004 target is still missed.
 - The project name `ripgrep` was removed from a TKT-027 rule.
+
+## 2026-12-08 · FEAT-014 approved, TKT-031 done
+
+The maintainer asked to start the grounded questions work, which approves FEAT-014.
+- Added `behaviourQuestions` to `src/spec/grounding.ts` (`86ab408`).
+- Spec round 7 ran on three fresh real requests (s12–s14), one run per cell. Hidden tests: plain + ask 100% ($0.33, 3.5 min), GraphWard 75% ($0.25, 1.6 min).
+- No measurable gain from the new questions: plain + ask asked equally grounded ones.
+- GraphWard missed s12 because triage routed it to the answer lane.
+- The s14 hidden test raced with detached browser launches. It was fixed and all six runs were re-graded.
+
+## 2026-12-08 · TKT-032 done
+
+The maintainer asked to fix the s12 routing miss from round 7.
+- 68 enhancement-labelled issues were added to the triage tune half.
+- `CAPABILITY_REQUEST` now reads more change verbs, "<thing> should <do>" titles, named new options and "would help". Chat reads and questions are guarded.
+- Held-out: accuracy 80% → 81%, spec recall 85% → 88%, fix→spec 2%, no new misses. All 14 spec-benchmark prompts route to spec.
+- Tests: 126 pass across the 11 triage and routing test files.
+- `npm run build` updated `dist/`, which ~/personal/AI/algo-trading's hooks load directly.
+
+## 2026-12-09 · TKT-033 done
+
+The maintainer asked for three runs per cell on s7–s14 (GraphWard against plain + ask), resumed after the weekly usage limit reset.
+- Hidden tests: plain + ask 96.3%, GraphWard 96.9%. No accuracy gap; every miss is exact output wording.
+- GraphWard took 52% less time (2.9 against 6.1 minutes); cost is level ($0.346 against $0.343).
+- The harness now flags runs cut short by an API error (`apiError`, exit 3) and the summary leaves them out.
+
+## 2026-12-14 · TKT-034 done
+
+The maintainer asked to start the output-wording question with fresh real issues.
+- The spec session now has the agent quote every new or changed output line before the final yes (`cc378fa`).
+- Held-out s15 (jrnl#1454) and s16 (cli/cli#11903) were added (`fb7bddf`).
+- Round 9, n=2: plain + ask 87.5%, GraphWard 35%. GraphWard asked nothing: s15 routed to the answer lane, and in s16 the agent ignored the spec lane. The rule was not exercised.
+
+## 2026-12-14 · TKT-035 done
+
+The maintainer approved a one-time Stop send-back for spec-lane turns built without questions; the user approves nothing.
+- `77bccdc`: Stop blocks once when a spec or clarify prompt ends with source edits, no AskUserQuestion and no spec session.
+- s16 GraphWard, n=2: 0.50 → 0.75. Both runs asked after the send-back and got the exact message; cost $0.22 against $0.15.
+
+## 2026-12-21 · TKT-036 done
+
+The maintainer asked to fix the weak spots and leave the benchmarks to them.
+- Routing, an edit-time send-back, the setting detector and context-pack precision: `cd1f4f8`, `e4c5cb2`, `09b0e76`, `5c76b33`.
+- No model benchmark was run here. Requirements: benchmark/GOAL-CHECK-2026-12.md.
+
+## 2026-12-21 · TKT-037 done
+
+The maintainer asked for every item in docs/plans/2026-12-next-improvements.md at once.
+- Nine commits, from `c19288d` to `6b49466`. Each item can be turned off in config.
+- Retrieval benchmark: tune recall went from 57% to 63%, and held-out recall from 62% to 65%.
+- No model benchmark was run here. The goal check gains section E (retrieval) and section F (competitor arms).

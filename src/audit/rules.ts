@@ -101,9 +101,28 @@ function tokensOf(body: ts.Node, source: ts.SourceFile, dir: string): { tokens: 
   return { tokens, calls };
 }
 
+/**
+ * Parses reused while the text is unchanged. In the warm hook process every edit audits the same
+ * ~60 neighbouring files; re-parsing them cost ~0.3 s an edit. Keyed by absolute path and checked
+ * against the exact text, so a hit is always current. Rules only read a ParsedFile.
+ */
+const PARSE_CACHE = new Map<string, ParsedFile>();
+const PARSE_CACHE_LIMIT = 2_000;
+
 export async function parseFile(root: string, file: string): Promise<ParsedFile | undefined> {
   let text: string;
-  try { text = await readFile(path.join(root, file), "utf8"); } catch { return undefined; }
+  const absolute = path.resolve(root, file);
+  try { text = await readFile(absolute, "utf8"); } catch { return undefined; }
+  const cached = PARSE_CACHE.get(absolute);
+  if (cached && cached.text === text && cached.file === file) return cached;
+  const parsed = parseText(file, text);
+  PARSE_CACHE.delete(absolute);
+  PARSE_CACHE.set(absolute, parsed);
+  if (PARSE_CACHE.size > PARSE_CACHE_LIMIT) PARSE_CACHE.delete(PARSE_CACHE.keys().next().value as string);
+  return parsed;
+}
+
+function parseText(file: string, text: string): ParsedFile {
   const kind = /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?ts$/.test(file) ? ts.ScriptKind.TS : /\.jsx$/.test(file) ? ts.ScriptKind.JSX : ts.ScriptKind.JS;
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
   const dir = path.basename(path.dirname(file));

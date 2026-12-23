@@ -1,7 +1,7 @@
 # TKT-025 · Make the session handoff travel with the branch
 
 - Feature: FEAT-009
-- Status: todo
+- Status: done (2026-12-22)
 - Type: feature
 - Estimate: S
 - Risk: low
@@ -21,8 +21,14 @@
 
 ## Definition of Done
 
-- [ ] Fresh-clone round trip covered in `test/flight-handoff.test.mjs`.
-- [ ] Affected intelligence and delivery history updated.
+- [x] Fresh-clone round trip covered in `test/portable-handoff.test.mjs`.
+- [x] README, CHANGELOG and the handoff workflow updated.
+
+## Outcome
+
+- `src/flight/portable.ts`: `handoff create --out|--markdown`, `handoff load`, `handoff get <file>`. Beyond the criteria, the packet carries the uncommitted changes as a patch, and SessionStart tells the next agent about a loaded one.
+- "Stale at a different commit" is decided by file contents, not by commit id: committing the packet itself moves HEAD, so a comparison of ids would mark every check stale.
+- Found on the way: the version 1 packet reported the oldest verdict as the last one and left out every file that is not source code.
 
 ## Implementation Command
 

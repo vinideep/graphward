@@ -1,0 +1,1 @@
+Finance wants a best-customers list. Add `topCustomers(ctx, tenantId, { limit, currency, from, to })` to src/reports/reports.js, returning an array of `{ customerId, spent, orders }`, and expose it as the `reports.topCustomers` route. A limit that isn't usable should fail with `BAD_LIMIT`.

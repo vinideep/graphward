@@ -92,3 +92,23 @@ export async function commentOnlyChanges(root: string, files: string[]): Promise
   const results = await Promise.all(files.map(async file => [file, await isCommentOnlyChange(root, file).catch(() => false)] as const));
   return new Set(results.filter(([, trivial]) => trivial).map(([file]) => file));
 }
+
+/**
+ * Whether a proposed Edit/MultiEdit (old → new replacements on `file`) changes only comments or
+ * whitespace. Applied in memory before the edit happens, so PreToolUse can skip the edit context
+ * for a typo fix in a comment. Any doubt (missing or ambiguous text, unknown syntax) is false.
+ */
+export async function proposedEditIsCommentOnly(root: string, file: string, edits: Array<{ old_string?: unknown; new_string?: unknown; replace_all?: unknown }>): Promise<boolean> {
+  const syntax = SYNTAX[path.extname(file).toLowerCase()];
+  if (!syntax || !edits.length) return false;
+  let before: string;
+  try { before = await readFile(path.join(root, file), "utf8"); } catch { return false; }
+  let after = before;
+  for (const edit of edits) {
+    if (typeof edit.old_string !== "string" || typeof edit.new_string !== "string" || !edit.old_string) return false;
+    const at = after.indexOf(edit.old_string);
+    if (at < 0) return false;
+    after = edit.replace_all === true ? after.split(edit.old_string).join(edit.new_string) : after.slice(0, at) + edit.new_string + after.slice(at + edit.old_string.length);
+  }
+  return after !== before && stripComments(before, syntax) === stripComments(after, syntax);
+}

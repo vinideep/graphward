@@ -26,6 +26,8 @@ export interface RunningVerification {
   /** File hashes being verified, as at the start of the run. */
   files: Record<string, string>;
   currentCommand?: string;
+  /** "early": started by the hook after an edit went quiet; Stop waits for it or stops it when stale. */
+  origin?: "background" | "early";
 }
 
 async function writeJson(root: string, file: string, value: unknown): Promise<void> {
@@ -50,8 +52,8 @@ export async function runningVerification(root: string): Promise<RunningVerifica
 }
 
 /** Marks a run as live. `update` names the current command; `clear` removes only this run's own marker. */
-export async function markRunning(root: string, plannedCommands: string[], files: Record<string, string>): Promise<{ update(command: string): Promise<void>; clear(): Promise<void> }> {
-  const marker: RunningVerification = { pid: process.pid, hostname: hostname(), token: randomUUID(), startedAt: new Date().toISOString(), plannedCommands, files };
+export async function markRunning(root: string, plannedCommands: string[], files: Record<string, string>, origin?: RunningVerification["origin"]): Promise<{ update(command: string): Promise<void>; clear(): Promise<void> }> {
+  const marker: RunningVerification = { pid: process.pid, hostname: hostname(), token: randomUUID(), startedAt: new Date().toISOString(), plannedCommands, files, ...(origin ? { origin } : {}) };
   const mine = async () => (await readJson<RunningVerification>(root, RUNNING_FILE))?.token === marker.token;
   await writeJson(root, RUNNING_FILE, marker).catch(() => {});
   return {

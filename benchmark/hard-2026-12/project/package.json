@@ -1,0 +1,9 @@
+{
+  "name": "tillwork",
+  "version": "2.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Order, stock and billing backend for small shops",
+  "scripts": { "test": "node --test \"test/*.test.js\"" },
+  "engines": { "node": ">=22" }
+}

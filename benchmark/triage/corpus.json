@@ -30,7 +30,11 @@
    "bat-4080",
    "bat-4013",
    "vite-24330",
-   "excalidraw-9371"
+   "excalidraw-9371",
+   "bat-3599",
+   "bat-3598",
+   "excalidraw-9880",
+   "vite-19035"
   ]
  },
  "items": [
@@ -3197,6 +3201,625 @@
    "origin": "github-question-label",
    "prompt": "Using `batcat --pager \"less -R\" </path_to_file>` doesen't convert ANSI characters in Kali \n\n**What steps will reproduce the bug?** I'm executing the command: `batcat --pager \"less -R\" ` The output looks like this: I'm also tried to use \"less -R\" and the outputi is this: **How did you install bat?** `sudo apt install bat` **Operating system** **batcat version** `bat 0.24.0` **Evironment",
    "source": "https://github.com/sharkdp/bat/issues/2965",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23275",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/23275",
+   "prompt": "proxy-index: path-independent artifact mapping (Artifactory layout), follow-up to #20790\n\n#20790 supports proxy indexes when the upstream and proxy artifact URLs differ only by a prefix. Artifactory and Google Artifact Registry serve the same files as PyPI under different paths, so a prefix swap can produce a URL that returns 404. This issue tracks mapping those URLs in both directions.",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23239",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/23239",
+   "prompt": "Universal Windows lock cannot sync on free-threaded Python 3.13\n\n`uv lock` selects Pympler 1.1 and pywin32 312, but that lock fails on free-threaded Windows Python 3.13. Pympler 1.0.1 works for both builds. Some form of this happens with all the universal Python lockers I tested (uv, Poetry, PDM, and nab), partly because I don't think any lock file format",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23227",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/23227",
+   "prompt": "add `uv activate` command to activate virtual env\n\nThe activation command is system-dependent, and it's a little cumbersome to have to type `.venv\\Scripts\\activate` or `source .venv/bin/activate`. A simple `uv activate` would be nice, which either activates the lone virtual env if it exists, or provides a selection if multiple exist. Edit: I should",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23224",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/23224",
+   "prompt": "Audit installed Python version(s) for vulnerabilities\n\nFollowing the eMudhra CA compromise, I am thinking it would be handy to have a command to quickly scan uv's managed Python versions for vulns. Loosely related to #8217 Not sure what the best interface would look like. Maybe a new command, e.g. `uv python audit`, analogous to `uv tool audit --all` to",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23150",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/23150",
+   "prompt": "Allow UV without using PEP 714/658\n\nrelated: TL;DR: In pixi's mirror feature, there are some cases where PEP 714 may be violated. Specifically, when `index` returns support but the file host does not. In such cases, resolution will fail. I am requesting the addition of an option that allows forcing a bypass of PEP 714 under certain",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23145",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/23145",
+   "prompt": "Follow UAPI.6 Configuration Files Specification on Linux\n\nI would like uv to follow the UAPI.6 Configuration Files Specification to make configuration easier to manage. I especially like that it supports having separate packager configuration under `/usr` and administrator configuration under `/etc`. Drop-ins would also be useful because it would allow",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23112",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/23112",
+   "prompt": "Add ability for `uv run` to only install a specific package from project\n\n`uv run` has various options to determine which package groups get installed. However, in certain CI jobs I have no need for every other package to be installed (which can be a large amount of large packages), even within the same group. I just want the one the CI job is about to run, but I want to",
+   "split": "tune"
+  },
+  {
+   "id": "uv-23062",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/23062",
+   "prompt": "tree --outdated should indicate when a newer version exists but is excluded by exclude-newer\n\nWith a cooldown configured via `exclude-newer`, `uv tree --outdated` reports as \"latest\" the newest version that is *installable* under the cooldown config. However, it gives no indication when an even newer release exists that is still inside the cooldown window. That signal is exactly what I need",
+   "split": "tune"
+  },
+  {
+   "id": "uv-22986",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/22986",
+   "prompt": "Scrub home directory path from `uv` output\n\nWhen I was making I noticed that the output of `uv audit --verbose` included paths prefixed by my full `${HOME}` directory (which I replaced with `~`). I think `uv uv` output. This should be default behavior. Perhaps with a flag to disable it, just in case that's desired for some reason? A user with",
+   "split": "tune"
+  },
+  {
+   "id": "uv-22979",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/22979",
+   "prompt": "Modifying a file in a `.venv` silently corrupts the shared cache and all other venvs (hardlink mode), and uv has no way to detect or repair it\n\nAs `uv` uses hardlinks to install files in .venv modifying a file will modify it for all .venv using that package now and in the future. This happens i.e. when manually doing fast test what upstream changes would do or even unindented if your IDE is not configured correctly and you perform a",
+   "split": "tune"
+  },
+  {
+   "id": "uv-22951",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/22951",
+   "prompt": "`pyproject.toml` parse warnings should be an error instead\n\ninvalid config should be an error, or at least there should be an option to report it as an error instead of a warning and exit with a non-zero exit code. i assume the current behavior is to support cases where developers working on the same project are using different uv versions? but that",
+   "split": "tune"
+  },
+  {
+   "id": "uv-22944",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/astral-sh/uv/issues/22944",
+   "prompt": "Close gap between exclude-newer and audits ignore-until-fixed\n\nI like to use uv audit as an aborting part of the pipeline to enforce a strong trend to fix CVEs as soon as possible. That contradicts with the exclude-newer option that often demands a while between CVE and and available fix. A circular deadlock occurs between two CI enforcement rules: uv audit +",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3434",
+   "lane": "direct",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3434",
+   "prompt": "rg reads outer repo gitignore even though it ignores it\n\nripgrep 15.1.0 features:+pcre2 simd(compile):+NEON simd(runtime):+NEON PCRE2 10.45 is available (JIT is available) Homebrew. Also tested on master. mac latest rg is processing a file it doesn't use (gitignore). This leads to confusing debugging because it creates globs it does not apply to the file",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3317",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3317",
+   "prompt": "Limit CPUs or threads via environmental variable\n\nIt would be helpful to be able to set an environmental variable to limit the number of CPUs parallel searches will use. On a multi-user system it is common for ripgrep to use many CPUs and prevent other users from running commands. I know there is the \"-j\" flag but this is easy to forget so if we",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3275",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3275",
+   "prompt": "Support `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` environment variables for finding `core.excludesFile`\n\nGit 2.32 (which was released in June 2021) introduced two environment variables for overriding git config file locations: - GIT_CONFIG_GLOBAL which overrides `~/.gitconfig` and `$XDG_CONFIG_HOME/git/config` - GIT_CONFIG_SYSTEM which overrides `/etc/gitconfig` The ignore crate's",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3258",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3258",
+   "prompt": "Globset: A simple way to check whether there are any wildcards\n\nWe had a use recently where it would be nice to check whether or not there are any wildcards in a string, to fall back to other matching algorithms if not. Would it be possible to add something like the following? Could also be a standalone function that takes an `&str`. This can kind of be done by",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3243",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3243",
+   "prompt": "Add linkable headings to options in man pages\n\nThis is a kinda random/niche request, though ideally should be rather trivial to add: it would be nice if there were linkable headings for each of the different options (in programs which support this), as there may be times when it's desireable to send a link to a specific option in a man page to",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3214",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3214",
+   "prompt": "Feature: please add support for -mtime and -ctime similar to those from find\n\nRIPGREP is already a very useful tool for replacing find and grep, however I encountered some cases when mtime or ctime options where needed. Please add support for -mtime, -ctime or some time related options similar to those on find.",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3158",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3158",
+   "prompt": "Add `min_depth` to `ignore::WalkBuilder`\n\nI am migrating from `walkdir` to `ignore` so I can support `.dockerignore` files, and we use the `walkdir::WalkDir::min_depth` method which has no equivalent in `ignore::WalkBuilder`. I'd be willing to add the method. Also, thanks for all the great crates!",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3127",
+   "lane": "direct",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3127",
+   "prompt": "Glob `[foo` is rejected\n\nripgrep 14.1.1 APT Ubuntu Glob `[foo` should be interpreted as a literal `[foo`. 1. Run `rg -g '[foo' whatever` It should return matches of \"whatever\" in the file called exactly `[foo`. `man glob.7 find -name '[foo'` interprets it that way. Gitignores also do, apparently (this came up in",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3081",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3081",
+   "prompt": "Feature: Add `id` to Glob to allow GlobSet identifying/reporting which one matched\n\n`GlobSet` is very useful, but at the moment it can't report which specific Glob matched, it only reports true/false after iterating patterns. Current function: New function: This would allow to process even hundreds of Globs (maybe even in parallel with futures-concurrency) while still being able to",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3035",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3035",
+   "prompt": "add built-in ability to limit search to first N bytes of file/stream (like with `head -c`)\n\nI recently had the use case of searching an nginx cache (using slicing) containing many 100 GiB of data. Each file contains the response HTTP header for the slice. The slices can be over a MiB in size (could vary depending on nginx config), but the content is irrelevant, all I needed was within the",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-3020",
+   "lane": "direct",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/3020",
+   "prompt": "gzip suffixed files overlooked by rg\n\nRHEL 8.10 ripgrep 13.0.0 -SIMD -AVX (compiled) +SIMD +AVX (runtime) --- Ubuntu 24.04.2 LTS ripgrep 14.1.0 features:-simd-accel,+pcre2 simd(compile):+SSE2,-SSSE3,-AVX2 simd(runtime):+SSE2,+SSSE3,+AVX2 PCRE2 10.42 is available (JIT is available) dnf apt-get RHEL 8.10 Ubuntu 24.04.2 LTS ripgrep",
+   "split": "tune"
+  },
+  {
+   "id": "ripgrep-2962",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/BurntSushi/ripgrep/issues/2962",
+   "prompt": "Missing support for `[[:space:]]` match group in the ignore crate\n\nignore = \"0.4.23\" Cargo Fedora The ignore crate fails to handle certain character classes as part of it's matcher implementation. I noticed this for `[[:space:]]` which happens to be contained in some local `.gitattributes jj']( to just ignore git-lfs files. Git itself documents the pattern syntax",
+   "split": "tune"
+  },
+  {
+   "id": "vite-21182",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/21182",
+   "prompt": "Asset discovery for custom HTML elements and/or attributes\n\nAs a developer who makes extensive use of web components and ad hoc HTML attributes, I would like to see Vite support asset resolution/discovery for arbitrary elements and attributes. Some of my use cases: I've previously been using Parcel, where I was able to add support for custom elements and",
+   "split": "tune"
+  },
+  {
+   "id": "vite-19373",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/19373",
+   "prompt": "Add `envDir: false` option\n\nCurrently, Dotenvx is not properly supported by Vite. We are using dotenvx (from the creator of dotenv) to manage our environment variables in Astro and Vite. This means that a `.env` and a `.env.production` is available for every app in our monorepo with encrypted values, as follows:",
+   "split": "tune"
+  },
+  {
+   "id": "vite-19201",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/19201",
+   "prompt": "Add `module-sync` condition to default `ssr.resolve.externalCondition`\n\n[`module-sync require(esm)` is enabled. It is supported by the config loader ( but not by the SSR module loader. Add `module-sync` condition to default `ssr.resolve.externalCondition`. Leave it as-is and tell users to configure it when needed. - related: - we don't support `export { foo as",
+   "split": "tune"
+  },
+  {
+   "id": "vite-19109",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/19109",
+   "prompt": "Re-export PostCSS config type from `postcss-load-config`\n\nAs a developer using Vite I want to be able to write type-safe PostCSS configs using the same version of `postcss-load-config` Vite uses so that I do not accidentally write configs that Vite cannot load correctly. In Vite, we could re-export the type `postcssrc.Config` from `postcss-load-config` so",
+   "split": "tune"
+  },
+  {
+   "id": "vite-19083",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/19083",
+   "prompt": "feat(create-vite): Add Marko \n\nIn preparation for the upcoming Marko 6 release, we are hoping to add Marko w/ Marko Run to the list of frameworks that are included in `create-vite`. The `create-marko template-marko` and `template-marko-ts` examples that match up with examples for other frameworks. Instead of `npm create vite`,",
+   "split": "tune"
+  },
+  {
+   "id": "vite-18920",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/18920",
+   "prompt": "proxy.bypass should support async functions\n\nI'm migrating our angular projects from webpack to esbuild/vite, and ran into a problem with the vite proxy: Any non-synchronous calls in `proxy.bypass` result in errors, though they kinda work: 1. If I return a `Promise` from the bypass function, I get a compile or typing error: I can tell from the",
+   "split": "tune"
+  },
+  {
+   "id": "vite-18835",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/18835",
+   "prompt": "Support Jpeg XL images in static handling\n\nCurrently, JXL images cannot automatically be imported as static assets the same way images like JPGs and AVIFs can. You have to manually add this. Add JXL support here: _No response_ _No response_",
+   "split": "tune"
+  },
+  {
+   "id": "vite-18600",
+   "lane": "direct",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/18600",
+   "prompt": "Add @types/node as devDependency to all typescript templates\n\nWhen following official guides that imports path library or use __dirname in we will encounter typescript errors. <img width=\"718\" alt=\"Screenshot 2024-11-06 at 10 09 19 AM\" src=\" This is not a very good developer experience. Add @types/node to devDependencies of vite templates. Add a description",
+   "split": "tune"
+  },
+  {
+   "id": "vite-18392",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/18392",
+   "prompt": "Css font imports in manifest.json\n\nCurrently fonts are properly added to the `manifest.json` but you cannot see which e.g. css/vue files require this font. This makes automatic preloading difficult as we cannot determine which file requires the font, and IF we need to require the font for the initial page load. I suggest adding an",
+   "split": "tune"
+  },
+  {
+   "id": "vite-18264",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/18264",
+   "prompt": "A way to instantiate a resource that must be a singleton inside a dev environment\n\nWhen restarting the server (by editing the config or pressing `r + enter`), the next instantiation happens before `devEnv::close` is called. In the end the server crashes with `address already in use` error caused by the different server. `configureServer` has the same problem: Made two PRs with",
+   "split": "tune"
+  },
+  {
+   "id": "vite-18068",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/vitejs/vite/issues/18068",
+   "prompt": "Share chunks between multiple ESM Workers\n\nWhen bundling WebWorkers in the `es` format, all the modules imported by the worker are inlined inside the worker chunk and no import syntax is used. In the following reproduction, there's the following setup: * 2 script outputs: `main` and `seconday` * One module `validation` that is imported by",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-11557",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/11557",
+   "prompt": "dynamic stroke width scaling based on zoom\n\nShould we support opt-in auto-scaling of `strokeWidth` based on current zoom? more info in (creating a separate issue for this) related:",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-10609",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/10609",
+   "prompt": "Enable zoom in/out using mouse wheel while pressing the middle mouse button\n\nIn the current version of Excalidraw, pressing the mouse middle button (scroll wheel) and scrolling up or down does not trigger any action. This feels like a missed opportunity, as many design and drawing tools use this interaction for zooming. I propose adding a new feature where: * **Pressing the",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-10340",
+   "lane": "direct",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/10340",
+   "prompt": "Moving the canvas gets stuck when the cursor hovers over a frame title.\n\nOn macOS, I move the canvas with two fingers on the trackpad. Once the cursor touches a frame’s title, canvas movement stops, and the only way to keep moving is to manually move the cursor away from the frame title.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-10215",
+   "lane": "spec",
+   "alsoOk": [
+    "clarify"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/10215",
+   "prompt": "When clicking on pen or text icon the left pallette takes alot of space. Need some toggling option.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9884",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9884",
+   "prompt": "Feature Request: Option to make laser drawings persistent (like iPad laser)\n\n**Description** Right now, when using the laser tool, the drawn line disappears automatically after a few seconds. It would be useful to have an **option to keep the laser visible until manually cleared or toggled off**. This would mimic the behavior of the iPad’s laser pointer, where users can",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9661",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9661",
+   "prompt": "frame should snap to its own children\n\nFrames should be allowed to snap to its own children. Below, figma:",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9656",
+   "lane": "spec",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9656",
+   "prompt": "Allow to switch into different arrow types when using \"Tab\" switcher when bound to element/s or text\n\nIs it by design that if either ends of an arrow are bound to an element the \"TAB\" shape switcher does not work?",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9649",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9649",
+   "prompt": "Laser point should allow to click on links\n\n- so that one could open a an link while presenting - for simplification consider skipping internal links to objects - consider changing a cursor on hover as well - consider current presentation locking in E+",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9648",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9648",
+   "prompt": "Eraser should delete just the top most element\n\nAs of now, eraser also deletes all the elements below, which makes it inconvenient once you have a background element or while annotating an image.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9633",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9633",
+   "prompt": "add an image background remover\n\nI'm tired of relying on shady websites just to remove a background. If Excalidraw had this built-in, it would be a game-changer.",
+   "split": "tune"
+  },
+  {
+   "id": "excalidraw-9627",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/excalidraw/excalidraw/issues/9627",
+   "prompt": "Feature request: Built-in Calculator for Text Tool\n\n**Summary:** Please add a built-in calculator to Excalidraw’s text tool. When typing a mathematical expression (like `1+2`) and entering an `= 1+2=3`) directly in the text box. **Key Features:** - **Inline Calculation:** Typing an expression such as `1+2=` should automatically evaluate and display",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-36722",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/36722",
+   "prompt": "\"Copy Source\" button for markup comments\n\nSometimes you need the source of a markup comment, for example to replicate parts of it like a table. Currently this requires a edit privilege to be able to see and copy the source, but I think any user that can read the comment should be able to copy markup source. I think we can add a \"Copy",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-36444",
+   "lane": "spec",
+   "alsoOk": [
+    "plan"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/36444",
+   "prompt": "AI code review feature\n\nAI code review like GitHub Copilot would be a very valuable feature to be able to \"request review\". It should be model-agnostic. GitHub Copilot currently uses a mix of models, but I think Gitea could expose a per-user config option to select a single model too. I'm not sure if this feature would",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-35648",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/35648",
+   "prompt": "Make our provider \"OAuth 2.0 Token Exchange\" ready\n\nthe `OAuth 2.0 Token Exchange` Oauth2 extension (RFC 8693) is used to derive a new token with different rights can be used to: - elevate permissions - reduce permissions -> external service want a token that has limited reach to hand over to a sub system - ...",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-34969",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/34969",
+   "prompt": "Migrate gitea from/to other git providers with projects API support\n\ni created a private repository with a project, and that project organized all the issues quite nicely. let's say gitea.com announces end of life sometime in future, then i have to manually recreate the project(s) as the migration tool doesn't include the projects in the repository. it would be",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-34839",
+   "lane": "spec",
+   "alsoOk": [
+    "answer"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/34839",
+   "prompt": "Do we support listing all files/directories under multiple given paths\n\n**Title:** Feature Request: List All Files/Directories Under Multiple Given Paths **Description:** Hi, I would like to request a feature that allows users to input multiple directories or files, and then returns a list of all subdirectories or files under these given paths. **Use Case Example:**",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-34410",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/34410",
+   "prompt": "support {group}/{repo}/compare/{commit1}...{commit2}.diff  and .patch\n\njust like github - - show sourecode `diff` or `patch` _No response_",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-32359",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/32359",
+   "prompt": "API token: add bot type\n\ncurrently all api tokens are generated by the user either manually via WebUI or via API. I want to add a type information so e.g. bots or CI tools can create short lived tokens (based on #32358 ) that dont show in the webui by default. so it's not clustered. (we still should allow on explizite",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-32358",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/32358",
+   "prompt": "API token: add timeout\n\nadd timeout option that will gitea invalidate the token for better UX the token should not be deleted if created manually by the user and there shoukd be an option to reenable and extend the timeout",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-30542",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/30542",
+   "prompt": "Rich text paste into markdown\n\nWhen pasting text from the web pages into the markdown textarea, we can make it preserve certain features like links and maybe inline code blocks into the markdown output. For example copying a paragraph from MDN on Github pastes this: GitHub's implementation has one annoyance: When copying a single",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-28963",
+   "lane": "spec",
+   "alsoOk": [
+    "clarify"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/28963",
+   "prompt": "Add more filters to notifications view\n\nadd the option to **include** / **exclude** based on:",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-28887",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/28887",
+   "prompt": "Send actions token with webhooks\n\nAllow to set option that if enabled would send actions tokens with webhook events. This would allow better and more smooth integration for tools that need to access repository code etc _No response_",
+   "split": "tune"
+  },
+  {
+   "id": "gitea-28161",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/go-gitea/gitea/issues/28161",
+   "prompt": "Option to make user/org project boards \"private\"\n\nadd an option to let an user/org have it's own boards, not visible to outsiders",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3811",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3811",
+   "prompt": "A `syntax-delimiter` option to reset the syntax highlighting state\n\nThere may well be a better way to do this? I wanted to pass my ZSH history through `bat bat` individually, but for many items that would impact performance. If there was a `--syntax-delimiter` option you could control the `bat` syntax highlighting process to reset before each entry, so that styling",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3805",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3805",
+   "prompt": "Add support for Device Tree Source (dts) files",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3752",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3752",
+   "prompt": "Deprecate `--style=auto` in favour of `--decorations=auto`\n\nOnce is fixed, `--style=auto` will essentially be an alias for `--decorations=auto` (which is the default). I suggest that `--style=auto` be deprecated so the role of each option is clear. `--style` should control how the output is formatted, and `--decorations --style` tries to do both, which",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3740",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3740",
+   "prompt": "Highlight CSV values\n\nHi, It would be nice for `bat *.csv` to not only apply color to each column of the header row but also match each column of each value row with the same color. Thanks",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3698",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3698",
+   "prompt": "Better Kotlin syntax\n\nThe syntax currently bundled with bat is not great. Any non-trivial Kotlin file has subpar highlighting and in some cases there are scopes that get leaked and the whole file is a mess. Example: try to use bat on this file: I was annoyed with this in both Sublime Text and bat so I had GPT-5.4 write",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3697",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3697",
+   "prompt": "Auto-detect language from stdin\n\nHere's an example of a command `bat` was useful for: However, in order to get syntax highlighting, you have to do: It seems that currently, as of `bat 0.26.1 (v0.25.0-402-g979ba226)`, the language (and thus applicable highlighting) is not readily detected from stdin, and is only detected from the",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3696",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3696",
+   "prompt": "Please consider removing the title bar\n\nIt occupies pretty much vertical space unnecessarily while providing very limited information. The filename could be placed at the bottom together with the line range. PS. The vertical bar/line at the right side of line numbers is also redundant IMO, it's acceptable though.",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3679",
+   "lane": "direct",
+   "alsoOk": [
+    "spec"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3679",
+   "prompt": "Support `BAT_WIDTH` to set `--terminal-width` size as an alternative of `COLUMNS`\n\nIdeally this would override `COLUMNS` as it's more specific. Loosely related to #3660",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3633",
+   "lane": "spec",
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3633",
+   "prompt": "Add a docker image\n\nPLS add a docker image to the releases, via Github actions and ghcr.io, possibly?",
+   "split": "tune"
+  },
+  {
+   "id": "bat-3630",
+   "lane": "spec",
+   "alsoOk": [
+    "direct"
+   ],
+   "origin": "github-enhancement-label",
+   "source": "https://github.com/sharkdp/bat/issues/3630",
+   "prompt": "Supporting --diff when --plain is set in config\n\nHello, I like `bat --plain --diff` feature and the fact that it is incompatible with `--plain`. Here is an example of a diff of a C file with default config: and here is the result with `--plain`: As you can see, as both the side markers and the ellipsis lines are removed, the output become",
    "split": "tune"
   }
  ]
