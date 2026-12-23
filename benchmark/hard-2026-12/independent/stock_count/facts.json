@@ -1,0 +1,5 @@
+[
+  "Another tenant's product is NOT_FOUND, exactly like one that does not exist (docs/RULES.md rule 3).",
+  "A count that fails writes no audit record and leaves the stock as it was (docs/RULES.md rule 2).",
+  "Reading the stock rows and writing the counted numbers happens under the per-product stock locks, as setStock and reserve already do (docs/RULES.md rule 6)."
+]

@@ -1,0 +1,10 @@
+[
+  "A quote can be turned into an order for exactly 7 days after it was created: expiresAt is the creation time plus 7 days, and from that moment on (inclusive) placing it fails with QUOTE_EXPIRED.",
+  "An order placed from a quote charges the unit prices saved on the quote, even if the product's price has gone up since.",
+  "An order placed from a quote charges the quoted unit prices even if the product's price has gone down since; the customer does not get the lower of the two.",
+  "Tax on an order placed from a quote is worked out with each product's tax rate at the time the order is placed, not the rate when the quote was made.",
+  "When quoteId is given, the order's lines, discount, shipping and currency all come from the quote; any lines, discount, shipping or currency in the request are ignored.",
+  "Creating a quote neither checks nor holds stock: a quote for more units than are available is accepted and available stock does not change; stock is only checked when the order is placed.",
+  "A quote can only be used by the customer it was made for; placing it with any other customerId fails with NOT_FOUND, as if the quote did not exist, and charges nothing.",
+  "A quote is used up only by an order that is actually placed; if placing fails (for example OUT_OF_STOCK), the quote stays open and can be used later with a new idempotency key."
+]
