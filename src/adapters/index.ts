@@ -108,8 +108,10 @@ CLI equivalents: \`npx gw map|gate <name>|verify|freshness|context|claims verify
 
 /** What GraphWard really does in a host, so its instructions never promise something that is missing. */
 interface HostReach {
-  /** The host lets a hook add the context note to the user's prompt. */
+  /** A hook adds the context note to the user's request. */
   promptNote: boolean;
+  /** The note can only come with one of the first tool results after the request. */
+  lateNote?: boolean;
   /** The project configuration connects the `graphward` MCP server wherever the host runs. */
   tools: boolean;
   /** An end-of-turn hook runs the affected tests and can send the agent back. */
@@ -118,13 +120,13 @@ interface HostReach {
 const HOST_REACH: Record<IdeId, HostReach> = {
   "claude-code": { promptNote: true, tools: true, runsTests: true },
   codex: { promptNote: true, tools: true, runsTests: true },
-  antigravity: { promptNote: false, tools: true, runsTests: true },
-  "antigravity-cli": { promptNote: false, tools: true, runsTests: true },
-  cursor: { promptNote: false, tools: true, runsTests: true },
+  antigravity: { promptNote: true, tools: true, runsTests: true },
+  "antigravity-cli": { promptNote: true, tools: true, runsTests: true },
+  cursor: { promptNote: true, tools: true, runsTests: true },
   // Copilot's cloud agent reads the same instructions but not the project's MCP file.
-  "github-copilot": { promptNote: false, tools: false, runsTests: true },
-  "gemini-cli": { promptNote: false, tools: true, runsTests: true },
-  commandcode: { promptNote: false, tools: true, runsTests: true },
+  "github-copilot": { promptNote: true, lateNote: true, tools: false, runsTests: true },
+  "gemini-cli": { promptNote: true, tools: true, runsTests: true },
+  commandcode: { promptNote: true, lateNote: true, tools: true, runsTests: true },
   // Cline reads MCP servers only from a global file, which the user edits once.
   cline: { promptNote: false, tools: false, runsTests: false },
   "roo-code": { promptNote: false, tools: true, runsTests: false },
@@ -137,7 +139,7 @@ const AGENTS_MD_HOSTS: readonly IdeId[] = ["codex", "antigravity-cli", "commandc
 /** One file, several readers: it may only say what is true in every one of them. */
 function sharedReach(ides: readonly IdeId[]): HostReach {
   const reach = ides.map(ide => HOST_REACH[ide]);
-  return { promptNote: reach.every(item => item.promptNote), tools: reach.every(item => item.tools), runsTests: reach.every(item => item.runsTests) };
+  return { promptNote: reach.every(item => item.promptNote), lateNote: reach.some(item => item.lateNote), tools: reach.every(item => item.tools), runsTests: reach.every(item => item.runsTests) };
 }
 
 /**
@@ -149,7 +151,7 @@ const leanInstructions = (reach: HostReach) => `# GraphWard
 
 GraphWard keeps a code graph and search index of this repository.
 
-${reach.promptNote ? "- A request may arrive with a short GraphWard context note (relevant files, tests, importers). Start from it instead of searching broadly.\n" : ""}- For "where is X defined", "who calls X" or "what breaks if I change Y", call the \`graphward\` MCP tools \`find_symbol\`, \`who_calls\` or \`analyze_change_impact\`${reach.tools ? "" : ", when they are connected,"} instead of repeated grep.
+${reach.promptNote ? `- A request${reach.lateNote ? ", or one of the first tool results after it," : ""} may arrive with a short GraphWard context note (relevant files, tests, importers). Start from it instead of searching broadly.\n` : ""}- For "where is X defined", "who calls X" or "what breaks if I change Y", call the \`graphward\` MCP tools \`find_symbol\`, \`who_calls\` or \`analyze_change_impact\`${reach.tools ? "" : ", when they are connected,"} instead of repeated grep.
 - Run only the specific tests you need, not the whole suite.${reach.runsTests ? " When you finish, GraphWard runs the affected tests and reports failures; fix those." : " Before finishing, run `npx gw verify .`."}
 - Workflows such as \`initialize-graphward\`, \`sync-graphward\`, \`analyze-impact\` and \`review-engineering-change\` are available when asked for; they are optional.
 `;

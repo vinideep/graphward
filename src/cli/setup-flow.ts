@@ -71,7 +71,9 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
   let ides = options.ides?.length ? options.ides : undefined;
   if (!ides) {
     const initial = detected.length ? detected : (["claude-code"] as IdeId[]);
-    const order = [...new Set<IdeId>([...detected, "claude-code", "codex", "cursor", "github-copilot", "gemini-cli", ...IDE_IDS])];
+    const order = [...new Set<IdeId>([...detected, "claude-code", "codex", "cursor", "github-copilot", "gemini-cli", ...IDE_IDS])]
+      // The Roo Code extension was shut down in May 2026: only projects that already use it see it.
+      .filter(id => id !== "roo-code" || detected.includes(id));
     ides = options.yes || !ui.interactive
       ? (detected.length ? detected : ["generic"])
       : await ui.multiselect("Which coding agents do you use here?", order.map(id => ({ value: id, label: IDE_LABELS[id], hint: detected.includes(id) ? "detected" : undefined })), initial, { required: true });

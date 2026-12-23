@@ -103,7 +103,7 @@ test("Cursor: Shell/Read/Grep/Task and MCP:<tool> follow Cursor's names; GraphWa
   }
 });
 
-test("Antigravity: every PreToolUse answer carries a decision; subdirectory Cwd is this project; SessionStart replaces PreInvocation", async (t) => {
+test("Antigravity: every PreToolUse answer carries a decision; subdirectory Cwd is this project; PreInvocation never starts a session", async (t) => {
   const root = await fixture(t);
   const call = (name, args) => normalizeInput("antigravity", JSON.stringify({ conversationId: "c", workspacePaths: [root], toolCall: { name, args } }));
   const decide = async (name, args) => JSON.parse((await runHook("pre-tool-use", root, call(name, args), "antigravity")).stdout).decision;
@@ -117,14 +117,16 @@ test("Antigravity: every PreToolUse answer carries a decision; subdirectory Cwd 
   assert.equal(out.decision, "deny");
   assert.doesNotMatch(out.reason, /another project/, "a subdirectory of the project is the project");
   assert.equal(await decide("write_to_file", { TargetFile: path.join(root, "src/index.ts"), CodeContent: "" }), "deny");
+  assert.equal(await decide("write_file", { Path: path.join(root, "src/index.ts"), Content: "" }), "deny", "the current tool names");
   assert.equal(await decide("mcp_graphward_validate_change", {}), "allow", "flattened MCP naming");
   assert.deepEqual(JSON.parse((await runHook("post-tool-use", root, call("view_file", {}), "antigravity")).stdout), {});
 
   const settings = JSON.parse(antigravityHookSettings("antigravity"));
-  assert.ok(settings.graphward.SessionStart && !settings.graphward.PreInvocation);
-  // Reinstalling over a previous install drops our retired PreInvocation entry and keeps the user's.
+  assert.match(settings.graphward.SessionStart[0].command, /hook session-start /);
+  assert.match(settings.graphward.PreInvocation[0].command, /hook user-prompt-submit /);
+  // Reinstalling over an old install replaces our session-start entry there and keeps the user's.
   const previous = JSON.stringify({ graphward: { enabled: true, PreInvocation: [{ type: "command", command: "gw hook session-start --host antigravity" }] }, mine: { PreInvocation: [{ command: "./lint.sh" }] } });
   const merged = JSON.parse(mergeHookConfig(previous, antigravityHookSettings("antigravity")));
-  assert.equal(merged.graphward.PreInvocation, undefined);
+  assert.deepEqual(merged.graphward.PreInvocation, settings.graphward.PreInvocation);
   assert.deepEqual(merged.mine.PreInvocation, [{ command: "./lint.sh" }]);
 });

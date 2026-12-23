@@ -176,12 +176,12 @@ Codex requires native review of the **exact generated hooks**, not just project 
 | Host | Tools (MCP) | Notes after an edit | Affected tests at the end of a turn | Context note with your request |
 |---|---|---|---|---|
 | Claude Code | yes | yes | yes | yes |
-| Codex | yes | – | yes | yes |
-| Antigravity IDE / CLI | yes | – | yes | – |
-| Cursor | yes | – | yes | – |
-| GitHub Copilot (CLI, VS Code) | yes, after you trust the folder | yes | yes | – |
-| Gemini CLI | yes, after you trust the folder | yes | yes | – |
-| Command Code | yes, after you trust the folder | yes | yes | – |
+| Codex | yes | yes | yes | yes |
+| Antigravity IDE / CLI | yes | yes (App 2.38, CLI 1.5.22 or newer) | yes | yes |
+| Cursor | yes | yes | yes | yes (seen in 3.36) |
+| GitHub Copilot (CLI, VS Code) | yes, after you trust the folder | yes | yes | with the first tool result |
+| Gemini CLI | yes, after you trust the folder | yes | yes | yes |
+| Command Code | yes, after you trust the folder | yes | yes | with the second tool result |
 | Cline | one step, see below | – | – (the agent is told to run `graphward verify`) | – |
 | Roo Code | yes | – | – (same) | – |
 
@@ -190,7 +190,9 @@ Codex requires native review of the **exact generated hooks**, not just project 
 - **Cline** reads tool connections only from one global file, which GraphWard does not edit. `graphward install . --ide cline` prints the command and the entry to add.
 - **Copilot's cloud agent** gets the instructions only: the hooks do nothing there, and tools need the repository's own settings. VS Code's older "Local" sessions do not read the project's connection either.
 - Cursor and Copilot also run the hooks in `.claude/settings.json`. When their own GraphWard hooks are installed, Claude Code's copy stays silent there.
-- These hosts were checked with payloads from their documentation, not with a live session. On Windows, the hook commands for Copilot and Gemini CLI have not been run yet.
+- The context note also carries GraphWard's questions when a request leaves decisions open.
+- **What was checked live:** Antigravity CLI 1.6.3 with a model, for all four columns except the tools. Command Code 1.100.1 with a model, for the note and the end-of-turn tests. The other hosts were checked with payloads from their documentation. On Windows, the hook commands for Copilot and Gemini CLI have not been run yet.
+- **Roo Code** was shut down in May 2026. Setup no longer offers it unless the project already uses it; `--ide roo-code` still works.
 
 ### Support and qualification
 

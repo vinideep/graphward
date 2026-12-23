@@ -13,7 +13,7 @@ import test from "node:test";
 import { renderAdapters } from "../dist/adapters/index.js";
 import { clineSetupStep } from "../dist/adapters/cline-setup.js";
 import { HOST_PROFILES } from "../dist/adapters/capabilities.js";
-import { copilotHookSettings, codexHookSettings, commandCodeHookSettings, cursorHookSettings, geminiHookSettings, normalizeInput, runHook, STOP_HOOK_TIMEOUT_SECONDS } from "../dist/hooks/index.js";
+import { copilotHookSettings, codexHookSettings, commandCodeHookSettings, cursorHookSettings, defaultConfigFile, geminiHookSettings, normalizeInput, runHook, STOP_HOOK_TIMEOUT_SECONDS } from "../dist/hooks/index.js";
 import { install, uninstall } from "../dist/installer/index.js";
 import { readRecords } from "../dist/verify/index.js";
 import { IDE_IDS } from "../dist/types.js";
@@ -50,7 +50,8 @@ test("every IDE gets the short instructions, and they promise only what is insta
     assert.equal(/ verify \./.test(text), !hooks, `${ide}: without hooks the agent verifies itself`);
     const connected = profile.mcpPath && /graphward/.test(at(files, profile.mcpPath) ?? "");
     if (!/when they are connected/.test(text)) assert.ok(connected, `${ide}: names the tools as available`);
-    assert.equal(/context note/.test(text), ["claude-code", "codex"].includes(ide), `${ide}: a context note arrives only through a prompt hook`);
+    assert.equal(/context note/.test(text), /hook user-prompt-submit --host/.test(hooks ?? "") || ide === "commandcode", `${ide}: the context note needs a hook that brings it`);
+    assert.equal(/first tool result/.test(text), ["github-copilot", "commandcode"].includes(ide), ide);
   }
 });
 
@@ -60,7 +61,7 @@ test("IDEs that share AGENTS.md install together, and it says what holds for all
   for (const one of shared) for (const other of shared) {
     const text = at(await renderAdapters([one, other], root), "AGENTS.md");
     assert.equal(RUNS_TESTS.test(text), one !== "generic" && other !== "generic", `${one} + ${other}`);
-    assert.equal(/context note/.test(text), one === "codex" && other === "codex", `${one} + ${other}`);
+    assert.equal(/context note/.test(text), one !== "generic" && other !== "generic", `${one} + ${other}`);
   }
   const all = await renderAdapters([...IDE_IDS], root);
   assert.match(at(all, "AGENTS.md"), /when they are connected.*verify \./s);
@@ -93,12 +94,12 @@ test("the generated hook files use each host's own layout, names and time unit",
   const seconds = STOP_HOOK_TIMEOUT_SECONDS;
   const copilot = JSON.parse(copilotHookSettings());
   assert.equal(copilot.version, 1);
-  assert.deepEqual(Object.keys(copilot.hooks), ["sessionStart", "postToolUse", "agentStop"]);
+  assert.deepEqual(Object.keys(copilot.hooks), ["sessionStart", "userPromptSubmitted", "postToolUse", "agentStop"]);
   assert.equal(copilot.hooks.agentStop[0].timeoutSec, seconds);
-  assert.equal(copilot.hooks.postToolUse[0].matcher, "edit|create");
+  assert.equal(copilot.hooks.postToolUse[0].matcher, undefined, "any first tool call can carry the note");
   assert.match(copilot.hooks.agentStop[0].powershell, /^if \(Test-Path -LiteralPath '.+'\) \{ \$input \| & '.+' '.+' hook stop --host github-copilot \}$/);
   const gemini = JSON.parse(geminiHookSettings("darwin")).hooks;
-  assert.deepEqual(Object.keys(gemini), ["SessionStart", "AfterTool", "AfterAgent"]);
+  assert.deepEqual(Object.keys(gemini), ["SessionStart", "BeforeAgent", "AfterTool", "AfterAgent"]);
   assert.equal(gemini.AfterAgent[0].hooks[0].timeout, seconds * 1000, "Gemini CLI counts milliseconds");
   assert.match(JSON.parse(geminiHookSettings("win32")).hooks.AfterAgent[0].hooks[0].command, /^\$input \| & '/);
   const command = JSON.parse(commandCodeHookSettings()).hooks;
@@ -201,6 +202,97 @@ test("an edit that breaks a caller is answered in each host's format", async t =
     assert.match(note, /src\/b\.js/, host);
     if (host !== "github-copilot") assert.equal(answer.hookSpecificOutput.hookEventName, host === "gemini-cli" ? "AfterTool" : "PostToolUse");
   }
+});
+
+const PROMPT = "Rename the function a in src/a.js to double and update everything that calls it";
+const NOTE = /src\/a\.js/;
+/** Prompt notes on, as a new install sets them. */
+async function withNotes(t) {
+  const root = await project(t);
+  const file = path.join(root, ".graphward/gw.config.json");
+  const config = JSON.parse(await readFile(file, "utf8"));
+  const { promptContext, promptTriage } = JSON.parse(defaultConfigFile()).hooks;
+  assert.deepEqual([promptContext, promptTriage], ["auto", "auto"]);
+  await writeFile(file, JSON.stringify({ ...config, hooks: { ...config.hooks, promptContext, promptTriage } }));
+  return root;
+}
+
+test("Gemini CLI, Cursor and Antigravity add the context note to the request", async t => {
+  const root = await withNotes(t);
+  const gemini = await call("user-prompt-submit", "gemini-cli", root, { session_id: "g", cwd: root, hook_event_name: "BeforeAgent", prompt: PROMPT });
+  assert.equal(gemini.hookSpecificOutput.hookEventName, "BeforeAgent");
+  assert.match(gemini.hookSpecificOutput.additionalContext, NOTE);
+  const cursor = prompt => call("user-prompt-submit", "cursor", root, { conversation_id: "c", hook_event_name: "beforeSubmitPrompt", cursor_version: "3", workspace_roots: [root], prompt });
+  const answer = await cursor(PROMPT);
+  assert.equal(answer.continue, true);
+  assert.match(answer.additional_context, NOTE);
+  assert.deepEqual(await cursor("thanks"), { continue: true }, "Cursor always gets an answer");
+  // PreInvocation runs before every model call of a turn.
+  const model = (extra = {}) => call("user-prompt-submit", "antigravity", root, { conversationId: "a", workspacePaths: [root], hookEventName: "PreInvocation", invocationNum: 0, lastUserInput: PROMPT, ...extra });
+  assert.match((await model()).injectSteps[0].systemMessage.systemMessage, NOTE);
+  assert.deepEqual(await model({ invocationNum: 1 }), {}, "once per prompt");
+  assert.match((await model({ lastUserInput: `${PROMPT}, and add a test for it` })).injectSteps[0].systemMessage.systemMessage, NOTE);
+  assert.deepEqual(await model({ conversationId: "sub", rootConversationId: "a" }), {}, "a sub-agent's task is not the user's request");
+});
+
+test("Copilot and Command Code get the note with an early tool result after the request", async t => {
+  const root = await withNotes(t);
+  assert.equal(await call("user-prompt-submit", "github-copilot", root, { sessionId: "s", timestamp: 1, cwd: root, prompt: PROMPT }), undefined, "Copilot drops this answer");
+  const view = { sessionId: "s", timestamp: 2, cwd: root, toolName: "view", toolArgs: { path: path.join(root, "src/a.js") }, toolResult: { resultType: "success", textResultForLlm: "ok" } };
+  assert.match((await call("post-tool-use", "github-copilot", root, view)).additionalContext, NOTE);
+  assert.equal(await call("post-tool-use", "github-copilot", root, view), undefined, "once");
+
+  const file = path.join(await temp(t), "session.jsonl");
+  const line = (source, content) => JSON.stringify({ type: "message", message: { role: "user", content, meta: { source } } });
+  const read = { session_id: "s2", transcript_path: file, cwd: root, hook_event_name: "PostToolUse", tool_name: "read_file", tool_input: { absolute_path: path.join(root, "src/a.js") }, tool_response: "ok" };
+  await writeFile(file, JSON.stringify({ type: "session" }) + "\n");
+  assert.equal(await call("post-tool-use", "commandcode", root, read), undefined, "the first tool call comes before the prompt is on disk");
+  await writeFile(file, [JSON.stringify({ type: "session" }), line("user", [{ type: "text", text: PROMPT }]), line("tool", [{ type: "tool_result", content: [{ type: "text", text: "x" }] }])].join("\n") + "\n");
+  assert.match((await call("post-tool-use", "commandcode", root, read)).hookSpecificOutput.additionalContext, NOTE);
+  assert.equal(await call("post-tool-use", "commandcode", root, read), undefined, "once per request");
+  for (const broken of ["not json\n", "", JSON.stringify({ message: { role: "user", content: 5, meta: { source: "user" } } })]) {
+    await writeFile(file, broken);
+    assert.equal(await call("post-tool-use", "commandcode", root, { ...read, session_id: "s3" }), undefined, "an unknown layout gives no note");
+  }
+});
+
+test("concise mode: Copilot and Command Code sessions that changed nothing are not sent back", async t => {
+  const start = {
+    "github-copilot": root => ({ sessionId: "s", timestamp: 1, cwd: root, source: "new" }),
+    commandcode: root => ({ session_id: "s", transcript_path: "", cwd: root, hook_event_name: "SessionStart", source: "startup" }),
+  };
+  for (const host of Object.keys(start)) {
+    const root = await project(t);
+    const config = path.join(root, ".graphward/gw.config.json");
+    await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(config, "utf8")), workflow: { mode: "concise" } }));
+    const file = path.join(root, "src/a.js");
+    await writeFile(file, "export function a(x) {\n  return x + 1;\n}\n"); // the user's own unfinished work
+    await call("session-start", host, root, start[host](root));
+    assert.equal(await call("stop", host, root, STOP[host](root, false)), undefined, `${host}: nothing changed in this session`);
+    await writeFile(file, "export function a(x) {\n  return x + 2;\n}\n"); // through the shell: no edit hook ran
+    assert.equal((await call("stop", host, root, STOP[host](root, false))).decision, "block", `${host}: a change is still tested`);
+  }
+});
+
+test("a failure GraphWard sent back is not taken for a new request", async t => {
+  const root = await project(t, { ".cursor/hooks.json": cursorHookSettings() });
+  await writeFile(path.join(root, "src/a.js"), "export function a(x) {\n  return x + 1;\n}\n");
+  const { followup_message } = await call("stop", "cursor", root, STOP.cursor(root, false));
+  assert.deepEqual(await call("user-prompt-submit", "cursor", root, { conversation_id: "s", hook_event_name: "beforeSubmitPrompt", cursor_version: "3", workspace_roots: [root], prompt: followup_message }), { continue: true });
+});
+
+test("Codex patches, Cursor writes and Antigravity edits get the note about callers left behind", async t => {
+  const root = await project(t);
+  await writeFile(path.join(root, "src/a.js"), "export function renamed(x) {\n  return x;\n}\n");
+  const patch = `*** Begin Patch\n*** Add File: src/new.js\n+export const n = 1;\n*** Update File: src/a.js\n@@\n-export function a(x) {\n+export function renamed(x) {\n*** End Patch`;
+  const codex = await call("post-tool-use", "codex", root, { session_id: "x", cwd: root, hook_event_name: "PostToolUse", tool_name: "apply_patch", tool_input: { command: patch }, tool_response: "Done" });
+  assert.match(codex.hookSpecificOutput.additionalContext, /src\/b\.js/);
+  const cursor = await call("post-tool-use", "cursor", root, { conversation_id: "x2", workspace_roots: [root], hook_event_name: "postToolUse", tool_name: "Write", tool_input: { file_path: path.join(root, "src/a.js"), content: "" }, tool_output: "{}" });
+  assert.match(cursor.additional_context, /src\/b\.js/);
+  const edit = (id, extra) => ({ conversationId: id, workspacePaths: [root], hookEventName: "PostToolUse", toolCall: { name: "edit_file", args: { Path: path.join(root, "src/a.js"), Target: "a", Replacement: "renamed" } }, ...extra });
+  const antigravity = await call("post-tool-use", "antigravity", root, edit("x3", { result: "The file was edited.", error: "" }));
+  assert.match(antigravity.overwriteResult, /^The file was edited\.\n\n[^]*src\/b\.js/, "the tool's own output stays");
+  assert.deepEqual(await call("post-tool-use", "antigravity", root, edit("x4", {})), {}, "older versions do not send the output, so it is left alone");
 });
 
 test("Claude Code's hooks stay silent when Cursor or Copilot runs them beside their own", async t => {

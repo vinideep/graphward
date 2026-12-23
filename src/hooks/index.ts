@@ -71,7 +71,7 @@ export function isHookHost(value: string): value is HookHost {
 }
 
 /**
- * Hosts wired only at session start, after an edit and at the end of a turn. Their edit and shell
+ * Hosts wired at session start, for a request, after a tool call and at the end of a turn. Their edit and shell
  * tools under the names the handlers know; a tool that is not listed keeps its own name.
  */
 const EDIT_AND_STOP_HOSTS: Partial<Record<HookHost, Record<string, string>>> = {
@@ -268,8 +268,10 @@ export function cursorHookSettings(): string {
       version: 1,
       hooks: {
         sessionStart: [cmd("session-start")],
+        beforeSubmitPrompt: [{ ...cmd("user-prompt-submit"), timeout: 30 }],
         preToolUse: [cmd("pre-tool-use")],
-        afterFileEdit: [cmd("post-tool-use")],
+        // Not afterFileEdit: only postToolUse can answer with a note for the agent.
+        postToolUse: [{ ...cmd("post-tool-use"), matcher: "Write" }],
         afterShellExecution: [cmd("post-tool-use")],
         stop: [{ ...cmd("stop"), timeout: STOP_HOOK_TIMEOUT_SECONDS }],
       },
@@ -286,9 +288,10 @@ export function codexHookSettings(): string {
 export function antigravityHookSettings(host: "antigravity" | "antigravity-cli"): string {
   // Shared IDE/CLI directory must emit identical configuration when co-installed.
   const handler = (event: HookEvent, timeout = 30) => ({ type: "command", command: hookCommand(event, "antigravity"), timeout });
-  // SessionStart, not PreInvocation: PreInvocation fires on every turn and would reset session state.
+  // PreInvocation runs before every model call: it brings the note for a new prompt and never touches
+  // session state, which only SessionStart resets.
   // Stop gets the Claude Code limit: it runs the affected tests itself (hooks.stopVerify = "auto").
-  return JSON.stringify({ graphward: { enabled: true, SessionStart: [handler("session-start")], PreToolUse: [{ matcher: ".*", hooks: [handler("pre-tool-use")] }], PostToolUse: [{ matcher: ".*", hooks: [handler("post-tool-use")] }], Stop: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] } }, null, 2) + "\n";
+  return JSON.stringify({ graphward: { enabled: true, SessionStart: [handler("session-start")], PreInvocation: [handler("user-prompt-submit")], PreToolUse: [{ matcher: ".*", hooks: [handler("pre-tool-use")] }], PostToolUse: [{ matcher: ".*", hooks: [handler("post-tool-use")] }], Stop: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] } }, null, 2) + "\n";
 }
 
 const powershellQuote = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -312,28 +315,36 @@ export function copilotHookSettings(): string {
     powershell: `if (Test-Path -LiteralPath ${powershellQuote(entrypoint)}) { ${powershellHookCommand(event, "github-copilot")} }`,
     timeoutSec,
   });
-  return JSON.stringify({ version: 1, hooks: { sessionStart: [handler("session-start")], postToolUse: [{ matcher: "edit|create", ...handler("post-tool-use") }], agentStop: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] } }, null, 2) + "\n";
+  return JSON.stringify({ version: 1, hooks: { sessionStart: [handler("session-start")], userPromptSubmitted: [handler("user-prompt-submit")], postToolUse: [handler("post-tool-use")], agentStop: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] } }, null, 2) + "\n";
 }
 
 /** The `hooks` part of `.gemini/settings.json`. Gemini CLI counts timeouts in milliseconds and uses PowerShell on Windows. */
 export function geminiHookSettings(platform: NodeJS.Platform = process.platform): string {
   const handler = (event: HookEvent, seconds = 30) => ({ type: "command", name: `graphward-${event}`, command: platform === "win32" ? powershellHookCommand(event, "gemini-cli") : hookCommand(event, "gemini-cli"), timeout: seconds * 1000 });
-  return JSON.stringify({ hooks: { SessionStart: [{ hooks: [handler("session-start")] }], AfterTool: [{ matcher: "write_file|replace", hooks: [handler("post-tool-use")] }], AfterAgent: [{ hooks: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] }] } }, null, 2) + "\n";
+  return JSON.stringify({ hooks: { SessionStart: [{ hooks: [handler("session-start")] }], BeforeAgent: [{ hooks: [handler("user-prompt-submit")] }], AfterTool: [{ matcher: "write_file|replace", hooks: [handler("post-tool-use")] }], AfterAgent: [{ hooks: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] }] } }, null, 2) + "\n";
 }
 
 /** `.commandcode/settings.json`: Claude Code's layout with Command Code's own tool names. */
 export function commandCodeHookSettings(): string {
   const handler = (event: HookEvent, timeout = 30) => ({ type: "command", command: hookCommand(event, "commandcode"), timeout });
-  return JSON.stringify({ hooks: { SessionStart: [{ hooks: [handler("session-start")] }], PostToolUse: [{ matcher: "write|edit", hooks: [handler("post-tool-use")] }], Stop: [{ hooks: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] }] } }, null, 2) + "\n";
+  return JSON.stringify({ hooks: { SessionStart: [{ hooks: [handler("session-start")] }], PostToolUse: [{ hooks: [handler("post-tool-use")] }], Stop: [{ hooks: [handler("stop", STOP_HOOK_TIMEOUT_SECONDS)] }] } }, null, 2) + "\n";
 }
 
 function editPaths(input: HookInput): string[] {
   const args = input.tool_input ?? {};
-  const paths = [args.file_path, args.path, args.TargetFile, args.filePath, args.target_file].filter((value): value is string => typeof value === "string");
+  const paths = [args.file_path, args.path, args.TargetFile, args.Path, args.filePath, args.target_file].filter((value): value is string => typeof value === "string");
   if (Array.isArray(args.edits)) for (const edit of args.edits) if (edit && typeof edit === "object" && typeof (edit as any).file_path === "string") paths.push((edit as any).file_path);
   const patch = typeof args.command === "string" && baseToolName(input.tool_name ?? "") === "apply_patch" ? args.command : typeof args.patch === "string" ? args.patch : "";
   for (const match of patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)) paths.push(match[1]);
   return [...new Set(paths)];
+}
+/** One patch can touch many files; notes stop after this many. */
+const MAX_NOTED_FILES = 10;
+/** The project files a finished edit call wrote, relative to the root, under any host's tool name. */
+function editedFiles(root: string, input: HookInput): string[] {
+  const tool = baseToolName(input.tool_name ?? "");
+  if (!FILE_EDIT_TOOLS.test(tool) || tool === "Delete") return [];
+  return [...new Set(editPaths(input).map(file => path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, file))).replace(/\\/g, "/")))];
 }
 /** Resolve symlinks through the nearest existing ancestor, so a new file written via an
  *  aliased path (e.g. macOS /var -> /private/var) cannot look like it is outside the project. */
@@ -380,7 +391,7 @@ function baseToolName(tool: string): string {
 //   Codex        apply_patch, Bash (shell and exec_command), mcp__<server>__<tool>,
 //                namespaced locals (collaborationspawn_agent)
 //   Cursor       Write/Delete, Shell, MCP:<tool>
-//   Antigravity  write_to_file/replace_file_content/multi_replace_file_content, run_command,
+//   Antigravity  write_file/edit_file (before: write_to_file/replace_file_content/multi_replace_file_content), run_command,
 //                call_mcp_tool (normalized to mcp__<server>__<tool>) or mcp_<server>_<tool>
 // ---------------------------------------------------------------------------
 
@@ -392,7 +403,7 @@ type ToolEffect =
   | { kind: "execute" };               // runs local code that cannot be inspected
 
 const AUDIT_SCAN_MS = 20_000;
-const FILE_EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|Delete|apply_patch|write_to_file|replace_file_content|multi_replace_file_content)$/;
+const FILE_EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|Delete|apply_patch|write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file)$/;
 const SHELL_TOOLS = /^(Bash|PowerShell|Shell|Monitor|run_command|exec_command|shell|local_shell|container\.exec)$/;
 
 /** GraphWard's own MCP tools. They write only `.graphward/` state and enforce their own
@@ -939,6 +950,10 @@ interface SessionState {
   stopBlock?: string;
   /** Hosts without a prompt-submit event: digest of the last prompt already observed from a tool event. */
   observedPrompt?: string;
+  /** Copilot: the note its prompt hook could not deliver, waiting for the next tool call. */
+  pendingNote?: string;
+  /** Digest of the last message Stop sent back; some hosts hand it to the prompt hook as if the user wrote it. */
+  sentBack?: string;
   /** Set when triage sent the latest prompt to the spec/clarify lane; the first edit is reminded once. */
   specPending?: { at: string; lane: string; asked?: boolean; request?: string };
   /** The latest prompt's spec/clarify triage for the whole turn: whether a source edit or a question followed, and whether Stop already sent the agent back. */
@@ -1045,7 +1060,7 @@ async function stopFingerprint(root: string): Promise<string | undefined> {
 }
 
 async function startReadOnlySession(root: string, input: HookInput, host: HookHost): Promise<void> {
-  if (EDIT_AND_STOP_HOSTS[host]) return; // shell commands are not seen there, so nothing proves a read-only session
+  if (host === "gemini-cli") return; // only its edits are reported, so the session is not fully tracked
   if ((await loadGwConfig(root)).workflow.mode !== "concise") return;
   const identity = readOnlyIdentity(input, host); if (!identity) return;
   await withLock(root, async () => {
@@ -1091,6 +1106,8 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       unavailableValidation: parsed.unavailableValidation,
       stopBlock: typeof parsed.stopBlock === "string" ? parsed.stopBlock : undefined,
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
+      pendingNote: typeof parsed.pendingNote === "string" ? parsed.pendingNote : undefined,
+      sentBack: typeof parsed.sentBack === "string" ? parsed.sentBack : undefined,
       specPending: parsed.specPending && typeof parsed.specPending.at === "string" ? parsed.specPending : undefined,
       specTurn: parsed.specTurn && typeof parsed.specTurn.at === "string" ? parsed.specTurn : undefined,
       callerNotes: parsed.callerNotes && typeof parsed.callerNotes === "object" ? parsed.callerNotes : undefined,
@@ -1382,17 +1399,20 @@ const block = (message: string): HookDecision => ({ kind: "block", message });
 const notice = (message: string): HookDecision => ({ kind: "notice", message });
 
 /** Translate a neutral decision into the concrete hook output contract of the host. */
-function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision): HookResult {
+function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision, input: HookInput = {}): HookResult {
   if (host === 'antigravity' || host === 'antigravity-cli') {
     // Antigravity requires `decision` on every PreToolUse answer and treats a failed hook as a
-    // block, so even "allow" is spelled out. PostToolUse answers `{}`; Stop continues only on
-    // `decision: "continue"`; SessionStart injects steps.
+    // block, so even "allow" is spelled out. Stop continues only on `decision: "continue"`;
+    // SessionStart and PreInvocation inject steps. PostToolUse can only replace the tool's output,
+    // so a note is added below it; versions that do not send the output get none.
     if (event === 'pre-tool-use') return { exitCode: 0, stdout: JSON.stringify(decision.kind === 'deny' ? { decision: 'deny', reason: decision.message } : { decision: 'allow' }) };
     if (decision.kind === 'block') return { exitCode: 0, stdout: JSON.stringify({ decision: 'continue', reason: decision.message }) };
+    if (decision.kind === 'context' && event === 'user-prompt-submit') return { exitCode: 0, stdout: JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: decision.message } }] }) };
+    if (decision.kind === 'context' && event === 'post-tool-use' && typeof input.tool_output === 'string') return { exitCode: 0, stdout: JSON.stringify({ overwriteResult: [input.tool_output, decision.message].filter(Boolean).join('\n\n') }) };
     if (decision.kind === 'context' && event === 'session-start') return { exitCode: 0, stdout: JSON.stringify({ injectSteps: [{ ephemeralMessage: decision.message }] }) };
     return { exitCode: 0, stdout: '{}' };
   }
-  if (decision.kind === "allow") return host === 'cursor' && event === 'pre-tool-use' ? { exitCode: 0, stdout: JSON.stringify({ permission: 'allow' }) } : { exitCode: 0 };
+  if (decision.kind === "allow") return host === 'cursor' && event === 'pre-tool-use' ? { exitCode: 0, stdout: JSON.stringify({ permission: 'allow' }) } : host === 'cursor' && event === 'user-prompt-submit' ? { exitCode: 0, stdout: JSON.stringify({ continue: true }) } : { exitCode: 0 };
   const message = decision.message ?? "";
   if (host === "github-copilot") {
     // Camel-case events answer with top-level fields; a progress line is what the CLI shows the user.
@@ -1408,10 +1428,10 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
       case "context":
         return {
           exitCode: 0,
-          // preToolUse has no context field, so the note rides on agent_message; sessionStart
-          // and postToolUse take `additional_context`.
+          // preToolUse documents no context field, so the note rides on agent_message; sessionStart,
+          // beforeSubmitPrompt (seen in Cursor 3.36, not documented) and postToolUse take `additional_context`.
           stdout: JSON.stringify(
-            event === "pre-tool-use" ? { permission: "allow", agent_message: message } : { additional_context: message },
+            event === "pre-tool-use" ? { permission: "allow", agent_message: message } : { ...(event === "user-prompt-submit" ? { continue: true } : {}), additional_context: message },
           ),
         };
       case "deny":
@@ -1422,7 +1442,7 @@ function formatDecision(host: HookHost, event: HookEvent, decision: HookDecision
   }
 
   // Claude Code, Codex, Command Code and Gemini CLI share this contract; Gemini has its own event names.
-  const hookEventName = host === "gemini-cli" && event === "post-tool-use" ? "AfterTool" : { "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit", "pre-tool-use": "PreToolUse", "post-tool-use": "PostToolUse", stop: "Stop", "subagent-start": "SubagentStart" }[event];
+  const hookEventName = host === "gemini-cli" && event === "post-tool-use" ? "AfterTool" : host === "gemini-cli" && event === "user-prompt-submit" ? "BeforeAgent" : { "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit", "pre-tool-use": "PreToolUse", "post-tool-use": "PostToolUse", stop: "Stop", "subagent-start": "SubagentStart" }[event];
   switch (decision.kind) {
     case "context":
       return {
@@ -1628,14 +1648,11 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
   // Edits are still recorded, but only as a hint for messaging. The Stop gate
   // derives the real change set from git, so edits this matcher never sees
   // (sed -i, patch, a subagent) are still covered.
-  if (/^(Edit|Write|NotebookEdit|MultiEdit)$/.test(tool)) {
-    const targetPath = input.tool_input?.file_path;
-    if (targetPath) {
-      const rel = path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, targetPath))).replace(/\\/g, "/");
-      if (isSourceFile(rel) && !state.changedFiles.includes(rel)) {
-        state.changedFiles.push(rel);
-        dirty = true;
-      }
+  const edits = editedFiles(root, input);
+  if (edits.length) {
+    for (const rel of edits) if (isSourceFile(rel) && !state.changedFiles.includes(rel)) {
+      state.changedFiles.push(rel);
+      dirty = true;
     }
   } else if (tool === "Bash") {
     const command = input.tool_input?.command ?? "";
@@ -1650,39 +1667,41 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
     }
   }
   // Start the affected tests once the edits go quiet, so Stop usually finds them done.
-  if (/^(Edit|Write|NotebookEdit|MultiEdit)$/.test(tool) && state.changedFiles.length) await startEarlyVerify(root).catch(() => {});
+  if (edits.length && state.changedFiles.length) await startEarlyVerify(root).catch(() => {});
 
   // An edit that removed a function or changed its parameters: list the callers it left behind.
-  let note: string | undefined;
-  const edited = /^(Edit|Write|NotebookEdit|MultiEdit)$/.test(tool) && input.tool_input?.file_path ? path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, input.tool_input.file_path))).replace(/\\/g, "/") : undefined;
-  if (edited && /\.(?:[cm]?[jt]sx?|py)$/.test(edited) && isSourceFile(edited) && (await loadHookConfig(root)).callerCheck !== "off") {
-    const found = await (async () => {
-      const { staleCallSites } = await import("./signature-guard.js");
-      const { loadGraph } = await import("./edit-context.js");
-      return staleCallSites(root, edited, await loadGraph(root) as never);
-    })().catch(() => undefined);
-    const key = found ? digest(found) : "";
-    if ((state.callerNotes?.[edited] ?? "") !== key) {
-      state.callerNotes = { ...(state.callerNotes ?? {}), [edited]: key };
-      dirty = true;
-      note = found;
+  const notes: string[] = [];
+  const settings = edits.length ? await loadHookConfig(root) : {} as HookConfig;
+  for (const edited of edits.slice(0, MAX_NOTED_FILES)) {
+    if (!isSourceFile(edited)) continue;
+    if (/\.(?:[cm]?[jt]sx?|py)$/.test(edited) && settings.callerCheck !== "off") {
+      const found = await (async () => {
+        const { staleCallSites } = await import("./signature-guard.js");
+        const { loadGraph } = await import("./edit-context.js");
+        return staleCallSites(root, edited, await loadGraph(root) as never);
+      })().catch(() => undefined);
+      const key = found ? digest(found) : "";
+      if ((state.callerNotes?.[edited] ?? "") !== key) {
+        state.callerNotes = { ...(state.callerNotes ?? {}), [edited]: key };
+        dirty = true;
+        if (found) notes.push(found);
+      }
     }
-  }
-
-  // The model-free audit rules on the lines this edit changed (TKT-037).
-  if (edited && /\.(?:[cm]?[jt]sx?)$/.test(edited) && isSourceFile(edited) && (await loadHookConfig(root)).editAudit !== "off") {
-    const { editAuditNote } = await import("./edit-audit.js");
-    const found = await editAuditNote(root, edited).catch(() => undefined);
-    const key = found ? digest(found) : "";
-    if ((state.auditNotes?.[edited] ?? "") !== key) {
-      state.auditNotes = { ...(state.auditNotes ?? {}), [edited]: key };
-      dirty = true;
-      if (found) note = note ? `${note}\n${found}` : found;
+    // The model-free audit rules on the lines this edit changed (TKT-037).
+    if (/\.(?:[cm]?[jt]sx?)$/.test(edited) && settings.editAudit !== "off") {
+      const { editAuditNote } = await import("./edit-audit.js");
+      const found = await editAuditNote(root, edited).catch(() => undefined);
+      const key = found ? digest(found) : "";
+      if ((state.auditNotes?.[edited] ?? "") !== key) {
+        state.auditNotes = { ...(state.auditNotes ?? {}), [edited]: key };
+        dirty = true;
+        if (found) notes.push(found);
+      }
     }
   }
 
   if (dirty) await writeState(root, input, state).catch(() => {});
-  return note ? context(note) : ALLOW; // tracking is otherwise invisible
+  return notes.length ? context(notes.join("\n")) : ALLOW; // tracking is otherwise invisible
 }
 
 /**
@@ -2135,7 +2154,7 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
     // Antigravity has no stop_hook_active: executionNum counts the Stop runs a block caused within
     // one prompt (0 on the first, reset by the next prompt), like Cursor's loop_count.
     const repeated = obj.stop_hook_active === true || obj.continuationActive === true || (typeof obj.executionNum === 'number' && obj.executionNum > 0);
-    return { session_id: obj.conversationId as string | undefined, cwd: Array.isArray(roots) ? roots[0] : undefined, tool_name: toolName, tool_input: { ...input, file_path: (input.TargetFile ?? input.file_path) as string | undefined, command: (input.CommandLine ?? input.command) as string | undefined }, transcript_path: obj.transcriptPath as string | undefined, ...(repeated ? { stop_hook_active: true } : {}), ...(typeof obj.lastUserInput === 'string' && obj.lastUserInput.trim() ? { prompt: obj.lastUserInput } : {}) };
+    return { session_id: obj.conversationId as string | undefined, cwd: Array.isArray(roots) ? roots[0] : undefined, tool_name: toolName, tool_input: { ...input, file_path: (input.TargetFile ?? input.file_path ?? (wrapped ? undefined : input.Path)) as string | undefined, command: (input.CommandLine ?? input.command) as string | undefined }, transcript_path: obj.transcriptPath as string | undefined, ...(typeof obj.result === 'string' && !obj.error ? { tool_output: obj.result } : {}), ...(typeof obj.rootConversationId === 'string' && obj.rootConversationId && obj.rootConversationId !== obj.conversationId ? { subagent: true } : {}), ...(repeated ? { stop_hook_active: true } : {}), ...(typeof obj.lastUserInput === 'string' && obj.lastUserInput.trim() ? { prompt: obj.lastUserInput } : {}) };
   }
   const tools = EDIT_AND_STOP_HOSTS[host];
   if (tools) {
@@ -2151,6 +2170,7 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
       transcript_path: text(obj.transcript_path, obj.transcriptPath),
       stop_hook_active: obj.stop_hook_active === true,
       source: text(obj.source),
+      prompt: text(obj.prompt),
       ...(typeof rawName === "string" ? { tool_name: Object.hasOwn(tools, rawName) ? tools[rawName] : rawName, tool_input: { ...args, file_path: text(args.file_path, args.path, args.filePath, args.absolute_path), command: text(args.command) } } : {}),
     };
   }
@@ -2164,6 +2184,7 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
     cwd,
     hook_event_name: eventName,
     transcript_path: typeof obj.transcript_path === "string" ? obj.transcript_path : undefined,
+    ...(typeof obj.prompt === "string" ? { prompt: obj.prompt } : {}),
     // Cursor counts the follow-ups its Stop hook already caused instead of sending a flag.
     stop_hook_active: obj.stop_hook_active === true || (typeof obj.loop_count === "number" && obj.loop_count > 0),
   };
@@ -2187,7 +2208,7 @@ export function normalizeInput(host: HookHost, raw: string): HookInput {
 /**
  * Cursor and Copilot also run the hooks in `.claude/settings.json`. When their own GraphWard hook
  * file handles the event, Claude Code's copy stays silent, so notes and tests do not come twice.
- * Neither can put a prompt note in front of the agent, so that work is skipped there too.
+ * A file from before the prompt hook was added still keeps the prompt event silent.
  */
 function handledByOwnHooks(event: HookEvent, root: string, input: HookInput): boolean {
   // `cursor_version` is in every Cursor payload. Copilot's Claude-style payload has a `timestamp`
@@ -2201,6 +2222,146 @@ function handledByOwnHooks(event: HookEvent, root: string, input: HookInput): bo
   } catch { return false; }
 }
 
+/** What a new request gets: the triage, and the files, tests and importers it concerns. */
+async function onUserPrompt(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
+  const observed = await observeUserPrompt(root, host, input.session_id ?? '', typeof input.prompt === 'string' ? input.prompt : '');
+  if (typeof input.prompt === "string" && /^Validation is unavailable; no check commands are configured\.?$/i.test(input.prompt.trim())) {
+    const identity = await unavailableIdentity(root, input, config, host);
+    if (identity) { const state = await readState(root, input); state.unavailableValidation = {identity, quote:input.prompt,host,recordedAt:new Date().toISOString()}; await writeState(root, input, state); }
+  }
+  if (host === "claude-code" && typeof input.prompt === "string") {
+    const { recordUserPrompt } = await import("../spec/answers.js");
+    await recordUserPrompt(root, input.session_id, input.prompt).catch(() => undefined);
+  }
+  const confirmedNote = observed.confirmed ? `GraphWard scope confirmed for task ${"taskId" in observed ? observed.taskId : ""}. Prepare current context before implementation.` : "";
+  const rawPrompt = typeof input.prompt === "string" ? input.prompt : "";
+  // `/graphward feature <request>`: triage forces the spec lane; everything else sees the request itself.
+  const { explicitFeature } = await import("../aidlc/triage.js");
+  const featureRequest = explicitFeature(rawPrompt);
+  const promptText = featureRequest ?? rawPrompt;
+  // A trivial request names its own target (a file and the text to change), so its pack would be
+  // dropped below anyway: decide that first and skip the search. Triage needs the pack only to
+  // word clarifying questions, which a trivial request never gets.
+  let trivialRequest = false;
+  // Before the length check below: "1a 2b" is a short reply, and it settles the open questions.
+  const reply = config.promptTriage === "auto" && promptText && !observed.confirmed && featureRequest === undefined ? await specReply(root, input, rawPrompt).catch(() => undefined) : undefined;
+  if (config.promptTriage === "auto" && promptText && !observed.confirmed && featureRequest === undefined && !reply) {
+    const { triageRequest } = await import("../aidlc/triage.js");
+    trivialRequest = triageRequest(rawPrompt, []).trivial;
+  }
+  // An answer needs no code search; a question the user asks back ("which files import it?") does.
+  const pack = config.promptContext === "auto" && promptText && !trivialRequest && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config, host) : undefined;
+  let guidance: string | undefined = reply;
+  let packText = pack?.text;
+  if (config.promptTriage === "auto" && promptText && !observed.confirmed && !reply) {
+    const { triageRequest, triageInstruction } = await import("../aidlc/triage.js");
+    const { wantsPromptContext } = await import("../context/prompt-context.js");
+    if (featureRequest !== undefined || wantsPromptContext(promptText)) {
+      const { taskGateMode } = await import("../aidlc/task-contract.js");
+      const gate = await taskGateMode(root);
+      const triage = triageRequest(rawPrompt, pack?.pointers ?? [], { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" });
+      guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
+      // The contract questions travel with the note too, so they reach the user even when the
+      // agent asks without a session (7 of 12 benchmark runs did).
+      if (triage.lane === "spec" && guidance) {
+        const { contractQuestions } = await import("../spec/grounding.js");
+        const files = [...new Set((pack?.pointers ?? []).map(pointer => pointer.path))];
+        const contract = await contractQuestions(root, promptText, files, { always: true }).catch(() => []);
+        if (contract.length) guidance += `\nThe request leaves these open; include them in the session unless the user already answered them:\n${contract.map(question => `- ${question.question} Options: ${(question.options ?? []).join(" | ")}`).join("\n")}`;
+      }
+      if ((triage.lane === "spec" || triage.lane === "clarify") && guidance) {
+        const { specSessionAvailable } = await import("../mcp/presence.js");
+        if (!await specSessionAvailable(root)) guidance += "\nIf this session has no spec_session tool (its GraphWard server predates it), ask these decisions directly in one AskUserQuestion call instead, then build from the user's answers.";
+      }
+      // Remembered so the first edit can point out that the questions were skipped.
+      if (input.session_id) {
+        const state = await readState(root, input);
+        const pending = triage.lane === "spec" || triage.lane === "clarify" ? { at: new Date().toISOString(), lane: triage.lane, request: promptText.slice(0, 4000) } : undefined;
+        if (pending || state.specPending || state.specTurn) await writeState(root, input, { ...state, specPending: pending, specTurn: pending });
+      }
+      if (triage.trivial) packText = undefined; // the request already names its target
+    }
+  }
+  // `/graphward audit [area]`: run the model-free scan here, so its findings reach the agent
+  // even if it never calls the audit tool. Bounded, like the other prompt-time work.
+  const { explicitAudit } = await import("../aidlc/triage.js");
+  const auditArea = explicitAudit(rawPrompt);
+  if (auditArea !== undefined) {
+    const { scanArea, auditNote } = await import("../audit/index.js");
+    const scan = await Promise.race([scanArea(root, auditArea).catch(() => undefined), new Promise<undefined>(resolve => { const timer = setTimeout(resolve, AUDIT_SCAN_MS) as unknown as { unref?: () => void }; timer.unref?.(); })]);
+    guidance = scan ? auditNote(scan) : "The GraphWard audit scan did not finish in time; call the `audit` tool with action scan.";
+    packText = undefined;
+  }
+  const backgroundFailure = await unreportedBackgroundFailure(root, []).catch(() => undefined);
+  const note = [backgroundFailure, confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
+  if (packText && pack?.covered) await import("./edit-context.js").then(module => module.skipEditContext(root, pack.covered!, sessionId(input))).catch(() => {});
+  return note ? context(note) : ALLOW;
+}
+
+/**
+ * The same note on every host. Claude Code, Codex, Cursor and Gemini CLI have an event per prompt.
+ * - Antigravity's PreInvocation runs before every model call, so each prompt is answered once.
+ * - Copilot drops what its prompt hook returns: the note is kept for the first tool call after it.
+ * - Command Code has no prompt event: `lateNote` reads the prompt from the session file, which has it
+ *   only after the first tool call (seen in 1.100), so the note comes with the second.
+ * A failure GraphWard sent back comes round as a prompt on hosts that continue that way; a
+ * sub-agent's task is not the user's request. Neither gets a note.
+ */
+async function promptNote(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
+  if (host === "claude-code" || host === "codex") return onUserPrompt(root, input, config, host);
+  const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
+  if (!prompt || input.subagent === true) return ALLOW;
+  const before = await readState(root, input);
+  if (before.sentBack === digest(prompt)) return ALLOW;
+  if (host === "antigravity" || host === "antigravity-cli") {
+    if (before.observedPrompt === digest(input.prompt as string)) return ALLOW;
+    await writeState(root, input, { ...before, observedPrompt: digest(input.prompt as string) });
+  }
+  const decision = await onUserPrompt(root, input, config, host);
+  if (host !== "github-copilot") return decision;
+  await writeState(root, input, { ...await readState(root, input), pendingNote: decision.kind === "context" ? decision.message : undefined });
+  return ALLOW;
+}
+
+/** The note that could not come with the prompt, for an early tool result after it (Copilot, Command Code). */
+async function lateNote(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<string | undefined> {
+  const state = await readState(root, input);
+  if (host === "github-copilot") {
+    if (!state.pendingNote) return undefined;
+    await writeState(root, input, { ...state, pendingNote: undefined });
+    return state.pendingNote;
+  }
+  if (host !== "commandcode" || !input.transcript_path) return undefined;
+  const prompt = await lastUserPrompt(input.transcript_path);
+  if (!prompt || state.observedPrompt === digest(prompt)) return undefined;
+  await writeState(root, input, { ...state, observedPrompt: digest(prompt) });
+  const decision = await promptNote(root, { ...input, prompt }, config, host);
+  return decision.kind === "context" ? decision.message : undefined;
+}
+
+/** The latest message the user typed, from the end of a Command Code session file; its layout is not documented, so anything unexpected gives no note. */
+async function lastUserPrompt(file: string): Promise<string | undefined> {
+  try {
+    const { open } = await import("node:fs/promises");
+    const handle = await open(file, "r");
+    try {
+      const { size } = await handle.stat();
+      const length = Math.min(size, 512 * 1024);
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, size - length);
+      for (const line of buffer.toString("utf8", 0, bytesRead).split("\n").reverse()) {
+        if (!line.includes('"user"')) continue;
+        let message: { role?: string; content?: unknown; meta?: { source?: string } } | undefined;
+        try { message = JSON.parse(line).message; } catch { continue; }
+        if (message?.role !== "user" || message.meta?.source !== "user") continue;
+        const parts = Array.isArray(message.content) ? message.content as Array<{ type?: string; text?: unknown }> : [];
+        const text = typeof message.content === "string" ? message.content : parts.filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("\n");
+        if (text.trim()) return text;
+      }
+    } finally { await handle.close(); }
+  } catch { /* no session file: no note */ }
+  return undefined;
+}
+
 /**
  * Run a hook event. Managed mutation failures deny; advisory event failures
  * remain unavailable rather than certifying readiness.
@@ -2212,80 +2373,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
     let decision: HookDecision;
     switch (event) {
       case "session-start": decision = await onSessionStart(root, input, config, host); break;
-      case "user-prompt-submit": {
-        const observed = await observeUserPrompt(root, host, input.session_id ?? '', typeof input.prompt === 'string' ? input.prompt : '');
-        if (typeof input.prompt === "string" && /^Validation is unavailable; no check commands are configured\.?$/i.test(input.prompt.trim())) {
-          const identity = await unavailableIdentity(root, input, config, host);
-          if (identity) { const state = await readState(root, input); state.unavailableValidation = {identity, quote:input.prompt,host,recordedAt:new Date().toISOString()}; await writeState(root, input, state); }
-        }
-        if (host === "claude-code" && typeof input.prompt === "string") {
-          const { recordUserPrompt } = await import("../spec/answers.js");
-          await recordUserPrompt(root, input.session_id, input.prompt).catch(() => undefined);
-        }
-        const confirmedNote = observed.confirmed ? `GraphWard scope confirmed for task ${"taskId" in observed ? observed.taskId : ""}. Prepare current context before implementation.` : "";
-        const rawPrompt = typeof input.prompt === "string" ? input.prompt : "";
-        // `/graphward feature <request>`: triage forces the spec lane; everything else sees the request itself.
-        const { explicitFeature } = await import("../aidlc/triage.js");
-        const featureRequest = explicitFeature(rawPrompt);
-        const promptText = featureRequest ?? rawPrompt;
-        // A trivial request names its own target (a file and the text to change), so its pack would be
-        // dropped below anyway: decide that first and skip the search. Triage needs the pack only to
-        // word clarifying questions, which a trivial request never gets.
-        let trivialRequest = false;
-        // Before the length check below: "1a 2b" is a short reply, and it settles the open questions.
-        const reply = config.promptTriage === "auto" && promptText && !observed.confirmed && featureRequest === undefined ? await specReply(root, input, rawPrompt).catch(() => undefined) : undefined;
-        if (config.promptTriage === "auto" && promptText && !observed.confirmed && featureRequest === undefined && !reply) {
-          const { triageRequest } = await import("../aidlc/triage.js");
-          trivialRequest = triageRequest(rawPrompt, []).trivial;
-        }
-        // An answer needs no code search; a question the user asks back ("which files import it?") does.
-        const pack = config.promptContext === "auto" && promptText && !trivialRequest && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config, host) : undefined;
-        let guidance: string | undefined = reply;
-        let packText = pack?.text;
-        if (config.promptTriage === "auto" && promptText && !observed.confirmed && !reply) {
-          const { triageRequest, triageInstruction } = await import("../aidlc/triage.js");
-          const { wantsPromptContext } = await import("../context/prompt-context.js");
-          if (featureRequest !== undefined || wantsPromptContext(promptText)) {
-            const { taskGateMode } = await import("../aidlc/task-contract.js");
-            const gate = await taskGateMode(root);
-            const triage = triageRequest(rawPrompt, pack?.pointers ?? [], { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" });
-            guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
-            // The contract questions travel with the note too, so they reach the user even when the
-            // agent asks without a session (7 of 12 benchmark runs did).
-            if (triage.lane === "spec" && guidance) {
-              const { contractQuestions } = await import("../spec/grounding.js");
-              const files = [...new Set((pack?.pointers ?? []).map(pointer => pointer.path))];
-              const contract = await contractQuestions(root, promptText, files, { always: true }).catch(() => []);
-              if (contract.length) guidance += `\nThe request leaves these open; include them in the session unless the user already answered them:\n${contract.map(question => `- ${question.question} Options: ${(question.options ?? []).join(" | ")}`).join("\n")}`;
-            }
-            if ((triage.lane === "spec" || triage.lane === "clarify") && guidance) {
-              const { specSessionAvailable } = await import("../mcp/presence.js");
-              if (!await specSessionAvailable(root)) guidance += "\nIf this session has no spec_session tool (its GraphWard server predates it), ask these decisions directly in one AskUserQuestion call instead, then build from the user's answers.";
-            }
-            // Remembered so the first edit can point out that the questions were skipped.
-            if (input.session_id) {
-              const state = await readState(root, input);
-              const pending = triage.lane === "spec" || triage.lane === "clarify" ? { at: new Date().toISOString(), lane: triage.lane, request: promptText.slice(0, 4000) } : undefined;
-              if (pending || state.specPending || state.specTurn) await writeState(root, input, { ...state, specPending: pending, specTurn: pending });
-            }
-            if (triage.trivial) packText = undefined; // the request already names its target
-          }
-        }
-        // `/graphward audit [area]`: run the model-free scan here, so its findings reach the agent
-        // even if it never calls the audit tool. Bounded, like the other prompt-time work.
-        const { explicitAudit } = await import("../aidlc/triage.js");
-        const auditArea = explicitAudit(rawPrompt);
-        if (auditArea !== undefined) {
-          const { scanArea, auditNote } = await import("../audit/index.js");
-          const scan = await Promise.race([scanArea(root, auditArea).catch(() => undefined), new Promise<undefined>(resolve => { const timer = setTimeout(resolve, AUDIT_SCAN_MS) as unknown as { unref?: () => void }; timer.unref?.(); })]);
-          guidance = scan ? auditNote(scan) : "The GraphWard audit scan did not finish in time; call the `audit` tool with action scan.";
-          packText = undefined;
-        }
-        const backgroundFailure = await unreportedBackgroundFailure(root, []).catch(() => undefined);
-        const note = [backgroundFailure, confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
-        if (packText && pack?.covered) await import("./edit-context.js").then(module => module.skipEditContext(root, pack.covered!, sessionId(input))).catch(() => {});
-        decision = note ? context(note) : ALLOW; break;
-      }
+      case "user-prompt-submit": decision = await promptNote(root, input, config, host); break;
       case "pre-tool-use": {
         // Antigravity has no prompt-submit event but sends the prompt (lastUserInput) with every tool
         // call. Observe each new prompt once, as UserPromptSubmit would, so prompt-derived scoping and
@@ -2309,9 +2397,19 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           await recordAskResponse(root, input.session_id, input.tool_input?.questions, input.tool_response, input.tool_input).catch(() => 0);
         }
         const confirmation = input.tool_name === 'AskUserQuestion' ? await observeNativeQuestionResponse(root, host, input.session_id ?? '', input.tool_input?.questions, input.tool_response) : { confirmed: false };
-        decision = confirmation.confirmed ? context('GraphWard requirements confirmed by native user response. Prepare current implementation context.') : await onPostToolUse(root, input, host); break;
+        decision = confirmation.confirmed ? context('GraphWard requirements confirmed by native user response. Prepare current implementation context.') : await onPostToolUse(root, input, host);
+        if (EDIT_AND_STOP_HOSTS[host]) {
+          const late = await lateNote(root, input, config, host).catch(() => undefined);
+          // Nothing runs before an edit here, so this is where the turn is seen to have changed source.
+          if (editedFiles(root, input).some(isSourceFile)) await noteSpecTurn(root, input, "edited").catch(() => {});
+          if (late) decision = context([late, decision.kind === "context" ? decision.message : ""].filter(Boolean).join("\n\n"));
+        }
+        break;
       }
-      case "stop":          decision = await onStop(root, input, config, host); break;
+      case "stop":
+        decision = await onStop(root, input, config, host);
+        if (decision.kind === "block" && host !== "claude-code" && host !== "codex") await writeState(root, input, { ...await readState(root, input), sentBack: digest((decision.message ?? "").trim()) }).catch(() => {});
+        break;
       default:              decision = ALLOW;
     }
     if (event === 'session-start' && decision.kind === 'context' && isGated(config)) decision.message += `\nGraphWard native host: ${host}; parent session ID: ${input.session_id ?? 'unavailable'}. Bind propose_task_contract to this host/session. Task APIs are documented in .graphward/providers/tool-contracts.json.`;
@@ -2322,7 +2420,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
       try { if ((await stat(eventLog)).size > EVENT_LOG_MAX_BYTES) await rename(eventLog, `${eventLog}.1`); } catch { /* absent or raced */ }
       await appendFile(eventLog, JSON.stringify({ recordedAt: new Date().toISOString(), host, sessionId: input.session_id, event, tool: input.tool_name, decision: decision.kind, processId: process.pid, parentProcessId: process.ppid }) + "\n");
     }
-    return formatDecision(host, event, decision);
+    return formatDecision(host, event, decision, input);
   } catch (error) {
     // Without a task gate, a GraphWard error must never stop the agent's tool call.
     if (event === 'pre-tool-use' && existsSync(path.join(root, '.graphward/install-manifest.json')) && isGated(await loadHookConfig(root))) return formatDecision(host, event, deny(`GraphWard readiness failed: ${String(error)}`));
