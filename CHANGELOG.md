@@ -1,20 +1,25 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 - 2026-12-23
 
 ### Added
 - **A handoff can leave the checkout.** `graphward handoff create --out work.json` packs the starting commit, the uncommitted changes as a git patch, the request and answers of the session, and the recorded checks. `graphward handoff load work.json` applies it in another clone, and the next agent session there is told about it until the work is committed. A check is shown as recorded only when the files are the ones it ran on, and as stale otherwise. Files that look like secrets are left out and named, and nothing is applied over local changes. `--markdown` prints the same for a pull request, without the user's messages.
 - **`npm publish` checks the version lines.** (For maintainers.) It stops when README.md, package-lock.json or CHANGELOG.md does not match package.json; `npm run release:fix` repairs the first two.
 
 ### Changed
+- **GraphWard asks for the rules a short ticket leaves out, before it builds.** "Let `refund` take `lines`, `reason` and `restock`" names a lot and says little about how it should behave. Such requests now open a spec session, recognised by how much they name against how many rules they state, not by their wording. The first questions are about the rules of the request itself (edges, ties, order, rounding, missing values). Small requests that state their result still go straight to work. On six short tickets written by independent model sessions, Haiku with GraphWard passed 95% of the hidden checks (70% alone) and Sonnet 93% (82% alone); Opus at low effort passed 87% alone. A model told "ask me whatever you need" does as well without GraphWard (96–97%): the gain is that nobody has to say it. Small samples and a simulated user; details in `benchmark/hard-2026-12/REPORT.md`.
+- **Fewer questions that tell the agent nothing.** That existing behaviour stays and that tests come with the change are stated as defaults, not asked; all invalid input is one question; an area with no real choice is skipped. On four tickets with Haiku: 12.5 questions down to 7.5, useful ones up from 53% to 80%.
 - **The note for a change to every caller answers the next questions too.** It now has the whole definition instead of its first line, says that every source file was searched when the message was sent, and gives the command that builds and runs the tests that use the symbol. The first edit no longer brings a second note about the same files. Medians of 3 runs on this repository: a rename on Haiku takes 190k tokens instead of 621k, and on Sonnet 67k instead of 102k; a signature change takes 217k instead of 258k and 66k instead of 98k. Haiku still searches once itself before it edits.
 
 ### Fixed
+- **A feature request that opens with a complaint is no longer taken for a bug report.** "Our jobs die on the first hiccup, … let a job take `retries` and `backoffMs`" was routed as a fix, so nothing was asked. Bug reports that name inputs are still fixes.
+- **One answer that cannot be matched no longer throws away the others** in a spec session, and the user's own typed words count even when the agent reworded the question.
 - **The session handoff reported the oldest check as the last one.** Records are stored newest first.
 - **The session handoff listed only source files as changed.** Configuration, documents and other files are listed too, and `--files` is no longer ignored.
 - **`.graphward/flight/` is git-ignored in projects set up by GraphWard.** Its records hold copies of source files and could be committed by accident. `graphward update` adds the line.
 - **A name found in more than 60 other files is no longer called "only in comments" without a look.** Up to 300 are checked now, and past that nothing is said about them.
 - **An unknown `graphward handoff` action is an error.** A typo used to create a packet.
+- **`hono` 4.13.28 in the lockfile** (4.13.24 had a low-severity advisory about its AWS Lambda adapters, which GraphWard does not use).
 
 ## 1.6.1 - 2026-12-22
 
