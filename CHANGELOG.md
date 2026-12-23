@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.7.1 - 2026-12-24
 
 Run `graphward update` in existing projects to get the changes for Codex, Cursor, Copilot, Gemini CLI, Command Code and Cline. Codex asks you to review its hooks again, because their definition changed.
 
 ### Added
-- **The affected tests run at the end of a turn in Codex, Cursor, GitHub Copilot, Gemini CLI and Command Code too.** A failure goes back to the agent once. Codex and Cursor were only told to run `verify`; the other three had no hooks. 
+- **The affected tests run at the end of a turn in Codex, Cursor, GitHub Copilot, Gemini CLI and Command Code too.** A failure goes back to the agent once. Codex and Cursor were only told to run `verify`; the other three had no hooks.
 - **The context note reaches every IDE with hooks.** The relevant files, tests and importers, and the questions an unclear request leaves open, came with the request only in Claude Code and Codex. Now Antigravity, Cursor and Gemini CLI get them with the request too. Copilot gets them with the first tool result and Command Code with the second, because neither lets a hook add text to the request.
 - **The note about callers an edit has not updated** now also comes in Codex, Antigravity, Cursor, Copilot, Gemini CLI and Command Code.
 - **The opt-in concise mode covers Copilot and Command Code:** a session that changed nothing is not sent back for changes that were already there.
