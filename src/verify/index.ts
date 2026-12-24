@@ -87,6 +87,8 @@ export interface VerificationRecord {
   affectedSelection?: { tests: string[]; perFile: Record<string, string[]>; maxDepth: number; testCommand: string; excluded?: string[];
     /** Set when only the tests closest to the change ran: how many test files the full selection has. */
     focusedFrom?: number;
+    /** Changed files these tests say nothing about. A run with any of them is never a full pass. */
+    uncovered?: UncoveredChange;
     /** Selected test files left out because the agent's own run had just passed them on the same bytes. */
     agentPassed?: string[];
     /** Required test command -> the narrowed command that stood in for it, or null when it has no affected test. */
@@ -133,6 +135,8 @@ export interface VerifyOptions {
   affectedFocus?: boolean;
   /** With `affected`: selected test files not to run again (see observed-run.ts testsAlreadyPassed). */
   affectedSkip?: string[];
+  /** Run the tests that can be found even when some changed files have none, and record those as uncovered. */
+  affectedPartial?: boolean;
   origin?: "background" | "early";
 }
 
@@ -384,12 +388,23 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
     const record = covering[0];
     return { covered: true, uncovered: [], agentOnly: !covering.some((r) => r.provenance === "human"), record, receipt: record };
   }
-  const latest = records.find((record) => record.verdict === "pass");
+  const latest = records.find((record) => record.verdict === "pass" && !record.affectedSelection?.uncovered);
   const uncovered = [...current].filter(([file, hash]) => {
     const value = latest?.files[file];
     return (typeof value === "string" ? value : value?.hash) !== hash;
   }).map(([file]) => file);
   return { covered: false, uncovered };
+}
+
+/**
+ * The latest run, when it passed for part of the change (`affectedSelection.uncovered`) and `files`
+ * and the checks are still what it saw. It vouches for nothing; it only saves running it again.
+ */
+export async function currentPartialPass(root: string, files: string[]): Promise<VerificationRecord | undefined> {
+  const record = (await readRecords(root))[0];
+  if (record?.verdict !== "pass" || !record.affectedSelection?.uncovered || record.checkSpecificationHash !== await checkSpecificationHash(root)) return undefined;
+  const hashes = Object.fromEntries(Object.entries(record.files).map(([file, value]) => [file, typeof value === "string" ? value : value.hash]));
+  return (await differingFiles(root, files, hashes)).length ? undefined : record;
 }
 
 // ---------------------------------------------------------------------------
@@ -594,6 +609,9 @@ export async function withinNonGitScope(root: string, files: string[]): Promise<
   return files.filter((file) => universe.has(file));
 }
 
+/** Changed files the affected tests cannot vouch for: `global` ones can affect every test, `untested` ones no test reaches. */
+export interface UncoveredChange { global: string[]; untested: string[] }
+
 export type AffectedRunPlan =
   | { ok: true; commands: string[]; selection: NonNullable<VerificationRecord["affectedSelection"]>; reason: string }
   | { ok: false; reason: string };
@@ -695,7 +713,7 @@ export function isLintCommand(command: string): boolean {
   return /(?:^|[\s:/])(?:lint|eslint|prettier|stylelint|biome|format(?::check)?)(?:$|[\s:])/.test(command);
 }
 
-export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number, focus = false, skip: string[] = []): Promise<AffectedRunPlan> {
+export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number, focus = false, skip: string[] = [], partial = false): Promise<AffectedRunPlan> {
   try {
     const { loadGwConfig } = await import("../config/index.js");
     const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
@@ -717,13 +735,15 @@ export async function planAffectedRun(root: string, commands: string[], changed:
     // import resolution would silently select too few tests, so it is never used as it is.
     const { buildGraph, graphNeedsRebuild } = await import("../graph/index.js");
     // A file whose tests are only further away than `depth` is not a gap in the graph.
-    if ((selection.unmapped.length && (selection.maxDepth >= fullDepth || select(fullDepth).unmapped.length)) || graphNeedsRebuild(graph)) {
+    // A partial plan follows a complete one that failed, so the graph was rebuilt a moment ago.
+    if (!partial && (selection.unmapped.length && (selection.maxDepth >= fullDepth || select(fullDepth).unmapped.length)) || graphNeedsRebuild(graph)) {
       await buildGraph(root, { write: true });
       graph = JSON.parse(await readFile(graphPath, "utf8"));
       selection = select();
     }
-    if (selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
-    if (selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
+    const uncovered: UncoveredChange | undefined = partial && selection.tests.length && (selection.global.length || selection.unmapped.length) ? { global: selection.global, untested: selection.unmapped } : undefined;
+    if (!uncovered && selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
+    if (!uncovered && selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
     if (!selection.tests.length) throw new Error("no changed source file needs tests");
     let focusedFrom: number | undefined;
     const { FOCUS_ABOVE, focusTests } = await import("./focus.js");
@@ -757,7 +777,7 @@ export async function planAffectedRun(root: string, commands: string[], changed:
       // Whole-project lint runs after the affected tests: it produces nothing the tests need, and
       // running it first meant one pre-existing lint error hid every test result.
       commands: [...planned.filter(command => !isLintCommand(command)), ...planned.filter(isLintCommand)],
-      selection: { tests: selection.tests, perFile: selection.perFile, maxDepth: selection.maxDepth, testCommand: narrowed[0][0], replacements, ...(focusedFrom ? { focusedFrom } : {}), ...(agentPassed.length ? { agentPassed } : {}), ...(selection.excluded.length ? { excluded: selection.excluded } : {}) },
+      selection: { tests: selection.tests, perFile: selection.perFile, maxDepth: selection.maxDepth, testCommand: narrowed[0][0], replacements, ...(focusedFrom ? { focusedFrom } : {}), ...(agentPassed.length ? { agentPassed } : {}), ...(uncovered ? { uncovered } : {}), ...(selection.excluded.length ? { excluded: selection.excluded } : {}) },
       reason: `Affected scope: ${selection.tests.length} test file(s) ${focusedFrom ? `closest to the change, of ${focusedFrom} ` : ""}selected through runtime imports (depth ${selection.maxDepth}) for ${Object.keys(selection.perFile).length} changed source file(s)${agentPassed.length ? `; ${agentPassed.length} more passed in the agent's own run` : ""}${selection.excluded.length ? `; ${selection.excluded.length} changed file(s) outside GraphWard's project policy are not test-mapped (${selection.excluded.slice(0, 3).join(", ")}${selection.excluded.length > 3 ? ", …" : ""})` : ""}; full suite left to \`gw verify --full\`/CI`,
     };
   } catch (error) {
@@ -807,7 +827,7 @@ export async function runVerification(root: string, options: VerifyOptions = {})
   if (options.affected && mode === "baseline" && (!options.commands || JSON.stringify(options.commands) === JSON.stringify(requiredCommands))) {
     const sinceBaseline = inGitRepo ? undefined : await changedSinceBaseline(root);
     const changed = new Set([...(options.changedFiles ?? (inGitRepo ? await changedFiles(root) : [])), ...(sinceBaseline?.files ?? [])]);
-    const plan = await planAffectedRun(root, commands, [...changed], options.affectedDepth, options.affectedFocus, options.affectedSkip);
+    const plan = await planAffectedRun(root, commands, [...changed], options.affectedDepth, options.affectedFocus, options.affectedSkip, options.affectedPartial);
     if (plan.ok) {
       commands = plan.commands; affectedSelection = { ...plan.selection, ...(sinceBaseline ? { baseline: sinceBaseline.baseline } : {}) }; mode = "impact"; selectionReason = plan.reason;
     } else if (options.affectedOnly) throw new Error(`Affected-test selection unavailable: ${plan.reason}`);
@@ -874,7 +894,7 @@ export async function runVerification(root: string, options: VerifyOptions = {})
     const ranAndPassed = (command: string) => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error);
     // An affected-scope run satisfies the requirement only through a complete selection: every
     // non-test required command still ran, and the narrowed test command stands in for the suite.
-    const requiredChecksSatisfied = verdict === "pass" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
+    const requiredChecksSatisfied = verdict === "pass" && !affectedSelection?.uncovered && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
       mode === "baseline" ? requiredCommands.every(ranAndPassed)
       : !!affectedSelection && Object.values(affectedSelection.replacements ?? {}).some(Boolean) && requiredCommands.every(command => {
         const replacements = affectedSelection!.replacements ?? {};

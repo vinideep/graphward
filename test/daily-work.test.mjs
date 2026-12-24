@@ -1,0 +1,183 @@
+/**
+ * 1.8.0, "work in real daily work": edits made through the shell are seen, one config or untested
+ * file no longer keeps the other tests from running at the end of a turn, and the caller note
+ * reads code (not comments or strings) and follows imports to the edited module.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { buildGraph } from '../dist/graph/index.js';
+import { runHook } from '../dist/hooks/index.js';
+import { bindingsOf, callsOf, codeOnly, importsModule } from '../dist/hooks/signature-guard.js';
+import { coverageFor, readRecords } from '../dist/verify/index.js';
+
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t.co', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+async function put(root, files) {
+  for (const [file, text] of Object.entries(files)) { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), text); }
+}
+async function project(t, files, hooks = {}, { repositories = ['.'] } = {}) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-daily-')));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  await put(root, files);
+  for (const repository of repositories) { const at = path.join(root, repository); git(at, 'init', '-q'); await writeFile(path.join(at, '.gitignore'), '.graphward/\nnode_modules/\n'); git(at, 'add', '-A'); git(at, 'commit', '-qm', 'base'); }
+  await put(root, { '.graphward/gw.config.json': JSON.stringify({ schemaVersion: 3, providers: { policy: 'native' }, hooks: { stopVerify: 'auto', verifyScope: 'affected', requireValidationOnStop: true, ...hooks } }) });
+  await buildGraph(root, { write: true });
+  return root;
+}
+const hook = async (event, root, input) => { const { stdout } = await runHook(event, root, { session_id: 's', cwd: root, ...input }, 'claude-code'); return stdout ? JSON.parse(stdout) : {}; };
+const prompt = (root, text = 'go on') => hook('user-prompt-submit', root, { prompt: text });
+const bash = (root, command, tool_response = { stdout: '', stderr: '' }) => hook('post-tool-use', root, { tool_name: 'Bash', tool_input: { command }, tool_response });
+const note = output => output.hookSpecificOutput?.additionalContext ?? '';
+const state = async root => JSON.parse(await readFile(path.join(root, '.graphward/.hooks-state', (await import('node:fs')).readdirSync(path.join(root, '.graphward/.hooks-state')).find(file => /^(?!readonly).*\.json$/.test(file) && file.includes('s'))), 'utf8'));
+
+const PRICE = 'export function price(amount) {\n  return amount * 2;\n}\n';
+const NEW_PRICE = 'export function price(amount, currency) {\n  return currency + amount * 2;\n}\n';
+const shop = {
+  'package.json': JSON.stringify({ name: 'demo', type: 'module', scripts: { test: 'node --test test/*.test.js' } }),
+  'src/price.js': PRICE,
+  'src/cart.js': "import { price } from './price.js';\nexport const cart = items => items.map(item => price(item));\n",
+  'src/lonely.js': 'export const lonely = 1;\n',
+  'test/price.test.js': 'import test from "node:test";\nimport assert from "node:assert";\nimport { price } from "../src/price.js";\ntest("doubles", () => assert.equal(price(2), 4));\n',
+};
+
+test('an edit made through the shell gets the caller note', async t => {
+  const root = await project(t, shop, { requireValidationOnStop: false });
+  await appendFile(path.join(root, 'src/lonely.js'), '// here before the turn\n');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await prompt(root);
+  // Nothing was written: a file changed before the turn is not this command's.
+  assert.equal(note(await bash(root, 'node scripts/report.js')), '');
+  await put(root, { 'src/price.js': NEW_PRICE });
+  const found = note(await bash(root, "python3 - <<'PY'\nimport re\nPY"));
+  assert.match(found, /`price` now takes 2 argument\(s\) \(was 1\); not updated: .*src\/cart\.js:2 \(1 argument\)/);
+  assert.deepEqual((await state(root)).changedFiles, ['src/price.js']);
+  // The same finding is not repeated, and a read-only command is not looked at.
+  assert.equal(note(await bash(root, 'python3 other.py')), '');
+  assert.equal(note(await bash(root, 'cat src/price.js')), '');
+});
+
+test('the files Claude Code lists with a command are used, inside the project only', async t => {
+  const root = await project(t, shop, { requireValidationOnStop: false });
+  await put(root, { 'src/price.js': NEW_PRICE });
+  const files = [{ filePath: path.join(root, 'src/price.js') }, { filePath: '/etc/hosts.js' }, { filePath: path.join(root, 'README.md') }, null];
+  assert.match(note(await bash(root, './fix.sh', { stdout: '', bashEditDiff: { files } })), /src\/cart\.js:2/);
+  assert.deepEqual((await state(root)).changedFiles, ['src/price.js']);
+});
+
+test('several repositories in one folder: shell edits and callers are found', async t => {
+  const root = await project(t, {
+    'api/app/utils.py': 'def total(items):\n    return sum(items)\n',
+    'api/app/views.py': 'from app.utils import total\n\ndef view():\n    return total([1])\n',
+    'web/src/total.js': 'export const total = a => a;\nconsole.log(total(1));\n',
+  }, { requireValidationOnStop: false }, { repositories: ['api', 'web'] });
+  await prompt(root);
+  await put(root, { 'api/app/utils.py': 'def total(items, tax):\n    return sum(items) + tax\n' });
+  const found = note(await bash(root, "sed -i '' 's/items)/items, tax)/' api/app/utils.py"));
+  assert.match(found, /GraphWard \(api\/app\/utils\.py\).*not updated: api\/app\/views\.py:4 \(1 argument\)\./);
+});
+
+test('one config file or untested file does not keep the other tests from running', async t => {
+  const root = await project(t, shop);
+  const change = async files => { await put(root, files); return hook('stop', root, {}); };
+  // A real failure is reported although lonely.js has no test and package.json changed.
+  const failing = await change({ 'src/price.js': 'export function price(amount) {\n  return amount * 3;\n}\n', 'src/lonely.js': 'export const lonely = 2;\n', 'package.json': shop['package.json'].replace('"demo"', '"demo2"') });
+  assert.equal(failing.decision, 'block');
+  assert.match(failing.reason, /doubles|price\.test\.js/);
+  // Fixed: what passed and what was not covered is said, and it is not a full pass.
+  const partial = await change({ 'src/price.js': 'export function price(amount) {\n  return 2 * amount;\n}\n' });
+  assert.equal(partial.decision, undefined);
+  assert.match(partial.systemMessage, /1 affected test file passed\. Not covered by them: src\/lonely\.js \(no test reaches it\); package\.json \(can affect every test\)\./);
+  const [record] = await readRecords(root);
+  assert.deepEqual([record.verdict, record.requiredChecksSatisfied], ['pass', false]);
+  assert.deepEqual(record.affectedSelection.uncovered, { global: ['package.json'], untested: ['src/lonely.js'] });
+  assert.equal((await coverageFor(root, ['src/price.js'])).covered, false, 'a partial run vouches for nothing');
+  // Nothing changed: neither run nor said again.
+  assert.deepEqual(await hook('stop', root, {}), {});
+  assert.equal((await readRecords(root)).length, 2);
+  // Another edit runs the tests again; the same gap is not repeated, a new failure is.
+  assert.deepEqual(await change({ 'src/price.js': 'export function price(amount) {\n  return amount + amount;\n}\n' }), {});
+  assert.equal((await readRecords(root)).length, 3);
+  assert.equal((await change({ 'src/price.js': 'export function price(amount) {\n  return 0;\n}\n' })).decision, 'block');
+});
+
+test('without any test to run, the gap is reported once per session', async t => {
+  const root = await project(t, shop);
+  await put(root, { 'src/lonely.js': 'export const lonely = 3;\n' });
+  assert.match((await hook('stop', root, {})).systemMessage, /not verified in this turn.*no mapped tests for src\/lonely\.js/);
+  assert.deepEqual(await hook('stop', root, {}), {});
+  assert.match((await hook('stop', root, { session_id: 'next' })).systemMessage, /src\/lonely\.js/);
+});
+
+test('a project that wants every change verified is still sent back for a partial run', async t => {
+  const root = await project(t, shop, { stopBlockUnverified: true });
+  await put(root, { 'src/price.js': 'export function price(amount) {\n  return 2 * amount;\n}\n', 'src/lonely.js': 'export const lonely = 4;\n' });
+  const output = await hook('stop', root, {});
+  assert.equal(output.decision, 'block');
+  assert.match(output.reason, /src\/lonely\.js \(no test reaches it\)/);
+});
+
+test('codeOnly empties comments and strings and keeps the layout', () => {
+  const js = [
+    "const a = 'price(1)'; // price(2)", '/* price(3)', ' price(4) */ price(5);', 'const b = `price(6) ${price(7, `x ${price(8)}`)} price(9)`;',
+    "const c = <p>Don't price(10)</p>;", 'const d = /price\\(11\\)/g; const e = 4 / price(12) / 2;', 'const f = "it\\"s price(13)";',
+  ].join('\n');
+  const code = codeOnly(js, 'js');
+  assert.equal(code.length, js.length);
+  assert.deepEqual(code.split('\n').map(line => line.length), js.split('\n').map(line => line.length));
+  assert.deepEqual([...code.matchAll(/price\((\d+)/g)].map(match => match[1]), ['5', '7', '8', '10', '12']);
+  assert.deepEqual(callsOf('price(`a, ${b}, c`, "d, e")', 'price', 'js').map(call => call.args), [2]);
+  const py = '"""price(1)\nprice(2)"""\nprice(3)  # price(4)\nx = \'price(5)\' + f"{price}"\nprice("a, b", 2)\n';
+  assert.deepEqual(callsOf(py, 'price', 'py'), [{ line: 3, args: 1 }, { line: 5, args: 2 }]);
+});
+
+test('importsModule: relative paths, aliases, packages and Python modules', () => {
+  const js = (file, specifier, target) => importsModule(file, specifier, target, 'js');
+  assert.ok(js('src/a.ts', './price.js', 'src/price.ts'));
+  assert.ok(js('test/a.test.ts', '../src/price', 'src/price.ts'));
+  assert.ok(js('src/a.ts', './lib', 'src/lib/index.ts'));
+  assert.ok(js('src/a.ts', '@/lib/price', 'web/src/lib/price.ts'));
+  assert.ok(!js('src/other/a.ts', './price', 'src/price.ts'), 'another file with the same name');
+  assert.ok(!js('src/a.ts', 'price', 'src/price.ts'), 'a package');
+  const py = (file, specifier, target) => importsModule(file, specifier, target, 'py');
+  assert.ok(py('app/views.py', 'app.utils', 'app/utils.py'));
+  assert.ok(py('app/views.py', '.utils', 'app/utils.py'));
+  assert.ok(py('app/api/views.py', '..utils', 'app/utils.py'));
+  assert.ok(py('backend/tests/test_a.py', 'utils', 'backend/utils.py'));
+  assert.ok(py('tests/test_a.py', 'pkg.core', 'src/pkg/core.py'));
+  assert.ok(!py('scripts/run.py', 'utils', 'app/utils.py'), 'another utils');
+  assert.ok(!py('app/api/views.py', '.utils', 'app/utils.py'));
+});
+
+test('bindingsOf: aliases, namespaces, defaults and requires', () => {
+  const js = (text, isDefault) => { const { names, objects, line } = bindingsOf(text, 'src/a.js', 'price', ['src/price.js'], 'js', isDefault); return [names, objects, line]; };
+  assert.deepEqual(js("import {\n  other,\n  price as cost,\n} from './price.js';"), [['cost'], [], 3]);
+  assert.deepEqual(js("import * as prices from './price.js';"), [[], ['prices'], undefined]);
+  assert.deepEqual(js("import amount from './price.js';", true), [['amount'], [], 1]);
+  assert.deepEqual(js("const { price } = require('./price');\nconst all = require('./price');"), [['price'], ['all'], 1]);
+  assert.deepEqual(js("// import { price } from './price.js';\nimport { price } from './shop.js';"), [[], [], undefined]);
+  const py = text => { const { names, objects } = bindingsOf(text, 'app/views.py', 'price', ['app/shop.py'], 'py'); return [names, objects]; };
+  assert.deepEqual(py('from app.shop import (\n    other,  # price\n    price as cost,\n)\n'), [['cost'], []]);
+  assert.deepEqual(py('import app.shop as shop\nfrom app import shop as s\nimport app.shop\n'), [[], ['s', 'shop', 'app.shop']]);
+  assert.deepEqual(py('from other.shop import price\n'), [[], []]);
+});
+
+test('only real callers of the edited function are listed', async t => {
+  const root = await project(t, {
+    ...shop,
+    'src/index.js': "export * from './price.js';\n",
+    'src/through.js': "import { price } from './index.js';\nexport const t = price(1);\n",
+    'src/named.js': "import * as money from './price.js';\nexport const n = money.price(1);\n",
+    'src/good.js': "import { price } from './price.js';\nexport const g = price(1, 'EUR'); // was price(1)\nexport const text = 'price(1)';\n",
+    'src/inline.js': "export const i = async () => (await import('./price.js')).price(1);\nexport const o = async () => (await import('./other.js')).price(1);\n",
+    'src/same.js': "import './price.js';\nfunction price(a) { return a; }\nexport const s = price(1);\n",
+    'src/method.js': "import { other } from './price.js';\nexport const m = shop => shop.price(1);\n",
+  }, { requireValidationOnStop: false });
+  await prompt(root);
+  await put(root, { 'src/price.js': NEW_PRICE });
+  const found = note(await hook('post-tool-use', root, { tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/price.js') } }));
+  const sites = /not updated: (.*?)\.\s+Update/.exec(found)?.[1].split(', ').sort();
+  assert.deepEqual(sites, ['src/cart.js:2 (1 argument)', 'src/inline.js:1 (1 argument)', 'src/named.js:2 (1 argument)', 'src/through.js:2 (1 argument)', 'test/price.test.js:4 (1 argument)']);
+});
