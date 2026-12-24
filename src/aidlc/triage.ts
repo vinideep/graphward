@@ -331,17 +331,49 @@ const AGREES_AND = /^(?:yes|yeah|yep|yup|sure|agreed|please do|do it|go ahead|go
 const POINTS_BACK = /\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:discussed|suggested|mentioned) (?:above|earlier|before)|(?:do|make|apply|implement|add|fix|finish|start|complete|continue|include|address|handle|build|with|on) (?:all (?:of )?)?(?:those|these) (?:things|changes|steps|fixes|items))\b/i;
 
 const TURNS_TO = /^(?:(?:and|but|first|now|next|then|also|so|after that)\b[\s,:]*)+/i;
+/** What turns away from open questions. "But let users choose the format" and "Now that I think of it, …" answer them. */
+const TURNS_AWAY = /^(?:(?:(?:and|but|so|ok(?:ay)?)\b[\s,]*)?(?:now(?! that\b)|next|after that|another thing|something else|(?:a )?(?:new|separate|different|unrelated) (?:request|task|topic|feature|thing))\b[\s,.:;–—-]*)+/i;
+
+const ASKS_FOR = String.raw`^(?:(?:please|can you|could you|would you|let's|let us|you can|i want you to|we should|we need to|i'd like you to)\s+)*`;
+/** Goes on with the work just done: "implement option 2", "add it to the README", "do the same for orders". */
+const CONTINUES = new RegExp([
+  ASKS_FOR + String.raw`(?!let|allow|give|help)[a-z]+ (?:it|them)\b(?! (?:so|possible|easier?)\b)`,
+  ASKS_FOR + String.raw`(?!let|allow|give|help)[a-z]+ (?:this|that|these|those)(?=\s*$|[.,!;:]|\s+(?:changes?|fix(?:es)?|steps?|options?|ideas?|approach|version|now|too|first|next|for|to|in|into|on|with|as|and)\b)`,
+  String.raw`\b(?:for|to|of|in|with) (?:it|this|that|these|those|them)(?: (?:too|as well))?[\s.!]*$`,
+  String.raw`\b(?:options?|steps?|phases?|parts?|milestones?|items?|points?|tasks?|variants?) (?:#?\d+|one|two|three|four|five)(?=\s*$|[.,!;:]|\s+(?:of|from|in|and|now|first|with|instead)\b)`,
+  String.raw`\b(?:options?|variants?) [a-e][\s.!]*$`,
+  ASKS_FOR + String.raw`[a-z]+ (?:with |on )?the (?:first|second|third|last|next|other|remaining) (?:ones?|options?|steps?|phases?|parts?|approach|variants?|suggestions?|items?|tasks?)\b`,
+  ASKS_FOR + String.raw`[a-z]+ (?:with |on )?(?:the|your) (?:plan|proposal|suggestions?|recommendations?|rest)\b`, String.raw`\b(?:of|from|in|per) (?:the|your) (?:plan|proposal|suggestions?)[\s.!]*$`,
+  // "Add the CSV export": one both sides already know.
+  ASKS_FOR + String.raw`(?:add|build|implement|create|write|do|start|finish) the (?!ability|option|possibility|chance)(?:[\w-]+ ){0,3}[\w-]+[\s.!]*$`,
+  String.raw`\b(?:do|apply|make|add|use|with) the same\b`, String.raw`\b(?:too|as well)[\s.!]*$`,
+].join("|"), "i");
+/** What belongs to a change rather than being one for users: tests, comments, types, docs, a commit. */
+const COMPLETES = new RegExp(ASKS_FOR + String.raw`(?:add|write|create|make|include|put|update|open|raise|generate|prepare|draft|commit|push)\s+(?:me\s+)?(?:an?|some|the|more|new|a few|proper|better|missing)?\s*(?:[\w-]+\s+){0,2}?(?:` + [
+  String.raw`tests?|test (?:cases?|coverage|files?)|specs?|type (?:hints?|annotations?|definitions?)|typings|docs?|documentation|docstrings?|js-?docs?|readme|change-?log|release notes|error[- ]handling|logging(?! (?:in|on) (?:with|via|through|using|by)\b)|log (?:lines?|messages?|statements?|output)|commit(?: message)?|prs?|pull requests?|migration`,
+].join("|") + String.raw`)(?: (?:entry|entries|section|note))?(?=\s*(?:$|[.,!;:]|(?:for|to|in|on|of|about|at|around|explaining|describing|covering|that|which|with|and|when|where|so|as|from)\b))`, "i");
+/** "Add a comment explaining the regex", "add types to the helper"; not "add comments to blog posts" or "add types to products". */
+const IN_CODE = new RegExp(ASKS_FOR + String.raw`(?:add|write|put|include|update)\s+(?:an?|some|the|more|few|a few|inline|code|doc|short|brief|\s)*(?:comments?|types?|examples?)(?:\s*[.!]*$|\s+(?:explaining|describing|above|about|on why|on what|on how|that (?:explains?|describes?|says?))\b|\s+(?:to|in|for|on)\s+(?:the |this |that |each |every |all |your |its |both |new )*(?:[\w-]+ )?(?:code|functions?|helpers?|class(?:es)?|methods?|regex|files?|modules?|hooks?|components?|scripts?|props|params?|parameters|arguments|api|exports?|tests?|readme|docs)\b|\s+(?:to|in|for|on)\s+` + "(?:`|[\\w./-]+\\.\\w+\\b))", "i");
+/** "…to the README", wherever the rest comes from. */
+const INTO_DOCS = /\b(?:to|in|into) (?:(?:the |our )?(?:readme|change-?log)|(?:the|our) (?:docs|documentation))\b/i;
 
 /**
  * The new feature a message in the middle of a conversation asks for, without its "Great." in front;
- * undefined for anything else. While questions are open ("Ok, one page is enough"), only a message
+ * undefined for anything else, such as the next step of the same work or its tests and docs: asking
+ * about those, and refusing the edit until they are answered, would only be in the way. While questions are open ("Ok, one page is enough"), only a message
  * that says it turns to something else counts.
  */
 export function newFeatureIn(message: string, options: TriageOptions = {}, whileAsking = false): string | undefined {
   const text = message.trim().replace(ACKNOWLEDGES, "");
   if (AGREES.test(text) || POINTS_BACK.test(text)) return undefined;
-  const rest = text.replace(AGREES_AND, ""), request = rest.replace(TURNS_TO, "");
+  const rest = text.replace(AGREES_AND, ""), request = rest.replace(whileAsking ? TURNS_AWAY : TURNS_TO, "");
   if (whileAsking && request === rest) return undefined;
+  const sentences = request.split(/(?<=[.!?])\s+(?=[A-Z])/);
+  if ([CONTINUES, COMPLETES, IN_CODE, INTO_DOCS].some(pattern => pattern.test(sentences[0]))) {
+    // "Commit this. Now let users archive a project": what comes next can be something new.
+    const next = sentences.findIndex((sentence, index) => index > 0 && /^(?:now|next|then|also|after that)\b/i.test(sentence));
+    return next < 0 ? undefined : newFeatureIn(sentences.slice(next).join(" "), options, whileAsking);
+  }
   return request && triageRequest(request, [], options).lane === "spec" ? request : undefined;
 }
 const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i;

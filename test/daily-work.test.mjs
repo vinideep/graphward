@@ -91,7 +91,7 @@ test('one config file or untested file does not keep the other tests from runnin
   // Fixed: what passed and what was not covered is said, and it is not a full pass.
   const partial = await change({ 'src/price.js': 'export function price(amount) {\n  return 2 * amount;\n}\n' });
   assert.equal(partial.decision, undefined);
-  assert.match(partial.systemMessage, /1 affected test file passed\. Not covered by them: src\/lonely\.js \(no test reaches it\); package\.json \(can affect every test\)\./);
+  assert.match(partial.systemMessage, /1 affected test file passed\. Not covered by them: src\/lonely\.js \(found no test that imports or starts it\); package\.json \(can affect every test\)\./);
   const [record] = await readRecords(root);
   assert.deepEqual([record.verdict, record.requiredChecksSatisfied], ['pass', false]);
   assert.deepEqual(record.affectedSelection.uncovered, { global: ['package.json'], untested: ['src/lonely.js'] });
@@ -118,7 +118,7 @@ test('a project that wants every change verified is still sent back for a partia
   await put(root, { 'src/price.js': 'export function price(amount) {\n  return 2 * amount;\n}\n', 'src/lonely.js': 'export const lonely = 4;\n' });
   const output = await hook('stop', root, {});
   assert.equal(output.decision, 'block');
-  assert.match(output.reason, /src\/lonely\.js \(no test reaches it\)/);
+  assert.match(output.reason, /src\/lonely\.js \(found no test that imports or starts it\)/);
 });
 
 test('Python text: comments and strings are emptied, imports lead to one module', () => {

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { DependencyGraph } from "../graph/schema.js";
 
 export interface ImpactAnalysis {
@@ -84,6 +86,7 @@ const GLOBAL_INPUT = /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap
 /** What pytest collects. A helper module under `tests/` is not a test: its importers are. */
 const PYTHON_TEST = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/;
 const RUNTIME_RELATIONS = new Set(["imports", "re_exports"]);
+const isTestFile = (file: string) => file.endsWith(".py") ? PYTHON_TEST.test(file) : /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/.test(file);
 
 /**
  * Tests that exercise the changed files, following only runtime module edges up to
@@ -95,8 +98,7 @@ const RUNTIME_RELATIONS = new Set(["imports", "re_exports"]);
 export function selectAffectedTests(changedFiles: string[], graph: DependencyGraph, options: { maxDepth?: number; testPattern?: RegExp; isExcluded?: (file: string) => boolean } = {}): AffectedSelection {
   const maxDepth = Math.max(1, Math.floor(options.maxDepth ?? 2));
   const custom = options.testPattern;
-  const generic = /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/;
-  const isTest = (file: string) => custom ? custom.test(file) : file.endsWith(".py") ? PYTHON_TEST.test(file) : generic.test(file);
+  const isTest = (file: string) => custom ? custom.test(file) : isTestFile(file);
   const reverse = new Map<string, string[]>();
   for (const edge of graph.edges) {
     if (!RUNTIME_RELATIONS.has(edge.relation)) continue;
@@ -129,4 +131,36 @@ export function selectAffectedTests(changedFiles: string[], graph: DependencyGra
     for (const test of found) tests.add(test);
   }
   return { tests: [...tests].sort(), perFile, unmapped, global, excluded, maxDepth };
+}
+
+/** A test that starts programs: only there is a path in quotes something it runs. */
+const STARTS_PROGRAMS = /\b(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|execa|execaSync|execaNode|Popen|check_output|check_call|run_path|run_module)\s*\(|\bsubprocess\.|\bnew Worker\(|\$`/;
+const MAX_TESTS_READ = 3_000;
+
+/** How a test names `file` when it starts it: `"src/cli.js"`, `"../src/cli.js"`, `join(root, "src", "cli.js")`, `-m shop.cli`, or its compiled form in `dist/`. */
+function startPattern(file: string): RegExp {
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const forms = [file];
+  const compiled = file.replace(/\.([cm]?)tsx?$/, ".$1js");
+  if (compiled !== file) forms.push(compiled, ...["dist", "build", "out", "lib"].map(folder => compiled.replace(/^((?:.*\/)?)src\//, `$1${folder}/`)));
+  const named = [...new Set(forms)].map(form => form.split("/").map(escape).join(`(?:/|["'\`]\\s*[,/]\\s*["'\`])`));
+  // With only the file's own name to go by, the quote has to start there.
+  const start = file.includes("/") ? `["'\`/\\s=]` : `["'\`]\\.?/?`;
+  const module = file.endsWith(".py") ? `|-m["'\\s,]+${escape(file.replace(/\.py$/, "").replace(/\//g, "."))}\\b` : "";
+  return new RegExp(`${start}(?:${named.join("|")})(?=["'\`\\s])${module}`);
+}
+
+/** For each of `files`, the test files that start it as a program. */
+export async function testsStarting(root: string, files: string[], graph: DependencyGraph): Promise<Map<string, string[]>> {
+  const found = new Map<string, string[]>(files.map(file => [file, []]));
+  const patterns = files.filter(file => SOURCE_FILE.test(file)).map(file => [file, startPattern(file)] as const);
+  const tests = [...new Set(graph.nodes.flatMap(node => node.path && isTestFile(node.path) && SOURCE_FILE.test(node.path) ? [node.path] : []))].sort().slice(0, MAX_TESTS_READ);
+  for (let at = 0; patterns.length && at < tests.length; at += 64) {
+    await Promise.all(tests.slice(at, at + 64).map(async test => {
+      const text = await readFile(path.join(root, test), "utf8").catch(() => "");
+      if (STARTS_PROGRAMS.test(text)) for (const [file, pattern] of patterns) if (file !== test && pattern.test(text)) found.get(file)!.push(test);
+    }));
+  }
+  for (const list of found.values()) list.sort();
+  return found;
 }

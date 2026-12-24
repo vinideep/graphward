@@ -120,6 +120,7 @@ export function looseSteps(shell: string): string[] | undefined {
 const words = (text: string) => (text.match(/'[^']*'|"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^(['"])(.*)\1$/, "$2"));
 /** A step without its output plumbing: what runs, not where its output goes. */
 const command = (text: string) => text.split(/\s\|\s?|\|/)[0].replace(/\s+\d?>&\d\b|\s+&>\s*\S+|\s+\d?>\s*\/dev\/null\b/g, "").replace(/\s+/g, " ").trim()
+  .replace(/^(npm|pnpm|yarn) run test(?=\s|$)/, "$1 test")
   // The project's own environment, activated or named: the same runner.
   .replace(/^(?:\.\/)?\.?venv[\\/](?:bin|Scripts)[\\/](?=pytest\b)/, "");
 const relative = (root: string, file: string) => (path.isAbsolute(file) ? path.relative(root, file) : file).replace(/\\/g, "/").replace(/^\.\//, "");

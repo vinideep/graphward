@@ -5,7 +5,8 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -39,11 +40,11 @@ const hook = on('claude-code');
 const note = output => output.hookSpecificOutput?.additionalContext ?? output.additional_context ?? output.additionalContext ?? '';
 const said = output => output.systemMessage ?? output.reason ?? '';
 /** A shell command as Claude Code reports it: before, what it writes, after. */
-async function shell(root, command, work = async () => {}, { session = 's', tool = 'Bash', cwd = root, id = `${Math.random()}` } = {}) {
+async function shell(root, command, work = async () => {}, { session = 's', tool = 'Bash', cwd = root, response = { stdout: '', stderr: '' }, id = `${Math.random()}` } = {}) {
   const input = { session_id: session, tool_name: tool, tool_input: { command }, tool_use_id: id, cwd };
   await hook('pre-tool-use', root, input);
   await work();
-  return note(await hook('post-tool-use', root, { ...input, tool_response: { stdout: '', stderr: '' } }));
+  return note(await hook('post-tool-use', root, { ...input, tool_response: response }));
 }
 const edit = (root, file, session = 's') => hook('post-tool-use', root, { session_id: session, tool_name: 'Edit', tool_input: { file_path: path.join(root, file) } });
 
@@ -162,10 +163,10 @@ test('a partial run stays partial: the agent\'s own narrow run, `gw verify`, and
   await put(root, { 'src/price.js': HARMLESS, 'src/lonely.js': 'export const lonely = (((;\n' });
   const ran = command => hook('post-tool-use', root, { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: '# tests 1\n# pass 1\n# fail 0\n', stderr: '' } });
   await ran('node --test test/price.test.js');
-  assert.match(said(await hook('stop', root)), /1 affected test file passed\. Not covered by them: src\/lonely\.js \(no test reaches it\)/);
+  assert.match(said(await hook('stop', root)), /1 affected test file passed\. Not covered by them: src\/lonely\.js \(found no test that imports or starts it\)/);
   assert.equal((await readRecords(root))[0].affectedSelection.uncovered.untested[0], 'src/lonely.js');
   const { createPortableHandoff, renderHandoffMarkdown } = await import('../dist/flight/portable.js');
-  assert.match(renderHandoffMarkdown(await createPortableHandoff(root)), /passed for part of the change \(not covered: src\/lonely\.js \(no test reaches it\)\)/);
+  assert.match(renderHandoffMarkdown(await createPortableHandoff(root)), /passed for part of the change \(not covered: src\/lonely\.js \(found no test that imports or starts it\)\)/);
   // The whole suite does cover it, as long as nothing changed since.
   await ran('npm test');
   assert.deepEqual(await hook('stop', root, { session_id: 's' }), {});
@@ -223,7 +224,7 @@ test('what was not covered is named for what it is, and said again only when it 
     'test/a.test.js': 'import test from "node:test";\nimport { d } from "../src/a.js";\ntest("d", () => { if (d !== 1) throw new Error("d"); });\n',
   });
   await put(root, { 'src/price.js': HARMLESS, 'src/d.js': 'export const d = 1; // one\nexport const e = 2;\n', 'src/gone.js': null, 'src/lonely.js': 'export const lonely = 2;\n' });
-  assert.match(said(await hook('stop', root)), /Not covered by them: src\/lonely\.js \(no test reaches it\); src\/d\.js \(only tests several imports away reach it\); src\/gone\.js \(deleted\)\./);
+  assert.match(said(await hook('stop', root)), /Not covered by them: src\/lonely\.js \(found no test that imports or starts it\); src\/d\.js \(only tests several imports away reach it\); src\/gone\.js \(deleted\)\./);
   // Two different changes whose tests take too long are two gaps; the same one is said once.
   const slow = name => `import test from "node:test";\nimport "../src/${name}.js";\ntest("slow", () => new Promise(resolve => setTimeout(resolve, 8000)));\n`;
   const other = await project(t, { ...shop, 'src/other.js': 'export const other = 1;\n', 'test/price.test.js': slow('price'), 'test/other.test.js': slow('other') }, { stopVerifyTimeoutMs: 1000 });
@@ -263,6 +264,16 @@ test('newFeatureIn: what was said before does not hide a new feature, an answer 
   for (const message of ['yes, add the export', 'Great, go ahead with those changes', 'Sure, do it', 'add the export as you suggested', 'thanks', 'Great.', 'ok implement these items', 'what does it print?'])
     assert.equal(newFeatureIn(message, open), undefined, message);
   assert.equal(newFeatureIn('Ok, let users archive a project', open, true), undefined, 'can be the answer to an open question');
+  for (const message of ['But let users choose the format', 'So let users download it from the cart page', 'Now that I think of it, let users choose the format', 'And let users pick the columns', 'First option for both, and let users pick the columns'])
+    assert.equal(newFeatureIn(message, open, true), undefined, message);
+  // The next step of the same work, its tests and its documents: nothing to ask about.
+  for (const message of ['Perfect, implement option 2', 'Ok, implement it', 'Great, now create a PR', 'Great, add tests for it too', 'Looks good, add a test for the empty cart', 'Ok, create the migration', 'Great, add it to the README', 'Next, implement step 3 of the plan',
+    'Now implement phase 2', 'Now add tests', 'Ok, add the CSV export', 'Nice. Add a comment explaining the regex', 'Good, now add error handling', 'Now add types to the helper', 'Can you add a changelog entry', 'Great, do the same for orders', 'Now add the rest', 'Good. Add unit tests that cover the empty list',
+    'Now build the second one', 'Add a section about exports to the README', 'Now apply that to the other pages', 'Then add a few integration tests for the export command', 'Great, let users archive projects too', 'Next, add logging around the payment call', 'Add doc comments', 'Now write the docs for the new endpoint'])
+    assert.equal(newFeatureIn(message, open), undefined, message);
+  for (const message of ['Great. Now let users add comments to blog posts', 'Now add comments to blog posts so readers can discuss them', 'Next, add a test mode to the payment page so shops can try it out', 'Ok, now add logging in with Google', 'Now add a way to export the report so that finance can use it',
+    'Can you make it possible for users to export their orders?', 'Now make this app work offline', 'Next, let two users edit the same document', 'Now let users upgrade the plan they are on', 'Add a documentation search to the site', 'Commit this. Now let users archive a project', 'Now add an audit log of all price changes that admins can see'])
+    assert.ok(newFeatureIn(message, open), message);
   assert.ok(newFeatureIn('Ok, next: add dark mode to the settings page', open, true));
 });
 
@@ -310,6 +321,116 @@ test('hosts that count and deliver prompts in their own way', async t => {
   assert.deepEqual((await readActivity(third)).requests, { total: 1, withNote: 1, automatic: 0 });
 });
 
+test('what a request asks for decides the questions, also in a web project', async t => {
+  const next = await project(t, { 'package.json': '{"name":"w","dependencies":{"react":"19","next":"16"}}', 'app/orders/page.tsx': 'export default function Orders() { return <ul />; }\n' });
+  const express = await project(t, { 'package.json': '{"name":"s","dependencies":{"express":"5"}}', 'src/app.js': 'import express from "express";\nconst app = express();\napp.get("/orders", (req, res) => res.json([]));\n' });
+  const tool = await project(t, { 'package.json': '{"name":"kb","bin":{"kb":"cli.js"}}', 'cli.js': 'process.argv;\n' });
+  for (const [root, file, surface, requests] of [
+    [next, 'app/orders/page.tsx', 'service', ['Add an API route for cancelling an order', 'Add an API that returns the orders of a customer', 'Add a GraphQL API for orders']],
+    [next, 'app/orders/page.tsx', 'screen', ['Let admins cancel an order', 'Show a banner when the API is down', 'Add a command to the menu that archives an order']],
+    [express, 'src/app.js', 'command', ['Add a command to clean old orders', 'Add a management command that deletes old orders', 'Add an npm script that seeds the database']],
+    [express, 'src/app.js', 'service', ['Let customers cancel an order', 'Add a slash command to list the orders']],
+    [tool, 'cli.js', 'command', ['Add support for reading items from an HTTP API', 'Add an option to filter the list by date']],
+  ]) for (const request of requests) assert.equal(await requestSurface(root, request, [file]), surface, request);
+});
+
+test('a test that starts the changed file as a program runs at Stop', async t => {
+  const starts = body => `import test from "node:test";\nimport assert from "node:assert";\nimport path from "node:path";\nimport { execFileSync } from "node:child_process";\n${body}\n`;
+  for (const cli of ['const cli = "src/cli.js";', 'const cli = path.join(process.cwd(), "src", "cli.js");', 'const cli = new URL("../src/cli.js", import.meta.url).pathname;']) {
+    const root = await project(t, { ...shop, 'src/cli.js': 'console.log("a");\n', 'test/cli.test.js': starts(`${cli}\ntest("prints a", () => assert.equal(execFileSync(process.execPath, [cli], { encoding: "utf8" }), "a\\n"));`) });
+    await hook('user-prompt-submit', root, { prompt: 'go on' });
+    await put(root, { 'src/cli.js': 'console.log("b");\n' });
+    assert.match(said(await hook('stop', root)), /1 test file\(s\)\) and they failed/, cli);
+    await put(root, { 'src/cli.js': 'console.log("a"); // same\nconst more = 1;\n' });
+    assert.equal(said(await hook('stop', root)), '', cli);
+  }
+  // A test that only mentions the path starts nothing.
+  const root = await project(t, { ...shop, 'test/names.test.js': 'import test from "node:test";\ntest("n", () => ["src/lonely.js"].length);\n' });
+  await put(root, { 'src/price.js': HARMLESS, 'src/lonely.js': 'export const lonely = 2;\n' });
+  assert.match(said(await hook('stop', root)), /Not covered by them: src\/lonely\.js \(found no test that imports or starts it\)/);
+});
+
+test('a renamed or deleted test file does not keep the others from running', async t => {
+  const root = await project(t, shop);
+  await put(root, { 'test/pricing.test.js': shop['test/price.test.js'], 'src/price.js': NEW_PRICE });
+  await rm(path.join(root, 'test/price.test.js'));
+  const failed = said(await hook('stop', root));
+  assert.match(failed, /they failed/);
+  assert.match(failed, /test\/pricing\.test\.js/);
+  const other = await project(t, { ...shop, 'test/cart.test.js': 'import test from "node:test";\nimport { cart } from "../src/cart.js";\ntest("c", () => cart([1]));\n' });
+  await rm(path.join(other, 'test/cart.test.js'));
+  await put(other, { 'src/price.js': NEW_PRICE });
+  assert.match(said(await hook('stop', other)), /1 test file\(s\)\) and they failed/);
+});
+
+test('a failure that was fixed outside Git is not repeated once the tests passed', async t => {
+  // Like a missing package or a service that was not running: no file Git knows changes.
+  const flaky = 'import test from "node:test";\nimport assert from "node:assert";\nimport { existsSync } from "node:fs";\nimport { price } from "../src/price.js";\ntest("p", () => { assert.ok(price(1)); assert.ok(existsSync(".graphward/service-is-up")); });\n';
+  for (const extra of [{}, { 'src/lonely.js': 'export const lonely = 2;\n' }]) {
+    const root = await project(t, { ...shop, 'test/price.test.js': flaky });
+    await hook('user-prompt-submit', root, { prompt: 'go on' });
+    await put(root, { 'src/price.js': HARMLESS, ...extra });
+    assert.match(said(await hook('stop', root)), /they failed/);
+    await put(root, { '.graphward/service-is-up': '' });
+    await shell(root, 'node --test test/price.test.js', undefined, { response: { stdout: 'ok 1 - p\n# tests 1\n# pass 1\n# fail 0\n', stderr: '' } });
+    const after = await hook('stop', root, { stop_hook_active: true });
+    assert.equal(after.decision, undefined);
+    assert.doesNotMatch(said(after), /NOT VERIFIED|failed/);
+    await hook('user-prompt-submit', root, { prompt: 'thanks, what does cart do?' });
+    assert.equal(said(await hook('stop', root)), '');
+  }
+});
+
+test('a wider failure is said once, and not after the configuration file behind it was corrected', async t => {
+  const env = { GRAPHWARD_NO_BACKGROUND_VERIFY: process.env.GRAPHWARD_NO_BACKGROUND_VERIFY, GRAPHWARD_BACKGROUND_VERIFY: process.env.GRAPHWARD_BACKGROUND_VERIFY };
+  delete process.env.GRAPHWARD_NO_BACKGROUND_VERIFY; process.env.GRAPHWARD_BACKGROUND_VERIFY = '1';
+  t.after(() => { for (const [name, value] of Object.entries(env)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  const cartTest = body => `import test from "node:test";\nimport assert from "node:assert";\nimport { readFileSync } from "node:fs";\nimport { cart } from "../src/cart.js";\n${body}\n`;
+  const failedInBackground = async root => { for (let i = 0; i < 150; i++) { const [record] = await readRecords(root); if (record?.origin === 'background' && !(await runningVerification(root))) return record.verdict === 'fail'; await sleep(100); } return false; };
+  await Promise.all([
+    (async () => { // two imports away, a test that failed before the change; one file has no test
+      const root = await project(t, { ...shop, 'test/cart.test.js': cartTest('test("old failure", () => assert.equal(cart([1])[0], 99));') }, { earlyVerify: 'off' });
+      await hook('user-prompt-submit', root, { prompt: 'go on' });
+      await put(root, { 'src/price.js': HARMLESS, 'src/lonely.js': 'export const lonely = 2;\n' });
+      assert.match(said(await hook('stop', root)), /1 affected test file passed\. Not covered by them: src\/lonely\.js/);
+      assert.ok(await failedInBackground(root));
+      assert.match(said(await hook('stop', root)), /the wider affected tests \(2 test file\(s\), .*FAILED on the current code/);
+      for (let turn = 0; turn < 2; turn++) assert.equal(said(await hook('stop', root)), '');
+    })(),
+    (async () => {
+      const root = await project(t, { ...shop, 'tsconfig.json': '{"strict":true}\n', 'test/cart.test.js': cartTest('test("strict", () => assert.equal(JSON.parse(readFileSync("tsconfig.json", "utf8")).strict, true));') }, { earlyVerify: 'off' });
+      await hook('user-prompt-submit', root, { prompt: 'go on' });
+      await put(root, { 'src/price.js': HARMLESS, 'tsconfig.json': '{"strict":false}\n' });
+      assert.match(said(await hook('stop', root)), /1 affected test file passed\. Not covered by them: tsconfig\.json/);
+      assert.ok(await failedInBackground(root));
+      await put(root, { 'tsconfig.json': '{"strict":true,"noEmit":true}\n' });
+      assert.doesNotMatch(said(await hook('stop', root)), /FAILED|failed/);
+    })(),
+  ]);
+});
+
+test('a failed lint does not hide which files no test covers', async t => {
+  const root = await project(t, { ...shop, 'package.json': JSON.stringify({ name: 'demo', type: 'module', scripts: { test: 'node --test test/*.test.js', lint: 'node lint.mjs' } }), 'lint.mjs': 'console.log("src/old.js: 1 problem"); process.exit(1);\n' });
+  await put(root, { 'src/price.js': HARMLESS, 'src/lonely.js': 'export const lonely = 2;\n' });
+  const text = said(await hook('stop', root));
+  assert.match(text, /The affected tests passed, but `npm run lint` failed[\s\S]*Not covered by the tests: src\/lonely\.js/);
+  assert.equal(said(await hook('stop', root)), '');
+});
+
+test('several processes that find the log full move it aside once', async t => {
+  const root = await project(t, shop);
+  const state = path.join(root, '.graphward/.hooks-state'), log = path.join(state, 'events.jsonl');
+  const code = `import { recordEvent } from ${JSON.stringify(new URL('../dist/hooks/activity.js', import.meta.url).href)};\nfor (let i = 0; i < 20; i++) await recordEvent(${JSON.stringify(root)}, { host: 'x', event: 'stop', decision: 'allow' });`;
+  await mkdir(state, { recursive: true });
+  for (let round = 0; round < 4; round++) {
+    await rm(`${log}.1`, { force: true });
+    await writeFile(log, `${JSON.stringify({ old: round, fill: 'x'.repeat(1_100_000) })}\n`);
+    await Promise.all([1, 2, 3, 4].map(() => promisify(execFile)(process.execPath, ['--input-type=module', '-e', code])));
+    assert.match((await readFile(`${log}.1`, 'utf8')).slice(0, 20), new RegExp(`"old":${round}`));
+    assert.equal((await readFile(log, 'utf8') + await readFile(`${log}.1`, 'utf8')).split('\n').filter(line => line.includes('"event":"stop"')).length, 80);
+  }
+});
+
 test('the event log holds no code, message or file name, and status words the reason', async t => {
   const lint = 'node -e "console.log(\'src/pay.js: const KEY = sk_live_51HxQ\'); process.exit(1)"';
   const root = await project(t, { ...shop, 'package.json': JSON.stringify({ name: 'demo', type: 'module', scripts: { test: 'node --test test/*.test.js', lint } }) }, { verifyCommands: ['npm run lint', 'npm test'] });
@@ -321,7 +442,7 @@ test('the event log holds no code, message or file name, and status words the re
   await put(second, { 'src/merger-acme.js': 'export const secret = 1;\n' });
   await hook('stop', second);
   for (const where of [root, second]) assert.doesNotMatch(await readFile(path.join(where, '.graphward/.hooks-state/events.jsonl'), 'utf8'), /sk_live|KEY|acme|npm run|price/);
-  assert.match(activityLines(await readActivity(second)).join('\n'), /1 not run[\s\S]*Tests mostly gave no result at the end of a turn\. Latest reason: no test reaches the changed files\./);
+  assert.match(activityLines(await readActivity(second)).join('\n'), /1 not run[\s\S]*Tests mostly gave no result at the end of a turn\. Latest reason: found no test that imports or starts the changed files\./);
 });
 
 test('activity: files not edits, one count per state, the latest reason, only its own format', async t => {

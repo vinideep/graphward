@@ -1345,7 +1345,9 @@ async function specReply(root: string, input: HookInput, text: string): Promise<
   }));
   // "Better output" is a reply; "Make the drift decision better" is a request of its own, if a vague one.
   const { requestIntent } = await import("../routing/catalog.js");
-  const reply = lane === "answer" || lane === "clarify" && requestIntent(text) !== "mutate";
+  // "Also add a total row", "First option, and let users pick the columns": said on to what was asked.
+  const goesOn = /^(?:and|also|but|so|plus|(?:the )?(?:first|second|third|last) (?:one|option|choice)|both|either|neither)\b/i.test(text);
+  const reply = lane === "answer" || lane === "clarify" && requestIntent(text) !== "mutate" || goesOn && (lane === "spec" || lane === "clarify");
   if (!reply && !picksOption) return undefined;
   await updateState(root, input, now => ({ ...now, specPending: undefined, specTurn: { ...turn, asked: true } }));
   const own = "If it is a separate request or a question, handle it on its own.";
@@ -1905,42 +1907,56 @@ export function stopRunSettings(config: HookConfig): { fullDepth: number; direct
 }
 
 /** What Stop would run for `candidates`: direct tests first, the whole selection when a file has none. */
-export async function stopPlan(root: string, candidates: string[], config: HookConfig): Promise<{ plan: import("../verify/index.js").AffectedRunPlan; depth: number; required: string[]; changed: string[] }> {
+export async function stopPlan(root: string, candidates: string[], config: HookConfig, changed?: string[]): Promise<StopPlan> {
   const verify = await import("../verify/index.js");
   const { fullDepth, directDepth, focus } = stopRunSettings(config);
   const required = config.verifyCommands.length > 0 ? config.verifyCommands : await verify.requiredCheckCommands(root);
-  const changed = await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
+  changed ??= await stopChanges(root, candidates);
+  const planAt = verify.affectedRunPlanner(root, required, changed);
   let depth = directDepth;
-  let plan = await verify.planAffectedRun(root, required, changed, depth, focus);
-  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await verify.planAffectedRun(root, required, changed, depth, focus); }
-  // One config file or untested file must not keep the other files' tests from running.
-  if (!plan.ok) plan = await verify.planAffectedRun(root, required, changed, depth, focus, [], true);
+  let plan = await planAt(depth, focus);
+  if (!plan.ok && depth < fullDepth) { depth = fullDepth; plan = await planAt(depth, focus); }
+  if (!plan.ok) {
+    // One config file or untested file must not keep the other files' tests from running. The direct
+    // tests come first here too, where looking further would leave the same files without a test.
+    const left = (tried: typeof plan) => tried.ok && tried.selection.uncovered ? JSON.stringify(Object.values(tried.selection.uncovered).flat().sort()) : undefined;
+    const full = await planAt(depth, focus, [], true), direct = directDepth < depth ? await planAt(directDepth, focus, [], true) : full;
+    if (left(direct) !== undefined && left(direct) === left(full)) { plan = direct; depth = directDepth; } else plan = full;
+  }
   return { plan, depth, required, changed };
+}
+type StopPlan = { plan: import("../verify/index.js").AffectedRunPlan; depth: number; required: string[]; changed: string[] };
+
+/** What Stop looks at: the source files to verify and every other file changed since HEAD. */
+async function stopChanges(root: string, candidates: string[]): Promise<string[]> {
+  const verify = await import("../verify/index.js");
+  return await verify.isGitWorkTree(root) ? (await verify.changedFiles(root)).filter(file => !isSourceFile(file) || candidates.includes(file)) : candidates;
+}
+
+/** The agent's own passing runs of this session that saw today's bytes, latest first. */
+async function runsOnTheseBytes(root: string, state: SessionState, candidates: string[]): Promise<import("../verify/observed-run.js").ObservedRun[]> {
+  if (!state.observedRuns?.length) return [];
+  const current = await (await import("../verify/index.js")).hashFiles(root, candidates);
+  return [...state.observedRuns].reverse().filter(run => candidates.every(file => run.hashes[file] === current[file]));
 }
 
 /**
  * What the agent's own passing runs this session, on today's bytes, are worth: whether one covers
  * everything Stop would run, and otherwise which of Stop's test files need not run again.
  */
-async function observedRunCovers(root: string, state: SessionState, candidates: string[], config: HookConfig): Promise<{ covers: boolean; passed: string[] }> {
-  const none = { covers: false, passed: [] };
-  const runs = [...(state.observedRuns ?? [])].reverse();
-  if (!runs.length) return none;
+async function observedRunCovers(root: string, fresh: import("../verify/observed-run.js").ObservedRun[], { plan, depth, required, changed }: StopPlan, config: HookConfig): Promise<{ covers: boolean; passed: string[] }> {
+  if (!fresh.length || !plan.ok) return { covers: false, passed: [] };
   const verify = await import("../verify/index.js");
-  const current = await verify.hashFiles(root, candidates);
-  const fresh = runs.filter(run => candidates.every(file => run.hashes[file] === current[file]));
-  if (!fresh.length) return none;
-  const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
-  if (!plan.ok) return none;
   const { commandCovers, testsAlreadyPassed } = await import("../verify/observed-run.js");
   // Where the plan leaves part of the change out, only the project's own whole test command says more
   // than the plan, and only when nothing at all changed since.
   const whole = plan.selection.uncovered ? await verify.hashFiles(root, [...new Set([...changed, ...fresh.flatMap(run => Object.keys(run.hashes))])]) : undefined;
+  const ownTests = Object.fromEntries(Object.keys(plan.selection.replacements ?? {}).map(test => [test, test]));
   const covers = whole
-    ? fresh.some(run => Object.entries(whole).every(([file, hash]) => run.hashes[file] === hash) && commandCovers(root, run.command, { commands: required, tests: [] }, required, verify.isLintCommand))
+    ? fresh.some(run => Object.entries(whole).every(([file, hash]) => run.hashes[file] === hash) && commandCovers(root, run.command, { commands: required, tests: [], replacements: ownTests }, required, verify.isLintCommand))
     : fresh.some(run => commandCovers(root, run.command, { commands: plan.commands, tests: plan.selection.tests, replacements: plan.selection.replacements }, required, verify.isLintCommand));
   if (covers && !whole && (depth < stopRunSettings(config).fullDepth || plan.selection.focusedFrom)) await startWiderRun(root, required, changed, stopRunSettings(config).fullDepth, plan.selection.tests).catch(() => {});
-  return { covers, passed: covers ? [] : [...new Set(fresh.flatMap(run => testsAlreadyPassed(root, run.command, plan.ok ? { commands: plan.commands, tests: plan.selection.tests } : { commands: [], tests: [] })))] };
+  return { covers, passed: covers ? [] : [...new Set(fresh.flatMap(run => testsAlreadyPassed(root, run.command, { commands: plan.commands, tests: plan.selection.tests })))] };
 }
 
 const EARLY_DISABLED = () => process.env.GRAPHWARD_NO_BACKGROUND_VERIFY === "1" || (!!process.env.NODE_TEST_CONTEXT && process.env.GRAPHWARD_BACKGROUND_VERIFY !== "1");
@@ -1981,9 +1997,9 @@ export async function runEarlyVerify(root: string, quietMs = EARLY_QUIET_MS): Pr
   const trivial = await (await import("../verify/trivial-change.js")).commentOnlyChanges(root, files);
   const candidates = files.filter(file => !trivial.has(file));
   if (!candidates.length || (await verify.coverageFor(root, candidates)).covered) return "covered";
+  if (await verify.currentPartialPass(root, await stopChanges(root, candidates))) return "covered";
   const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
   if (!plan.ok) return "unplanned";
-  if (plan.selection.uncovered && await verify.currentPartialPass(root, changed)) return "covered";
   const { budget, fullDepth, focus } = stopRunSettings(config);
   const { record } = await verify.runVerification(root, {
     commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
@@ -2067,6 +2083,7 @@ async function startWiderRun(root: string, required: string[], changed: string[]
   } catch { /* best effort: CI or gw verify still covers the wider tests */ }
 }
 
+const DOCUMENT = /\.(?:mdx?|rst|adoc|txt|png|jpe?g|gif|svg|webp|ico|pdf)$/i;
 const BACKGROUND_REPORTED = ".graphward/.hooks-state/background-reported";
 
 /**
@@ -2082,12 +2099,9 @@ async function unreportedBackgroundFailure(root: string, files: string[]): Promi
   let reported = "";
   try { reported = (await readFile(path.join(root, BACKGROUND_REPORTED), "utf8")).trim(); } catch { /* none yet */ }
   if (reported === record.createdAt) return undefined;
-  const bound = Object.keys(record.files);
-  const scope = files.length ? files.filter(file => bound.includes(file)) : bound;
-  if (!scope.length || (await verify.differingFiles(root, scope, Object.fromEntries(scope.map(file => {
-    const value = record.files[file];
-    return [file, typeof value === "string" ? value : value.hash];
-  })))).length) return undefined;
+  // A configuration file corrected since can be the whole fix; a document hardly ever is.
+  const changed = await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : files;
+  if (!(await verify.sameInputs(root, record, changed, file => !DOCUMENT.test(file)))) return undefined;
   try { await mkdir(path.dirname(path.join(root, BACKGROUND_REPORTED)), { recursive: true }); await writeFile(path.join(root, BACKGROUND_REPORTED), record.createdAt); } catch { /* repeat is harmless */ }
   const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
   const tail = (run?.outputTail ?? "").trim().split("\n").slice(-12).join("\n");
@@ -2102,18 +2116,20 @@ async function unreportedBackgroundFailure(root: string, files: string[]): Promi
 /** How the tests at the end of a turn came out. `gap` says what was not verified, however the message words it. */
 interface StopRun { kind: "pass" | "partial" | "fail" | "unavailable"; message: string; gap?: string; why?: HookFacts["why"]; missingRunner?: string }
 
-async function verifyAtStop(root: string, candidates: string[], config: HookConfig, agentPassed: string[] = []): Promise<StopRun> {
+/**
+ * The tests of this change at the end of a turn: the earlier result where a run would see the same
+ * again, otherwise a new run. `fresh` are the agent's own passing runs on these bytes; one after the
+ * earlier result says that what failed may be fixed by something Git does not see, such as an
+ * installed package.
+ */
+async function verifyAtStop(root: string, candidates: string[], config: HookConfig, fresh: import("../verify/observed-run.js").ObservedRun[] = []): Promise<StopRun> {
   const verify = await import("../verify/index.js");
-  // Direct tests first: they catch a broken module in seconds. A file only tested through another
-  // module has no direct test, so the whole selection runs at Stop as before.
-  const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
   const { fullDepth, budget, focus } = stopRunSettings(config);
-  if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.`, gap: plan.reason, why: /can affect every test/.test(plan.reason) ? "config-changed" : /mapped tests|needs tests/.test(plan.reason) ? "no-tests" : /test command/.test(plan.reason) ? "no-command" : "not-started" };
   const failure = (record: import("../verify/index.js").VerificationRecord, cached: boolean) => {
     const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
     const tail = (run?.outputTail ?? "").trim().split("\n").slice(-14).join("\n");
     return [
-      `GraphWard ran the affected tests for your change (${record.affectedSelection?.tests.length ?? plan.selection.tests.length} test file(s)) and they ${run?.timedOut ? "timed out" : "failed"}${cached ? " (unchanged since the last run, so not re-run)" : ""}:`,
+      `GraphWard ran the affected tests for your change (${record.affectedSelection?.tests.length ?? 0} test file(s)) and they ${run?.timedOut ? "timed out" : "failed"}${cached ? " (unchanged since the last run, so not re-run)" : ""}:`,
       run ? `\`${run.command.length > 160 ? `${run.command.slice(0, 157)}...` : run.command}\` exited ${run.exitCode}` : "",
       tail,
       "Fix the failure, then finish again: the Stop hook re-runs the affected tests itself. You do not need to run the test suite or `gw verify`.",
@@ -2132,7 +2148,8 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
     const failed = record.commands.filter(run => run.exitCode !== 0 || run.error);
     if (failed.length === 1 && verify.isLintCommand(failed[0].command) && record.commands.some(run => !verify.isLintCommand(run.command) && run.exitCode === 0)) {
       const tail = (failed[0].outputTail ?? "").trim().split("\n").slice(-6).join("\n");
-      return { message: `The affected tests passed, but \`${failed[0].command}\` failed. It checks the whole project, so this may predate your change:\n${tail}`, gap: failed[0].command, why: "lint-failed" };
+      const left = record.affectedSelection?.uncovered && verify.describeUncovered(record.affectedSelection.uncovered);
+      return { message: `The affected tests passed, but \`${failed[0].command}\` failed. It checks the whole project, so this may predate your change:\n${tail}${left ? `\nNot covered by the tests: ${left}.` : ""}`, gap: JSON.stringify([failed[0].command, left]), why: "lint-failed" };
     }
     return undefined;
   };
@@ -2142,23 +2159,32 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
     const passed = focusedFrom && focusedFrom > count ? `${count} of ${focusedFrom} affected test files passed, the ones closest to the change.` : `${count} affected test file${count === 1 ? "" : "s"} passed.`;
     return { kind: "partial", message: `${passed} Not covered by them: ${verify.describeUncovered(uncovered!)}.`, gap: JSON.stringify(uncovered) };
   };
-  if (plan.selection.uncovered) {
-    const earlier = await verify.currentPartialPass(root, changed);
-    if (earlier) return partial(earlier);
-  }
-  // Stopping again without changing anything must not pay for the same failing run twice.
-  const last = (await verify.readRecords(root))[0];
+  // Before planning, which reads the whole graph: turns that change nothing should cost nothing.
+  const inputs = await stopChanges(root, candidates);
+  // Stopping again without changing anything must not pay for the same failing run twice. A
+  // background failure is reported on its own, once.
+  const last = (await verify.readRecords(root)).find(record => record.origin !== "background");
+  const reuse = !fresh.some(run => run.at > (last?.createdAt ?? ""));
+  const earlier = reuse ? await verify.currentPartialPass(root, inputs) : undefined;
+  if (earlier) return partial(earlier);
   // A program that was missing may be there now, and changed checks may give another answer.
-  if (last?.verdict === "fail" && last.mode === "impact" && last.affectedSelection && !absent(last) && !last.changedDuringChecks?.length && await verify.sameInputs(root, last, changed)) {
+  if (reuse && last?.verdict === "fail" && last.mode === "impact" && last.affectedSelection && !absent(last) && !last.changedDuringChecks?.length && await verify.sameInputs(root, last, inputs)) {
     const reason = inconclusive(last);
     return reason ? { ...reason, kind: "unavailable", message: `${reason.message} (Unchanged since that run, so not re-run.)` } : { kind: "fail", message: failure(last, true) };
   }
+  // Direct tests first: they catch a broken module in seconds. A file only tested through another
+  // module has no direct test, so the whole selection runs at Stop as before.
+  const planned = await stopPlan(root, candidates, config, inputs), { plan, depth, required, changed } = planned;
+  if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.`, gap: plan.reason, why: /can affect every test/.test(plan.reason) ? "config-changed" : /mapped tests|needs tests/.test(plan.reason) ? "no-tests" : /test command/.test(plan.reason) ? "no-command" : "not-started" };
+  // The agent already ran these tests on these bytes and the host saw them pass.
+  const own = await observedRunCovers(root, fresh, planned, config).catch(() => ({ covers: false, passed: [] as string[] }));
+  if (own.covers) return { kind: "pass", message: "" };
   let record: import("../verify/index.js").VerificationRecord;
   try {
     ({ record } = await verify.runVerification(root, {
       commands: config.verifyCommands.length > 0 ? config.verifyCommands : undefined,
       affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
-      timeoutMs: budget, budgetMs: budget, affectedDepth: depth, affectedFocus: focus, affectedSkip: agentPassed, affectedPartial: !!plan.selection.uncovered,
+      timeoutMs: budget, budgetMs: budget, affectedDepth: depth, affectedFocus: focus, affectedSkip: own.passed, affectedPartial: !!plan.selection.uncovered,
     }));
   } catch (error) {
     return { kind: "unavailable", message: `GraphWard could not run the affected tests itself (${error instanceof Error ? error.message : String(error)}).`, gap: "error", why: "not-started" };
@@ -2260,7 +2286,11 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   // never evidence: no record is written and the next turn's Stop blocks again.
   // Configuration files count: correcting only tsconfig.json can be the whole fix.
   const stateKey = async () => digest(JSON.stringify([await verify.hashFiles(root, inGit ? await changedFiles(root) : candidates), (await verify.readRecords(root))[0]?.createdAt ?? null]));
-  if (input.stop_hook_active && state.stopBlock && state.stopBlock === await stateKey()) {
+  // A test run of the agent's own that passed since is something new: what failed may be fixed by a
+  // package it installed or a service it started.
+  const ownRuns = await runsOnTheseBytes(root, state, candidates).catch(() => []);
+  const lastRun = ownRuns.length ? (await verify.readRecords(root))[0]?.createdAt ?? "" : "";
+  if (input.stop_hook_active && state.stopBlock && !ownRuns.some(run => run.at > lastRun) && state.stopBlock === await stateKey()) {
     return notice(`GraphWard: NOT VERIFIED. This turn ended with ${candidates.length} changed source file(s) that have no passing verification (${coverage.uncovered.slice(0, 3).join(", ") || candidates.slice(0, 3).join(", ")}${Math.max(coverage.uncovered.length, 0) > 3 ? ", …" : ""}). Run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\` before relying on this change.`);
   }
   const blockOnce = async (message: string) => {
@@ -2272,10 +2302,7 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   // On Antigravity this matters most: it moves a long `gw verify` to the background and the agent
   // polls it on every turn.
   if (verifiesAtStop(config, root, host)) {
-    // The agent already ran these tests on these bytes and the host saw them pass.
-    const own = await observedRunCovers(root, state, candidates, config).catch(() => ({ covers: false, passed: [] as string[] }));
-    if (own.covers) { ended("pass"); return ALLOW; }
-    const auto = await verifyAtStop(root, candidates, config, own.passed);
+    const auto = await verifyAtStop(root, candidates, config, ownRuns);
     // Tests that ran out of time or passed before a lint error did run.
     ended(auto.kind !== "unavailable" ? auto.kind : auto.why === "lint-failed" ? "partial" : auto.why === "timed-out" ? "timed-out" : "not-run", auto.why);
     if (auto.kind === "pass") return ALLOW;

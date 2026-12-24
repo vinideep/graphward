@@ -8,11 +8,16 @@ import path from "node:path";
 export type Surface = "command" | "service" | "screen" | "library";
 
 /** Words that can only be about a command-line tool. */
-const COMMAND = /\b(?:subcommands?|cli|command[- ]line|stdout|stderr|exit (?:codes?|status(?:es)?))\b|`[a-z][\w-]*(?: [\w-]+){1,3}` (?:command|prints|exits)\b|(?:^|[\s`(])--[a-z][\w-]+[`)]* (?:flag|option|switch|argument)\b|\b(?:flag|option|switch|argument) `?--[a-z]/i;
+const COMMAND = /\b(?:(?:management|artisan|console) commands?|(?:npm|pnpm|yarn|package) scripts?|rake tasks?|subcommands?|cli|command[- ]line|stdout|stderr|exit (?:codes?|status(?:es)?))\b|`[a-z][\w-]*(?: [\w-]+){1,3}` (?:command|prints|exits)\b|(?:^|[\s`(])--[a-z][\w-]+[`)]* (?:flag|option|switch|argument)\b|\b(?:flag|option|switch|argument) `?--[a-z]/i;
 /** `--json`. In a web project it can be a CSS variable. */
 const OPTION = /(?:^|[\s`(])--[a-z][\w-]+/i;
 /** Also said of voice commands, Command+K, "flag this order", or any words in backticks: the project decides. */
 const MAYBE_COMMAND = /(?<!\b(?:voice|slash|chat|bot|menu|keyboard|editor|sql) )\bcommands?\b(?!\s*(?:\+|-\w\b|palette|pattern|bus|handler|queue|key))|\bterminal\b|\b(?:an?|the|this|that|new|optional|extra|boolean|no|with)(?: (?!feature|red|country|national)[\w`-]+)? flags?\b|`[a-z][\w-]*(?: [a-z][\w-]*){1,3}`/i;
+
+/** "Add a command to clean old orders" asks for one in a web project too. */
+const ADDS_COMMAND = /\b(?:add|create|write|implement|build|provide|introduce|need|want)\s+(?:an?|another|one)\s+(?:new\s+)?(?!(?:voice|slash|chat|bot|menu|keyboard|editor|sql)\s)(?:`[^`]+`\s+|[\w-]+\s+)?command\s+(?:to|that|which|for)\b/i;
+/** "Add an API that returns…", "add an API route for…". Reading from an API, or showing its status, asks for something else. */
+const ADDS_API = /\b(?:add|create|build|expose|provide|write|implement|introduce|need|want)\s+(?:(?:an?|another|some|the)\s+)?(?:new\s+)?(?:[\w-]+\s+)?apis?(?:\s+(?:routes?|handlers?|methods?))?\b(?=\s*(?:$|[.,:;(]|(?:to|that|which|for|so|where|with|returning|and)\b))/i;
 
 const SERVICE = /\b(?:endpoints?|graphql|webhooks?|status codes?|rest(?:ful)? (?:api|interface|service))\b/i;
 const SERVICE_EXACT = /\bREST(?:ful)?\b|\b(?:GET|POST|PUT|PATCH|DELETE)\s+`?\//;
@@ -67,7 +72,9 @@ export async function requestSurface(root: string, request: string, files: strin
 
   if (OPTION.test(request) && !screens) return "command";
   // "An endpoint for the dashboard", "a page that lists webhooks": what is named first is asked for.
-  const named = [SERVICE, SERVICE_EXACT].map(pattern => request.search(pattern)).filter(index => index >= 0), shown = commandOnly ? -1 : request.search(SCREEN);
+  const named = [SERVICE, SERVICE_EXACT, ADDS_API].map(pattern => request.search(pattern)).filter(index => index >= 0), shown = commandOnly ? -1 : request.search(SCREEN);
+  const command = project.command || service || !screens ? request.search(ADDS_COMMAND) : -1;
+  if (command >= 0 && [...named, shown].every(index => index < 0 || command < index)) return "command";
   if (named.length && (shown < 0 || Math.min(...named) < shown)) return "service";
   if (shown >= 0) return "screen";
   if (commandOnly) return "command";

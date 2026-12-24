@@ -405,20 +405,24 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
  * GraphWard build, every file it recorded unchanged (one put back since then is a change too), and
  * `files`, today's changed files, all among them.
  */
-export async function sameInputs(root: string, record: VerificationRecord, files: string[]): Promise<boolean> {
+export async function sameInputs(root: string, record: VerificationRecord, files: string[], matters: (file: string) => boolean = () => true): Promise<boolean> {
   if (record.schemaVersion !== RECEIPT_SCHEMA_VERSION || record.projectRoot !== await realpath(root) || record.head !== ((await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null)
     || record.checkSpecificationHash !== await checkSpecificationHash(root) || record.runtimeGeneration !== resolveRuntimeInvocation().generation) return false;
   const hashes = Object.fromEntries(Object.entries(record.files).map(([file, value]) => [file, typeof value === "string" ? value : value.hash]));
-  return !(await differingFiles(root, [...new Set([...files, ...Object.keys(hashes)])], hashes)).length;
+  return !(await differingFiles(root, [...new Set([...files, ...Object.keys(hashes)])].filter(matters), hashes)).length;
 }
 
 /**
- * The latest run, when it passed for part of the change (`affectedSelection.uncovered`) and would see
- * the same again. It vouches for nothing; it only saves running it again.
+ * The latest run (background runs that failed aside), when it passed for part of the change
+ * (`affectedSelection.uncovered`) and would see the same again. It vouches for nothing; it only saves running it again.
  */
 export async function currentPartialPass(root: string, files: string[]): Promise<VerificationRecord | undefined> {
-  const record = (await readRecords(root))[0];
-  return record?.verdict === "pass" && record.affectedSelection?.uncovered && await sameInputs(root, record, files) ? record : undefined;
+  for (const record of await readRecords(root)) {
+    if (record.verdict === "pass" && record.affectedSelection?.uncovered && await sameInputs(root, record, files)) return record;
+    // A wider background run that failed is reported on its own; the direct tests still passed.
+    if (record.origin !== "background") return undefined;
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -635,14 +639,14 @@ export async function withinNonGitScope(root: string, files: string[]): Promise<
   return files.filter((file) => universe.has(file));
 }
 
-/** Changed files the affected tests cannot vouch for: `global` ones can affect every test, `untested` ones no test reaches. */
+/** Changed files the affected tests cannot vouch for: `global` ones can affect every test, `untested` ones no test imports or starts. */
 export interface UncoveredChange { global: string[]; untested: string[]; /** Tests reach these only through more imports than the selection follows. */ distant?: string[]; deleted?: string[] }
 
-/** What a partial run says nothing about, for a person: "src/a.js (no test reaches it); package.json (can affect every test)". */
+/** What a partial run says nothing about, for a person: "src/a.js (found no test that imports or starts it); package.json (can affect every test)". */
 export function describeUncovered(uncovered: UncoveredChange): string {
   const part = (files: string[] | undefined, why: (one: boolean) => string) => files?.length ? `${files.slice(0, 4).join(", ")}${files.length > 4 ? ` (+${files.length - 4} more)` : ""} (${why(files.length === 1)})` : "";
   return [
-    part(uncovered.untested, one => `no test reaches ${one ? "it" : "them"}`),
+    part(uncovered.untested, one => `found no test that imports or starts ${one ? "it" : "them"}`),
     part(uncovered.distant, one => `only tests several imports away reach ${one ? "it" : "them"}`),
     part(uncovered.deleted, () => "deleted"),
     part(uncovered.global, () => "can affect every test"),
@@ -758,34 +762,73 @@ async function sortUncovered(root: string, selection: { global: string[]; unmapp
 }
 
 export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number, focus = false, skip: string[] = [], partial = false): Promise<AffectedRunPlan> {
+  return affectedRunPlanner(root, commands, changed)(depth, focus, skip, partial);
+}
+
+type LoadedPlan = { graph: import("../graph/schema.js").DependencyGraph; excluded: Set<string>; fullDepth: number; rebuilt: boolean; started: Map<string, string[]> };
+
+/**
+ * Plans for one change at several depths. They share the graph, which is rebuilt at most once: in a
+ * large project that takes a second, and Stop used to pay for it with every plan it tried.
+ */
+export function affectedRunPlanner(root: string, commands: string[], changed: string[]): (depth?: number, focus?: boolean, skip?: string[], partial?: boolean) => Promise<AffectedRunPlan> {
+  let loaded: Promise<LoadedPlan> | undefined;
+  return (depth, focus = false, skip = [], partial = false) => planWith(root, commands, changed, () => loaded ??= loadPlan(root, changed), depth, focus, skip, partial);
+}
+
+const GRAPH_FILE = ".graphward/graph/dependency-graph.json";
+
+async function loadPlan(root: string, changed: string[]): Promise<LoadedPlan> {
+  const { loadGwConfig } = await import("../config/index.js");
+  const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
+  // Files the project's own policy (.gwignore, generated paths) keeps out of GraphWard are
+  // never graph-mapped; they are reported instead of forcing the whole suite.
+  const { ProjectFilePolicy } = await import("../project-files/index.js");
+  const policy = await ProjectFilePolicy.load(root);
+  const excluded = new Set<string>();
+  for (const file of changed) { try { const decision = await policy.explainExisting(file); if (decision && !decision.included) excluded.add(file); } catch { /* deleted or unreadable: stays mappable */ } }
+  return { graph: JSON.parse(await readFile(path.join(root, GRAPH_FILE), "utf8")), excluded, fullDepth: typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2, rebuilt: false, started: new Map() };
+}
+
+async function planWith(root: string, commands: string[], changed: string[], load: () => Promise<LoadedPlan>, depth: number | undefined, focus: boolean, skip: string[], partial: boolean): Promise<AffectedRunPlan> {
   try {
-    const { loadGwConfig } = await import("../config/index.js");
-    const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
-    const graphPath = path.join(root, ".graphward/graph/dependency-graph.json");
-    let graph = JSON.parse(await readFile(graphPath, "utf8"));
-    const { selectAffectedTests } = await import("./impact.js");
-    // Files the project's own policy (.gwignore, generated paths) keeps out of GraphWard are
-    // never graph-mapped; they are reported instead of forcing the whole suite.
-    const { ProjectFilePolicy } = await import("../project-files/index.js");
-    const policy = await ProjectFilePolicy.load(root);
-    const excludedByPolicy = new Set<string>();
-    for (const file of changed) { try { const decision = await policy.explainExisting(file); if (decision && !decision.included) excludedByPolicy.add(file); } catch { /* deleted or unreadable: stays mappable */ } }
-    const fullDepth = typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2;
-    const select = (maxDepth = depth ?? fullDepth) => selectAffectedTests(changed, graph, { maxDepth, isExcluded: file => excludedByPolicy.has(file) });
+    const plan = await load();
+    const { selectAffectedTests, testsStarting } = await import("./impact.js");
+    const select = (maxDepth = depth ?? plan.fullDepth) => {
+      const found = selectAffectedTests(changed, plan.graph, { maxDepth, isExcluded: file => plan.excluded.has(file) });
+      // A command-line tool is tested by starting it, which no import shows.
+      for (const file of found.unmapped) if (plan.started.get(file)?.length) found.perFile[file] = plan.started.get(file)!;
+      return { ...found, unmapped: found.unmapped.filter(file => !found.perFile[file]), tests: [...new Set([...found.tests, ...Object.values(found.perFile).flat()])].sort() };
+    };
+    const absent = async (tests: string[]) => { const out: string[] = []; for (const test of tests) if (!(await hashFile(root, test))) out.push(test); return out; };
     let selection = select();
     // A graph written by another GraphWard build (an older runtime, or a project's own tests
     // regenerating it) can lack test->source edges. Rebuild once with this runtime before
     // concluding a change is unmapped and paying for the full suite. A graph that predates Python
-    // import resolution would silently select too few tests, so it is never used as it is.
+    // import resolution would silently select too few tests, so it is never used as it is. A test
+    // file that was renamed is found under its new name.
     const { buildGraph, graphNeedsRebuild } = await import("../graph/index.js");
     // A file whose tests are only further away than `depth` is not a gap in the graph.
     // A partial plan follows a complete one that failed, so the graph was rebuilt a moment ago.
-    if (!partial && (selection.unmapped.length && (selection.maxDepth >= fullDepth || select(fullDepth).unmapped.length)) || graphNeedsRebuild(graph)) {
+    const incomplete = () => !partial && selection.unmapped.length > 0 && (selection.maxDepth >= plan.fullDepth || select(plan.fullDepth).unmapped.length > 0);
+    if (!plan.rebuilt && (incomplete() || graphNeedsRebuild(plan.graph) || (await absent(selection.tests)).length)) {
+      plan.rebuilt = true;
       await buildGraph(root, { write: true });
-      graph = JSON.parse(await readFile(graphPath, "utf8"));
+      plan.graph = JSON.parse(await readFile(path.join(root, GRAPH_FILE), "utf8"));
       selection = select();
     }
-    const uncovered: UncoveredChange | undefined = partial && selection.tests.length && (selection.global.length || selection.unmapped.length) ? await sortUncovered(root, selection, files => selectAffectedTests(files, graph, { maxDepth: 1000 }).unmapped) : undefined;
+    const unknown = selection.unmapped.filter(file => !plan.started.has(file));
+    if (unknown.length) {
+      for (const [file, tests] of await testsStarting(root, unknown, plan.graph)) plan.started.set(file, tests);
+      selection = select();
+    }
+    // A deleted test file has nothing left to run.
+    const gone = await absent(selection.tests);
+    if (gone.length) {
+      const perFile = Object.fromEntries(Object.entries(selection.perFile).map(([file, tests]) => [file, tests.filter(test => !gone.includes(test))] as const).filter(([, tests]) => tests.length));
+      selection = { ...selection, tests: selection.tests.filter(test => !gone.includes(test)), perFile };
+    }
+    const uncovered: UncoveredChange | undefined = partial && selection.tests.length && (selection.global.length || selection.unmapped.length) ? await sortUncovered(root, selection, files => selectAffectedTests(files, plan.graph, { maxDepth: 1000 }).unmapped) : undefined;
     if (!uncovered && selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
     if (!uncovered && selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
     if (!selection.tests.length) throw new Error("no changed source file needs tests");
@@ -793,7 +836,7 @@ export async function planAffectedRun(root: string, commands: string[], changed:
     const { FOCUS_ABOVE, focusTests } = await import("./focus.js");
     if (focus && selection.tests.length > FOCUS_ABOVE) {
       // The nearest tests of each file: a deeper selection is used when some other file has none.
-      const nearest = selection.maxDepth > 1 ? selectAffectedTests(changed, graph, { maxDepth: 1 }).perFile : {};
+      const nearest = selection.maxDepth > 1 ? selectAffectedTests(changed, plan.graph, { maxDepth: 1 }).perFile : {};
       const tests = await focusTests(root, Object.fromEntries(Object.entries(selection.perFile).map(([file, reached]) => [file, nearest[file]?.some(test => test !== file) ? nearest[file] : reached])), changed);
       if (tests.length < selection.tests.length) {
         focusedFrom = selection.tests.length;

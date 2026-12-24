@@ -4,7 +4,7 @@
  * running for weeks because nothing showed them: edits nobody saw, tests that never ran, edits held
  * back by a gate that was meant to be gone, and notes on messages no person had written.
  */
-import { appendFile, mkdir, readFile, rename, stat } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const STATE = ".graphward/.hooks-state";
@@ -40,7 +40,7 @@ export interface HookFacts {
 }
 
 const REASONS = {
-  "no-tests": "no test reaches the changed files",
+  "no-tests": "found no test that imports or starts the changed files",
   "config-changed": "a changed build or test configuration file can affect every test",
   "no-command": "GraphWard knows no command that runs single test files here (`affectedTestCommand` under `hooks`)",
   "timed-out": "they did not finish in the time allowed (`stopVerifyTimeoutMs` under `hooks`)",
@@ -54,6 +54,19 @@ const REASONS = {
 const FORMAT = 2;
 interface HookEventLine extends HookFacts { v?: number; recordedAt: string; host: string; sessionId?: string; event: string; tool?: string; decision: string; processId?: number; parentProcessId?: number }
 
+/** Moves the full log aside, one process at a time: a second one would move the new, short log over it. */
+async function rotate(file: string): Promise<void> {
+  const lock = `${file}.lock`;
+  try { await writeFile(lock, String(process.pid), { flag: "wx" }); }
+  catch {
+    // Left behind by a process that was stopped: the next call can rotate.
+    if (Date.now() - (await stat(lock)).mtimeMs > 10_000) await rm(lock, { force: true });
+    return;
+  }
+  try { if ((await stat(file)).size > EVENT_LOG_MAX_BYTES) await rename(file, `${file}.1`); }
+  finally { await rm(lock, { force: true }); }
+}
+
 const writes = new Map<string, Promise<void>>();
 /** One line per hook call; the current log plus one rotated generation is kept. Calls in this process take turns. */
 export async function recordEvent(root: string, line: Omit<HookEventLine, "recordedAt" | "v">): Promise<void> {
@@ -61,14 +74,7 @@ export async function recordEvent(root: string, line: Omit<HookEventLine, "recor
   const text = JSON.stringify({ v: FORMAT, recordedAt: new Date().toISOString(), ...line }) + "\n";
   const turn = (writes.get(file) ?? Promise.resolve()).then(async () => {
     await mkdir(directory, { recursive: true });
-    try {
-      const full = await stat(file);
-      if (full.size > EVENT_LOG_MAX_BYTES) {
-        // Another process may have moved it meanwhile; moving the new, short log too would drop the old one.
-        const now = await stat(file);
-        if (now.ino === full.ino && now.size >= full.size) await rename(file, `${file}.1`);
-      }
-    } catch { /* absent or raced */ }
+    try { if ((await stat(file)).size > EVENT_LOG_MAX_BYTES) await rotate(file); } catch { /* no log yet */ }
     await appendFile(file, text);
   });
   const settled = turn.catch(() => {});
