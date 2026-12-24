@@ -28,9 +28,10 @@ async function clones(t) {
   await writeFile(path.join(sender, '.gitignore'), '.graphward/\n');
   await writeFile(path.join(sender, 'src/a.js'), 'export const a = 1;\n');
   await writeFile(path.join(sender, 'src/old.js'), 'export const old = 1;\n');
-  git(sender, 'init', '-q', '-b', 'work'); git(sender, 'add', '-A'); git(sender, 'commit', '-qm', 'base');
+  // Git for Windows changes line endings by default; these tests compare bytes.
+  git(sender, 'init', '-q', '-b', 'work'); git(sender, 'config', 'core.autocrlf', 'false'); git(sender, 'add', '-A'); git(sender, 'commit', '-qm', 'base');
   const receiver = path.join(base, 'receiver');
-  const clone = () => git(base, 'clone', '-q', sender, receiver);
+  const clone = (autocrlf = 'false') => git(base, 'clone', '-q', '-c', `core.autocrlf=${autocrlf}`, sender, receiver);
   return { base, sender, receiver, clone, packet: path.join(base, 'work.json') };
 }
 
@@ -74,7 +75,7 @@ test('uncommitted work reaches a fresh clone byte for byte, with its checks', as
   assert.deepEqual(loaded.applied, files);
   for (const file of files.filter(item => item !== 'src/old.js')) assert.deepEqual(await readFile(path.join(receiver, file)), await readFile(path.join(sender, file)), file);
   await assert.rejects(stat(path.join(receiver, 'src/old.js')), 'a deletion travels too');
-  assert.ok((await stat(path.join(receiver, 'run.sh'))).mode & 0o100, 'the executable bit travels');
+  if (process.platform !== 'win32') assert.ok((await stat(path.join(receiver, 'run.sh'))).mode & 0o100, 'the executable bit travels');
   assert.equal(loaded.checks[0].status, 'recorded');
 
   // Committing exactly these changes keeps the check; any other change ends it.
@@ -194,6 +195,19 @@ test('the next agent session starts from a loaded handoff until its work is comm
   assert.match(markdown, /Where does the count go\? → stderr/);
   assert.ok(!markdown.includes('Make the report print') && !markdown.includes('diff --git'));
   assert.equal((await createPortableHandoff(sender, { withoutRequest: true })).request, undefined);
+});
+
+test('a check still counts in a clone that writes other line endings', async t => {
+  const { sender, receiver, clone, packet } = await clones(t);
+  clone('true');
+  await writeFile(path.join(sender, 'src/a.js'), 'export const a = 2;\n');
+  await recordCheck(sender, ['src/a.js']);
+  await writePortableHandoff(sender, await createPortableHandoff(sender), packet);
+  const loaded = await loadPortableHandoff(receiver, packet);
+  assert.equal(await readFile(path.join(receiver, 'src/a.js'), 'utf8'), 'export const a = 2;\r\n');
+  assert.equal(loaded.checks[0].status, 'recorded');
+  await writeFile(path.join(receiver, 'src/a.js'), 'export const a = 3;\r\n');
+  assert.equal((await checkStatuses(receiver, loaded.handoff.checks))[0].status, 'stale');
 });
 
 test('the command line writes, shows and loads a packet', async t => {

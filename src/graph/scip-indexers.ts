@@ -16,6 +16,7 @@ import { access, mkdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { runProcess } from "../process/index.js";
 import { hostEnv } from "../process/host-env.js";
+import { quoteFileArguments } from "../runtime/invocation.js";
 
 interface Indexer {
   tool: string;
@@ -65,7 +66,11 @@ export async function runScipIndexers(root: string, files: string[], options: { 
     // Written beside the target and renamed, so a half-written index is never read.
     const partial = `${output}.partial`;
     await rm(partial, { force: true });
-    const result = await runProcess({ command: executable, args: indexer.args(partial), cwd: root, env, timeoutMs: options.timeoutMs ?? 180_000, maxBuffer: 16 * 1024 * 1024 })
+    // npm installs these tools as .cmd files, which only cmd.exe can start.
+    const start = /\.cmd$/i.test(executable)
+      ? { command: env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${quoteFileArguments([executable, ...indexer.args(partial)], "win32")}"`], windowsVerbatimArguments: true }
+      : { command: executable, args: indexer.args(partial) };
+    const result = await runProcess({ ...start, cwd: root, env, timeoutMs: options.timeoutMs ?? 180_000, maxBuffer: 16 * 1024 * 1024 })
       .catch(error => ({ exitCode: 1, stdout: "", stderr: String(error), timedOut: false }));
     // Some versions ignore --output and write index.scip in the working directory.
     const fallback = path.join(root, "index.scip");

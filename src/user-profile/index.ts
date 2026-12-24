@@ -373,7 +373,7 @@ export async function runUserProfile(root: string): Promise<{ profile: UserProfi
   await mkdir(userDir, { recursive: true });
   await writeFile(profilePath, renderProfile(profile), "utf8");
 
-  return { profile, profilePath: path.relative(root, profilePath), isCI: false };
+  return { profile, profilePath: path.relative(root, profilePath).replace(/\\/g, "/"), isCI: false };
 }
 
 function buildEmptyProfile(identity: UserIdentity): UserProfile {
@@ -441,7 +441,7 @@ export async function loadUserProfile(root: string): Promise<{ path: string; con
   const profilePath = path.join(root, ".graphward", "memory", "users", identity.slug, "user-intelligence.md");
   try {
     const content = await readFile(profilePath, "utf8");
-    return { path: path.relative(root, profilePath), content };
+    return { path: path.relative(root, profilePath).replace(/\\/g, "/"), content };
   } catch {
     return null;
   }

@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Category, RouteEntry, RuleFinding, Severity } from "./rules.js";
+import { lockIsHeld } from "../manifest/lock.js";
 
 /**
  * The findings log: `.graphward/findings/findings.json`, committed with the code so the whole team
@@ -99,7 +100,7 @@ async function withStore<T>(root: string, change: (store: Store) => T | Promise<
       await mkdir(lock);
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (!lockIsHeld(error)) throw error;
       const held = await stat(lock).catch(() => undefined);
       if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS) { await rm(lock, { recursive: true, force: true }); continue; }
       if (Date.now() > deadline) throw new Error(`The findings log is locked by another writer (${lock}); try again.`);
@@ -112,7 +113,7 @@ async function withStore<T>(root: string, change: (store: Store) => T | Promise<
     await save(root, store);
     return result;
   } finally {
-    await rm(lock, { recursive: true, force: true });
+    await rm(lock, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
   }
 }
 

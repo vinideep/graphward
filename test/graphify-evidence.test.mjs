@@ -13,7 +13,7 @@ const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 async function writeFile(location, content, ...options) {
   await rawWriteFile(location, content, ...options);
-  if (location.endsWith('/graphify/graph.json')) {
+  if (location.replaceAll('\\', '/').endsWith('/graphify/graph.json')) {
     const receipt = path.join(path.dirname(location), 'run.json');
     const manifest = JSON.parse(await readFile(receipt, 'utf8'));
     manifest.graphHash = digest(content);

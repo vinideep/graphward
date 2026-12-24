@@ -73,7 +73,7 @@ test('an affected run executes only the selected tests and satisfies the Stop co
   assert.equal(record.mode, 'impact');
   assert.deepEqual(record.affectedSelection.tests, ['test/a.test.mjs', 'test/hub.test.mjs']);
   assert.equal(record.requiredChecksSatisfied, true);
-  assert.match(record.commands[0].command, /^node --test 'test\/a\.test\.mjs' 'test\/hub\.test\.mjs'$/);
+  assert.match(record.commands[0].command, /^node --test (['"])test\/a\.test\.mjs\1 (['"])test\/hub\.test\.mjs\2$/);
   assert.equal((await coverageFor(root, ['src/a.js'])).covered, true);
 });
 

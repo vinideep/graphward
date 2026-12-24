@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { clineSetupStep } from "../adapters/cline-setup.js";
 import { install, update } from "../installer/index.js";
 import { buildGraph } from "../graph/index.js";
 import { generateBrief } from "../brief/index.js";
@@ -214,11 +215,10 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
 // Registration hint shown after setup so the user can wire the MCP server.
 export function mcpRegistrationHint(root: string, ides: IdeId[]): string {
   const lines = ["", "Next steps:"];
-  if (ides.includes("claude-code")) {
-    lines.push(`  • Register the MCP server:  claude mcp add graphward -- gw-mcp ${root}`);
-  } else {
-    lines.push(`  • Start the MCP server for your IDE:  gw-mcp ${root}`);
-  }
+  if (ides.includes("claude-code")) lines.push(`  • Register the MCP server:  claude mcp add graphward -- gw-mcp ${root}`);
+  // Every other host gets the connection from a project file the installer wrote.
+  if (ides.includes("cline")) lines.push(...clineSetupStep(root).map((line, index) => index ? `      ${line}` : `  • ${line}`));
+  if (ides.includes("generic")) lines.push(`  • Connect the MCP server in your agent:  gw-mcp ${root}`);
   lines.push("  • In your IDE, run: /initialize-graphward");
   if (ides.includes("claude-code")) {
     lines.push("  • Claude Code: restart it so it loads the new .claude/ commands, accept the folder-trust prompt (required for hooks and MCP approval), then type /graphward.");

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { execFile } from 'node:child_process';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -103,7 +102,7 @@ test('full check reports intentional source differences while selected-path chec
   await assert.rejects(checkBaseline({ root: f.root, baseline: f.output, paths: ['unknown.txt'] }), /not captured/);
 });
 
-test('checks detect mode-only changes independently of source content', async t => {
+test('checks detect mode-only changes independently of source content', { skip: process.platform === 'win32' && 'Windows has no executable mode' }, async t => {
   const f = await fixture(t);
   await captureBaseline(f);
   await chmod(path.join(f.root, 'src/staged.txt'), 0o755);
@@ -230,18 +229,12 @@ test('a one-source-file budget roundtrips with fixed missing policy inputs', asy
 
 test('capture detects concurrent source writers rather than certifying mixed bytes', async t => {
   const f = await fixture(t);
-  await writeFile(path.join(f.root, 'src/racing.bin'), Buffer.alloc(1024 * 1024, 1));
-  const writer = spawn(process.execPath, ['-e', `
-    const fs = require('node:fs');
-    const target = process.argv[1];
-    const bytes = Buffer.alloc(1024 * 1024);
-    process.stdout.write('ready\\n');
-    for (let i = 0; i < 10000; i++) { bytes.fill(i % 251); fs.writeFileSync(target, bytes); }
-  `, path.join(f.root, 'src/racing.bin')], { stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => writer.kill());
-  await once(writer.stdout, 'data');
-  await assert.rejects(captureBaseline(f), /changed during capture|state changed during capture/);
-  writer.kill();
+  const racing = path.join(f.root, 'src/racing.bin');
+  await writeFile(racing, Buffer.alloc(1024, 1));
+  // The write lands between the two readings. A second process writing in a loop did not always hit
+  // that moment: on a busy machine it could stand still for the whole capture.
+  await assert.rejects(captureBaseline({ ...f, duringCapture: () => writeFile(racing, Buffer.alloc(1024, 2)) }), /state changed during capture/);
+  await assert.rejects(lstat(f.output), /ENOENT/);
 });
 
 test('CLI emits a reusable digest and exits nonzero when a later comparison differs', async t => {

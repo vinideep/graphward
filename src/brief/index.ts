@@ -98,7 +98,7 @@ export async function generateBrief(root: string, inMemory?: DependencyGraph): P
     const map = await renderModuleMap(root, graph, graphHash ? `<!-- graphward:derived-from .graphward/graph/dependency-graph.json=${graphHash} -->` : "");
     await writeFile(path.join(root, MODULE_MAP_DOCUMENT), map, "utf8");
   }
-  return { path: path.relative(root, outPath), markdown };
+  return { path: path.relative(root, outPath).replace(/\\/g, "/"), markdown };
 }
 
 export async function readBrief(root: string): Promise<string | null> {

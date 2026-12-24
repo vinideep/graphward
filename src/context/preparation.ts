@@ -39,7 +39,7 @@ async function startBackgroundGraphBuild(root: string): Promise<string> {
   try {
     const { spawn } = await import("node:child_process");
     const invocation = resolveRuntimeInvocation();
-    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: root, detached: true, stdio: "ignore", env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: root, detached: true, windowsHide: true, stdio: "ignore", env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
     if (!child.pid) return `${GRAPH_DEFERRED_NOTE} could not start; the current graph is used.`;
     child.unref();
     await mkdir(path.dirname(marker), { recursive: true });

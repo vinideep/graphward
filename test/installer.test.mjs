@@ -19,7 +19,7 @@ test("opting into concise on update preserves user configuration, instructions a
   const editedPath = ".agents/workflows/graphward.md";
   const locallyEdited = (await readable(root, editedPath)) + "\nLocal instruction requiring explicit domain approval.\n";
   await writeFile(path.join(root, editedPath), locallyEdited);
-  const userConfig = JSON.stringify({ workflow: { mode: "concise", custom: "keep" }, hooks: { requireTaskReadiness: true, blockStaleEdits: true, requireValidationOnStop: false }, userSetting: { preserve: true } }, null, 2) + "\n";
+  const userConfig = JSON.stringify({ instructions: "full", workflow: { mode: "concise", custom: "keep" }, hooks: { requireTaskReadiness: true, blockStaleEdits: true, requireValidationOnStop: false }, userSetting: { preserve: true } }, null, 2) + "\n";
   await writeFile(path.join(root, ".graphward/gw.config.json"), userConfig);
   const result = await update(root, options);
   assert.equal(result.conflicts, 1, "only the edited managed workflow conflicts");
@@ -102,7 +102,6 @@ test("installs shared skills once for overlapping adapters", async () => {
   assert.deepEqual(shared[0].owners, ["antigravity", "codex", "gemini-cli"]);
   assert.match(await readable(root, ".agents/workflows/initialize-graphward.md"), /knowledge-base/);
   assert.match(await readable(root, ".agents/workflows/map-architecture.md"), /dependency-graph\.json/);
-  assert.match(await readable(root, "AGENTS.md"), /delegate non-trivial implementation work to the named `graphward` custom agent/);
   assert.match(await readable(root, ".codex/agents/graphward.toml"), /^name = "graphward"/m);
   const launcher = await readable(root, ".agents/skills/graphward/SKILL.md");
   assert.match(launcher, /propose_task_contract/);
@@ -304,7 +303,7 @@ test("upgrade installs new V2 files while preserving edited managed instructions
   await unlink(path.join(root, graphEntry.path));
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   const agents = await readable(root, "AGENTS.md");
-  await writeFile(root + "/AGENTS.md", agents.replace("This repository uses", "Locally customized repository uses"));
+  await writeFile(root + "/AGENTS.md", agents.replace("GraphWard keeps", "Locally customized: GraphWard keeps"));
   const result = await update(root, options);
   assert.ok(result.actions.some((action) => action.path === "AGENTS.md" && action.status === "conflict"));
   assert.ok(result.actions.some((action) => action.path === graphEntry.path && action.status === "created"));

@@ -236,7 +236,7 @@ export async function mergeScipCallEdges(root: string, graph: DependencyGraph): 
     let index: ScipIndexLite;
     let indexTime: number;
     try { index = decodeScipIndex(await readFile(file)); indexTime = (await stat(file)).mtimeMs; } catch { continue; }
-    result.indexes.push(path.relative(root, file) || file);
+    result.indexes.push(path.relative(root, file).replace(/\\/g, "/") || file);
 
     // Fresh documents only: the source must exist and be no newer than the index.
     const fresh = new Map<string, { document: ScipDocumentLite; lines: string[] }>();

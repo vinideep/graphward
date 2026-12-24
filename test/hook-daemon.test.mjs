@@ -15,6 +15,8 @@ import { serve } from '../dist/hooks/daemon.js';
 import { runHook } from '../dist/hooks/index.js';
 import { parseFile } from '../dist/audit/rules.js';
 
+// Off on Windows (daemonSocketPath): Unix sockets with an owner to check do not exist there.
+const unix = { skip: process.platform === 'win32' && 'the hook daemon is off on Windows' };
 const CLI = fileURLToPath(new URL('../dist/cli/index.js', import.meta.url));
 
 async function project(t) {
@@ -44,7 +46,7 @@ async function hostEnv(t, extra = {}) {
 // One session per call: the edit note is shown once per session.
 const editInput = (root, session) => ({ session_id: session, cwd: root, tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/sort.js'), old_string: 'export function byName(', new_string: 'export function byLabel(' } });
 
-test('the socket is per flag set, and off in tests, on request and without a build identity', async t => {
+test('the socket is per flag set, and off in tests, on request and without a build identity', unix, async t => {
   const env = await hostEnv(t);
   const socket = daemonSocketPath(env);
   assert.ok(socket?.startsWith(env.XDG_RUNTIME_DIR), 'a private per-user directory');
@@ -54,7 +56,7 @@ test('the socket is per flag set, and off in tests, on request and without a bui
   assert.equal(daemonSocketPath({ ...env, GRAPHWARD_NO_HOOK_DAEMON: '1' }), undefined);
 });
 
-test('a warm answer is the cold answer; Stop is never served', async t => {
+test('a warm answer is the cold answer; Stop is never served', unix, async t => {
   const root = await project(t);
   const env = await hostEnv(t);
   const server = await serve(daemonSocketPath(env));
@@ -68,14 +70,14 @@ test('a warm answer is the cold answer; Stop is never served', async t => {
   assert.deepEqual(stop, { missing: false }, 'Stop runs cold');
 });
 
-test('a socket path that is not a live socket of this user is never trusted', async t => {
+test('a socket path that is not a live socket of this user is never trusted', unix, async t => {
   const env = await hostEnv(t);
   const socket = daemonSocketPath(env);
   await writeFile(socket, 'not a socket');
   assert.deepEqual(await askDaemon({ v: 1, event: 'pre-tool-use', stdin: '{}', cwd: '/' }, env), { missing: true });
 });
 
-test('a new daemon takes over a stale socket file but never a live daemon', async t => {
+test('a new daemon takes over a stale socket file but never a live daemon', unix, async t => {
   const env = await hostEnv(t);
   const socket = daemonSocketPath(env);
   const first = await serve(socket);
@@ -88,7 +90,7 @@ test('a new daemon takes over a stale socket file but never a live daemon', asyn
   assert.equal((await askDaemon({ v: 1, event: 'pre-tool-use', stdin: JSON.stringify({ session_id: 'x', cwd: '/', tool_name: 'Bash', tool_input: { command: 'ls' } }), cwd: '/' }, env)).response?.exitCode, 0);
 });
 
-test('the CLI answers cold first, starts a daemon, then answers warm with the same output', async t => {
+test('the CLI answers cold first, starts a daemon, then answers warm with the same output', unix, async t => {
   const root = await project(t);
   const env = await hostEnv(t);
   const socket = daemonSocketPath(env);
@@ -123,4 +125,9 @@ test('processes a warm hook starts get the asking session\'s environment, even w
   });
   assert.deepEqual(await Promise.all([child('first'), child('second')]), ['first', 'second']);
   assert.equal(process.env.GW_HOST_PROBE, undefined);
+});
+
+test('Windows has no daemon: every hook answers cold', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const { NODE_TEST_CONTEXT: _ignored, ...env } = process.env;
+  assert.equal(daemonSocketPath(env), undefined);
 });

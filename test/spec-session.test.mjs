@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startSession, addQuestions, resolveFromRepo, recordAnswers, skip, nextStep, confirmSession, loadSession, CATEGORIES } from '../dist/spec/session.js';
@@ -217,7 +217,10 @@ test('asking without a spec session is sent back once, and the spec note carries
   assert.doesNotMatch(edit.stdout ?? '', /no spec_session has been started/);
   // With a session started after the prompt, asking goes straight through.
   await runHook('user-prompt-submit', root, { session_id: 'a2', prompt: 'Add a way to rename the author of a claim.', cwd: root }, 'claude-code');
-  await startSession(root, 'Add a way to rename the author of a claim.');
+  const renaming = await startSession(root, 'Add a way to rename the author of a claim.');
+  // Linux stamps files with a clock a few milliseconds behind: the session's own time counts.
+  const behind = new Date(Date.now() - 500);
+  await utimes(path.join(root, 'docs/specs', renaming.slug, 'decisions.json'), behind, behind);
   assert.doesNotMatch((await runHook('pre-tool-use', root, { session_id: 'a2', tool_name: 'AskUserQuestion', tool_input: { questions: [] } }, 'claude-code')).stdout ?? '', /deny/);
   // A request outside the spec lane is never sent back.
   await runHook('user-prompt-submit', root, { session_id: 'a3', prompt: 'Fix the typo in src/claims.ts', cwd: root }, 'claude-code');

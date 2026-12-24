@@ -168,7 +168,7 @@ function canonicalTarget(file: string, depth = 0): string {
     try {
       const info = lstatSync(current);
       if (info.isSymbolicLink()) return canonicalTarget(path.join(path.resolve(path.dirname(current), readlinkSync(current)), ...suffix), depth + 1);
-      return path.join(realpathSync(current), ...suffix);
+      return path.join(realpathSync.native(current), ...suffix);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       const parent = path.dirname(current);

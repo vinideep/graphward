@@ -128,7 +128,7 @@ test("typescript-compiler: JS files a tsconfig without allowJs cannot load do no
     const primed = resolver.getProgram();
     for (const file of migrations) {
       const analysis = await resolver.analyzeFile(file);
-      assert.equal(analysis.filePath, path.relative(root, file));
+      assert.equal(analysis.filePath, path.relative(root, file).replaceAll(path.sep, "/"));
       assert.equal(resolver.getProgram([file]), primed, `${path.basename(file)} must not rebuild the program`);
     }
   } finally { await rm(root, { recursive: true, force: true }); }

@@ -69,6 +69,15 @@ test("hasOurEntries detects present, missing, and partially-removed wiring", () 
   assert.equal(hasOurEntries(JSON.stringify(stripped), OURS), false, "a removed event must be detected");
 });
 
+test("our hooks are recognised with Windows paths: no duplicates on update, none left on uninstall", () => {
+  const command = String.raw`"C:\Program Files\nodejs\node.exe" "C:\Users\me\npm\node_modules\graphward\dist\cli\index.js" hook session-start --host claude-code`;
+  const ours = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command }] }] } });
+  const theirs = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo mine" }] }] } });
+  const once = mergeHookConfig(theirs, ours);
+  assert.equal(mergeHookConfig(once, ours), once);
+  assert.deepEqual(parseJsonOrEmpty(removeOurEntries(once)), JSON.parse(theirs));
+});
+
 test("uninstall removes only our hook entries, keeping the user's", () => {
   const theirs = JSON.stringify({
     permissions: { allow: ["Bash(npm test)"] },

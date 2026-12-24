@@ -106,6 +106,16 @@ export async function createIsolatedWorktree(
         await copyFile(source, target);
         await chmod(target, (await lstat(source)).mode & 0o777);
       }
+      // Git may write other line endings into the worktree than the project has (core.autocrlf, the
+      // default on Windows): the candidate is measured with its own bytes.
+      const received = await inventory(worktreeDir);
+      for (const [file, hash] of Object.entries(frozen)) {
+        if (hash === "missing" || received[file] === hash) continue;
+        const target = await containedManagedTarget(worktreeDir, file), source = await containedManagedTarget(root, file);
+        await mkdir(path.dirname(target), { recursive: true });
+        await copyFile(source, target);
+        await chmod(target, (await lstat(source)).mode & 0o777);
+      }
       const canonical = (value: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))));
       if (canonical(frozen) !== canonical(await inventory(root)) || canonical(frozen) !== canonical(await inventory(worktreeDir))) throw new Error("Candidate overlay identity changed or did not transfer exactly.");
       candidateScope = { includedFiles: Object.keys(frozen).length, omittedFiles: omitted.size, scope: "Git tracked candidate plus nonignored untracked regular inputs; private/runtime state excluded" };

@@ -79,7 +79,8 @@ export const runProcess: ProcessRunner = (request) => {
       } else if (child.pid) {
         // Windows has no POSIX process groups. taskkill /T owns descendants;
         // return remains bounded even if platform cleanup itself is unavailable.
-        const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", ...(signal === "SIGKILL" ? ["/F"] : [])], { stdio: "ignore", windowsHide: true });
+        // Without /F it refuses console programs, so a timed-out check ran 3 seconds longer.
+        const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
         killer.on("error", () => {});
         killer.unref();
       }

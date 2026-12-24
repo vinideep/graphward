@@ -67,7 +67,7 @@ export function generateCharacterizationTests(
   for (const [file, fileGaps] of gapsByFile.entries()) {
     const parsed = path.parse(file);
     // Put test alongside the file
-    const testFile = path.join(parsed.dir, `${parsed.name}.test${parsed.ext}`);
+    const testFile = path.join(parsed.dir, `${parsed.name}.test${parsed.ext}`).replace(/\\/g, "/");
     const relPath = `./${parsed.base}`;
     
     // For ES modules, import .js instead of .ts

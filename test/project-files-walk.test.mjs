@@ -37,7 +37,7 @@ async function fixture(t) {
 test('the walk keeps exactly the policy-approved files', async t => {
   const root = await fixture(t);
   const policy = await ProjectFilePolicy.load(root);
-  const files = (await collectProjectFiles(policy)).map(file => path.relative(root, file)).sort();
+  const files = (await collectProjectFiles(policy)).map(file => path.relative(root, file).replaceAll(path.sep, '/')).sort();
   assert.deepEqual(files, [
     '.gitignore', '.gwignore', 'extra/included.ts', 'lib/b.js', 'pkg/sub/.gitignore', 'pkg/sub/file.ts', 'pkg/sub/keep.tmp', 'src/a.ts', 'src/keep.log',
   ].sort());

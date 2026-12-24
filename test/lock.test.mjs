@@ -73,3 +73,12 @@ test('lock implementation', async (t) => {
 
   await fs.rm(testRoot, { recursive: true, force: true });
 });
+
+test('a released lock that Windows is still deleting counts as held, a real error elsewhere does not', async () => {
+  const { lockIsHeld } = await import('../dist/manifest/lock.js');
+  const error = code => Object.assign(new Error(code), { code });
+  for (const code of ['EEXIST', 'EPERM', 'EBUSY']) assert.equal(lockIsHeld(error(code), 'win32'), true, code);
+  assert.equal(lockIsHeld(error('EEXIST'), 'linux'), true);
+  assert.equal(lockIsHeld(error('EPERM'), 'linux'), false);
+  assert.equal(lockIsHeld(error('ENOENT'), 'win32'), false);
+});

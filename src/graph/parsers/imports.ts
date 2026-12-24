@@ -464,7 +464,7 @@ async function extractGoImports(filePath: string, root: string): Promise<ImportR
     const pkgId = `pkg:${spec.split("/").slice(0, 3).join("/")}`;
     const pkgLabel = spec.split("/").slice(0, 3).join("/");
     nodes.push({ id: pkgId, kind: "package", label: pkgLabel, confidence: "verified", metadata: {}, evidence: [] });
-    edges.push({ from: sourceId, to: pkgId, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${line}`] });
+    edges.push({ from: sourceId, to: pkgId, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath).replace(/\\/g, "/")}:${line}`] });
   }
   return { nodes, edges };
 }
@@ -503,7 +503,7 @@ async function extractRustImports(filePath: string, root: string): Promise<Impor
       if (!RUST_STDLIB.has(name)) {
         const id = `pkg:${name}`;
         nodes.push({ id, kind: "package", label: name, confidence: "verified", metadata: {}, evidence: [] });
-        edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${i + 1}`] });
+        edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath).replace(/\\/g, "/")}:${i + 1}`] });
       }
       continue;
     }
@@ -519,12 +519,12 @@ async function extractRustImports(filePath: string, root: string): Promise<Impor
           const dir = rel.split("/").slice(0, -1).join("/");
           const id = dir ? `module:${dir}/${modPath}` : `module:${modPath}`;
           nodes.push({ id, kind: "module", label: modPath, confidence: "verified", metadata: {}, evidence: [] });
-          edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${i + 1}`] });
+          edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath).replace(/\\/g, "/")}:${i + 1}`] });
         }
       } else if (!RUST_STDLIB.has(root_)) {
         const id = `pkg:${root_}`;
         nodes.push({ id, kind: "package", label: root_, confidence: "verified", metadata: {}, evidence: [] });
-        edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${i + 1}`] });
+        edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath).replace(/\\/g, "/")}:${i + 1}`] });
       }
     }
   }
@@ -562,7 +562,7 @@ async function extractRubyImports(filePath: string, root: string): Promise<Impor
       const resolved = path.relative(root, path.resolve(path.dirname(filePath), relReq[1])).replace(/\\/g, "/");
       const id = `module:${resolved}`;
       nodes.push({ id, kind: "module", label: path.basename(resolved), path: resolved, confidence: "verified", metadata: {}, evidence: [] });
-      edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${i + 1}`] });
+      edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath).replace(/\\/g, "/")}:${i + 1}`] });
       continue;
     }
     // require 'name'
@@ -571,7 +571,7 @@ async function extractRubyImports(filePath: string, root: string): Promise<Impor
       const name = req[1].split("/")[0];
       const id = `pkg:${name}`;
       nodes.push({ id, kind: "package", label: name, confidence: "verified", metadata: {}, evidence: [] });
-      edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${i + 1}`] });
+      edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath).replace(/\\/g, "/")}:${i + 1}`] });
     }
   }
   return { nodes, edges };
@@ -615,7 +615,7 @@ async function extractJavaImports(filePath: string, root: string): Promise<Impor
       const pkgLabel = parts.slice(0, 2).join(".");
       const id = `pkg:${pkgLabel}`;
       nodes.push({ id, kind: "package", label: pkgLabel, confidence: "verified", metadata: {}, evidence: [] });
-      edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath)}:${i + 1}`] });
+      edges.push({ from: sourceId, to: id, relation: "imports", confidence: "verified", metadata: {}, evidence: [`${path.relative(root, filePath).replace(/\\/g, "/")}:${i + 1}`] });
     }
   }
   return { nodes, edges };
