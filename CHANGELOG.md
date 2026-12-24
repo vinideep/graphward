@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.0 - Unreleased
+
+- **Edits made through the shell are seen.** Agents make many edits with `sed`, scripts and heredocs. These now get the caller note, the edit audit and the early test run, like any other edit. This works in a folder that holds several repositories too.
+- **One config file or untested file no longer stops the end-of-turn tests.** The tests that can be found run, a failure goes back to the agent, and what they do not cover is said once per session. Such a run is never recorded as a full pass.
+- **The note about callers left behind lists real callers only.** It ignores comments and strings, follows imports to the edited module (aliases, namespaces, default exports, `index` files, Python modules), and leaves functions of the same name elsewhere alone.
+- **Quiet in the middle of a conversation.** After its first note GraphWard says nothing more, unless a request really is a new feature or you call `/graphward feature`.
+- **Questions that fit the project.** A new feature on a screen is asked about its states and who sees it, an endpoint about its response, errors and access. Exit codes and `--json` come up in command-line tools only.
+- **`graphward status` shows what GraphWard did lately**: requests and notes, edited files, caller notes, edits held back, end-of-turn tests and hook errors. Counts only, kept on your machine.
+- CI installs the packed package into an empty home folder and works through a new project, a clone on another machine, a worktree and a Python project with its own `.venv`.
+
 ## 1.7.2 - Unreleased
 
 Run `graphward update` in every existing project, in your own terminal. The first two fixes below only arrive that way.
