@@ -17,7 +17,7 @@ const MAYBE_COMMAND = /(?<!\b(?:voice|slash|chat|bot|menu|keyboard|editor|sql) )
 /** "Add a command to clean old orders" asks for one in a web project too. */
 const ADDS_COMMAND = /\b(?:add|create|write|implement|build|provide|introduce|need|want)\s+(?:an?|another|one)\s+(?:new\s+)?(?!(?:voice|slash|chat|bot|menu|keyboard|editor|sql)\s)(?:`[^`]+`\s+|[\w-]+\s+)?command\s+(?:to|that|which|for)\b/i;
 /** "Add an API that returns…", "add an API route for…". Reading from an API, or showing its status, asks for something else. */
-const ADDS_API = /\b(?:add|create|build|expose|provide|write|implement|introduce|need|want)\s+(?:(?:an?|another|some|the)\s+)?(?:new\s+)?(?:[\w-]+\s+)?apis?(?:\s+(?:routes?|handlers?|methods?))?\b(?=\s*(?:$|[.,:;(]|(?:to|that|which|for|so|where|with|returning|and)\b))/i;
+const ADDS_API = /\b(?:add|create|build|expose|provide|write|implement|introduce|need|want)\s+(?:(?:an?|another|some|the)\s+)?(?:new\s+)?(?:[\w-]+\s+)?apis?(?:\s+(?:routes?|handlers?|methods?))?\b(?=\s*(?:$|[.,:;(]|(?:to(?! (?:the|our|my|an?|this|that|each|every|all)\b)|that|which|for|so|where|with|returning|and)\b))/i;
 
 const SERVICE = /\b(?:endpoints?|graphql|webhooks?|status codes?|rest(?:ful)? (?:api|interface|service))\b/i;
 const SERVICE_EXACT = /\bREST(?:ful)?\b|\b(?:GET|POST|PUT|PATCH|DELETE)\s+`?\//;

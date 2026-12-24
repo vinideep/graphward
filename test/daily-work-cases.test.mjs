@@ -15,8 +15,9 @@ import { runHook } from '../dist/hooks/index.js';
 import { activityLines, EVENT_LOG_MAX_BYTES, readActivity, recordEvent } from '../dist/hooks/activity.js';
 import { contractQuestions } from '../dist/spec/grounding.js';
 import { requestSurface } from '../dist/spec/surface.js';
-import { newFeatureIn } from '../dist/aidlc/triage.js';
-import { readRecords, runningVerification } from '../dist/verify/index.js';
+import { answersOpenQuestions, newFeatureIn, triageRequest } from '../dist/aidlc/triage.js';
+import { readRecords, runningVerification, runVerification } from '../dist/verify/index.js';
+import { programsStarted } from '../dist/verify/started-tests.js';
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t.co', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -91,6 +92,11 @@ test('shell edits of a command that failed are found with the next tool call', a
   await put(root, { 'src/price.js': NEW_PRICE });
   assert.match(note(await hook('post-tool-use', root, { tool_name: 'Bash', tool_use_id: 'r', tool_input: { command: 'cat src/price.js' } })), /src\/cart\.js:2/);
   assert.equal(await shell(root, 'npm test'), '', 'said once');
+  // Looked at once: what is written after that call is the user's or another session's.
+  await put(root, { 'src/lonely.js': 'export const lonely = 3;\n' });
+  await hook('post-tool-use', root, { tool_name: 'Read', tool_use_id: 'r2', tool_input: { file_path: path.join(root, 'src/lonely.js') } });
+  assert.deepEqual(JSON.parse(await readFile(path.join(root, '.graphward/.hooks-state/s.json'), 'utf8')).changedFiles, ['src/price.js']);
+  await put(root, { 'src/lonely.js': shop['src/lonely.js'] });
   // A new message ends the search: what the user changes by hand is not the agent's.
   await hook('pre-tool-use', root, { ...failing, tool_use_id: 'g' });
   await sleep(10);
@@ -269,16 +275,33 @@ test('newFeatureIn: what was said before does not hide a new feature, an answer 
   // The next step of the same work, its tests and its documents: nothing to ask about.
   for (const message of ['Perfect, implement option 2', 'Ok, implement it', 'Great, now create a PR', 'Great, add tests for it too', 'Looks good, add a test for the empty cart', 'Ok, create the migration', 'Great, add it to the README', 'Next, implement step 3 of the plan',
     'Now implement phase 2', 'Now add tests', 'Ok, add the CSV export', 'Nice. Add a comment explaining the regex', 'Good, now add error handling', 'Now add types to the helper', 'Can you add a changelog entry', 'Great, do the same for orders', 'Now add the rest', 'Good. Add unit tests that cover the empty list',
-    'Now build the second one', 'Add a section about exports to the README', 'Now apply that to the other pages', 'Then add a few integration tests for the export command', 'Great, let users archive projects too', 'Next, add logging around the payment call', 'Add doc comments', 'Now write the docs for the new endpoint'])
+    'Now build the second one', 'Add a section about exports to the README', 'Now apply that to the other pages', 'Then add a few integration tests for the export command', 'Next, add logging around the payment call', 'Add doc comments', 'Now write the docs for the new endpoint'])
     assert.equal(newFeatureIn(message, open), undefined, message);
   for (const message of ['Great. Now let users add comments to blog posts', 'Now add comments to blog posts so readers can discuss them', 'Next, add a test mode to the payment page so shops can try it out', 'Ok, now add logging in with Google', 'Now add a way to export the report so that finance can use it',
-    'Can you make it possible for users to export their orders?', 'Now make this app work offline', 'Next, let two users edit the same document', 'Now let users upgrade the plan they are on', 'Add a documentation search to the site', 'Commit this. Now let users archive a project', 'Now add an audit log of all price changes that admins can see'])
+    'Can you make it possible for users to export their orders?', 'Now make this app work offline', 'Next, let two users edit the same document', 'Now let users upgrade the plan they are on', 'Add a documentation search to the site', 'Commit this. Now let users archive a project', 'Now add an audit log of all price changes that admins can see', 'Great, let users archive projects too'])
     assert.ok(newFeatureIn(message, open), message);
   assert.ok(newFeatureIn('Ok, next: add dark mode to the settings page', open, true));
 });
 
 const conversation = { promptContext: 'auto', promptTriage: 'auto', taskGate: 'off', requireValidationOnStop: false };
 const FEATURE = 'Add a way for customers to export their invoices';
+test('later in a conversation: small steps of the work go through, features for people are asked about', () => {
+  const open = { gateOff: true };
+  for (const message of ['Add a console.log so I can see the value', 'Add the missing import and rerun the tests', 'Add a try/catch around the fetch call', 'Add a check that amount is a number', 'Add a missing await in src/cart.js', 'Also add a newline at the end of the file', 'Now implement the TODO you left in orders.ts', 'Add a constant for the 30 second timeout',
+    'Create a new branch for this and commit', 'Also add an aria-label to the icon button', 'Add a null check there', 'Also handle the empty list case', 'Now make the button blue', 'Add an index on created_at for that query', 'Now do the frontend part', 'Add a loading spinner while it fetches', 'Now add the new column to the CSV export', 'Add a feature flag around this change', 'Also let users undo it', 'Now write the CSS for it', 'Add an option to the config for the port'])
+    assert.equal(newFeatureIn(message, open), undefined, message);
+  for (const message of ['Add audit logging for admin actions', 'Now add activity logging so admins can see who changed what', 'Add a migration from Trello so teams can import their boards', 'Add release notes to the app so users see what changed', 'Add comments to files so teammates can discuss them', 'Let customers pay with PayPal as well', 'Allow people to sign in with Google too',
+    'Send them a reminder email the day before the booking', 'Create documentation for each product that customers can download', 'Next feature: users can pin chats', 'Add a CSV export for invoices', 'Give admins a way to impersonate users', 'Now we need push notifications', 'Add a `gw claims remove` command so I can delete claims I added by mistake'])
+    assert.ok(newFeatureIn(message, open), message);
+  // While questions are open, these answer them.
+  for (const message of ['Ok now just use your best judgement and build it', 'Use the defaults and implement it', 'Now go with the first and add a CSV button', 'Comma separated, and add a header row', 'Another thing, users should also be able to choose the date range', 'Now only admins, add a role check', 'Just add it to the orders page', 'But add a confirmation dialog first', 'Go with your recommendations but add a total row']) {
+    assert.equal(newFeatureIn(message, open, true), undefined, message);
+    const { lane } = triageRequest(message, [], open);
+    assert.ok(lane === 'answer' || answersOpenQuestions(message, lane), message);
+  }
+  for (const message of ['Fix the rounding in src/price.js', 'Make it nicer', 'Add a page where admins see failed payments']) assert.equal(answersOpenQuestions(message, triageRequest(message, [], open).lane), false, message);
+});
+
 test('later in a conversation: a vague message leaves the open questions open', async t => {
   const root = await project(t, shop, conversation);
   const say = prompt => hook('user-prompt-submit', root, { prompt });
@@ -350,6 +373,59 @@ test('a test that starts the changed file as a program runs at Stop', async t =>
   assert.match(said(await hook('stop', root)), /Not covered by them: src\/lonely\.js \(found no test that imports or starts it\)/);
 });
 
+test('which program a test starts: the file it runs, not a path it mentions', async t => {
+  const child = 'import { exec, execFile, execFileSync, execSync, fork, spawn } from "node:child_process";\nimport path from "node:path";\nimport { promisify } from "node:util";\n';
+  const starts = (body, test = 'test/cli.test.js') => programsStarted(test, `${child}${body}\n`).map(item => item.path);
+  for (const body of ['execFileSync(process.execPath, ["src/cli.js", "--help"]);', 'execFileSync("node", ["--no-warnings", "-r", "./setup.js", "src/cli.js"]);', 'const args = ["src/cli.js"]; spawn("node", args);', 'execSync("node src/cli.js --help | head -1");', 'fork(new URL("../src/cli.js", import.meta.url));', 'const run = promisify(execFile); await run("node", [path.join(__dirname, "..", "src", "cli.js")]);',
+    'const root = path.resolve(__dirname, ".."); exec(`node ${path.join(root, "src/cli.js")} list`);', 'spawn("node", ["src/cli.js"], { cwd: path.join(__dirname, "..") });', 'spawn("npx", ["tsx", "src/cli.js"]);', 'new Worker(new URL("../src/cli.js", import.meta.url));'])
+    assert.deepEqual(starts(body), ['src/cli.js'], body);
+  for (const body of ['/^src/.exec("src/cli.js");', 'execFileSync("git", ["add", "x"]); check("src/cli.js");', 'execFileSync("node", ["scripts/lint.js", "src/cli.js"]);', 'execFileSync("cat", ["src/cli.js"]);', 'spawn("node", ["src/cli.js"], { cwd: temporary });', 'const files = { "src/cli.js": "x" }; execSync("node build.js");', 'spawn("node", [name], {});', 'execFileSync("node", ["-e", "1", "src/cli.js"]);'])
+    assert.ok(!starts(body).includes('src/cli.js'), body);
+  const python = body => programsStarted('tests/test_cli.py', `import subprocess, sys, runpy\n${body}\n`).map(item => item.path);
+  assert.ok(python('subprocess.run([sys.executable, "-m", "shop.cli", "list"])').includes('shop/cli.py'));
+  assert.ok(python('ROOT = Path(__file__).parent.parent\nsubprocess.run([sys.executable, str(ROOT / "tools" / "cli.py")])').includes('tools/cli.py'));
+  assert.deepEqual(python('subprocess.run(["git", "add", "tools/cli.py"])'), []);
+  // The built form of a source file counts only when the build runs before the tests.
+  const built = { ...shop, 'src/cli.ts': 'console.log("a");\n', 'dist/cli.js': 'console.log("a");\n', 'test/cli.test.js': 'import test from "node:test";\nimport { execFileSync } from "node:child_process";\ntest("runs", () => execFileSync(process.execPath, ["dist/cli.js"]));\n' };
+  const root = await project(t, built);
+  await put(root, { 'src/cli.ts': 'console.log("b"\n' });
+  assert.match(said(await hook('stop', root)), /no mapped tests for src\/cli\.ts/);
+});
+
+test('an own test run counts only for the tests in it, and only after a failure', async t => {
+  const needs = 'import test from "node:test";\nimport assert from "node:assert";\nimport { existsSync } from "node:fs";\nimport { price } from "../src/price.js";\ntest("p", () => { assert.ok(price(1)); assert.ok(existsSync(".graphward/up"), "ECONNREFUSED"); });\n';
+  const passed = { response: { stdout: 'ok 1 - p\n# tests 1\n# pass 1\n# fail 0\n', stderr: '' } };
+  const start = async () => {
+    const root = await project(t, { ...shop, 'test/price.test.js': needs, 'test/round.test.js': priceTest });
+    await hook('user-prompt-submit', root, { prompt: 'go on' });
+    await put(root, { 'src/price.js': HARMLESS });
+    await edit(root, 'src/price.js');
+    return root;
+  };
+  const runs = async root => (await readRecords(root)).length;
+  // It passed while the service was up, then the tests failed: the failure is reported, before and after another test passed.
+  const early = await start();
+  await put(early, { '.graphward/up': '' });
+  await shell(early, 'node --test test/price.test.js', undefined, passed);
+  await rm(path.join(early, '.graphward/up'));
+  await runVerification(early, { affected: true, affectedOnly: true, provenance: 'agent', affectedDepth: 1, origin: 'early' });
+  assert.match(said(await hook('stop', early)), /they failed/);
+  await shell(early, 'node --test test/round.test.js', undefined, passed);
+  assert.match(said(await hook('stop', early, { stop_hook_active: true })), /NOT VERIFIED/);
+  await hook('user-prompt-submit', early, { prompt: 'Rename the parameter in src/price.js' });
+  assert.match(said(await hook('stop', early)), /they failed/);
+  // A test that passes only in the agent's own environment: tried once more, then no longer in the way.
+  const elsewhere = await start();
+  assert.match(said(await hook('stop', elsewhere)), /they failed/);
+  const answers = [];
+  for (let turn = 0; turn < 3; turn++) {
+    await shell(elsewhere, 'node --test test/price.test.js', undefined, passed);
+    answers.push((await hook('stop', elsewhere, { stop_hook_active: true })).decision ?? 'end');
+  }
+  assert.deepEqual(answers.slice(1), ['end', 'end']);
+  assert.ok(await runs(elsewhere) <= 2, 'run again once');
+});
+
 test('a renamed or deleted test file does not keep the others from running', async t => {
   const root = await project(t, shop);
   await put(root, { 'test/pricing.test.js': shop['test/price.test.js'], 'src/price.js': NEW_PRICE });
@@ -388,6 +464,15 @@ test('a wider failure is said once, and not after the configuration file behind 
   const cartTest = body => `import test from "node:test";\nimport assert from "node:assert";\nimport { readFileSync } from "node:fs";\nimport { cart } from "../src/cart.js";\n${body}\n`;
   const failedInBackground = async root => { for (let i = 0; i < 150; i++) { const [record] = await readRecords(root); if (record?.origin === 'background' && !(await runningVerification(root))) return record.verdict === 'fail'; await sleep(100); } return false; };
   await Promise.all([
+    ...[{ 'site.css': 'a{}\n' }, { 'README.md': '# x\n' }, undefined].map(async other => { // still said after a commit or an unrelated file
+      const root = await project(t, { ...shop, 'test/cart.test.js': cartTest('test("far", () => assert.equal(cart([1])[0], 99));') }, { earlyVerify: 'off' });
+      await hook('user-prompt-submit', root, { prompt: 'go on' });
+      await put(root, { 'src/price.js': HARMLESS });
+      assert.equal(said(await hook('stop', root)), '');
+      assert.ok(await failedInBackground(root));
+      if (other) await put(root, other); else { git(root, 'add', '-A'); git(root, 'commit', '-qm', 'work'); }
+      assert.match(note(await hook('user-prompt-submit', root, { prompt: 'thanks, go on' })), /FAILED on the current code/, Object.keys(other ?? { commit: 1 })[0]);
+    }),
     (async () => { // two imports away, a test that failed before the change; one file has no test
       const root = await project(t, { ...shop, 'test/cart.test.js': cartTest('test("old failure", () => assert.equal(cart([1])[0], 99));') }, { earlyVerify: 'off' });
       await hook('user-prompt-submit', root, { prompt: 'go on' });
@@ -472,6 +557,12 @@ test('activity: two hooks at the moment the log is full keep the old one', async
   await Promise.all(Array.from({ length: 6 }, () => recordEvent(root, { host: 'claude-code', event: 'stop', decision: 'allow' })));
   assert.ok((await stat(`${log}.1`)).size > EVENT_LOG_MAX_BYTES);
   assert.equal((await readFile(log, 'utf8')).trim().split('\n').length, 6);
+});
+
+test('requestSurface: an API that is put on a page is a screen', async t => {
+  const root = await project(t, { 'package.json': '{"name":"w","dependencies":{"react":"19","next":"16"}}', 'app/orders/page.tsx': 'export default function Orders() { return null; }\n', 'app/api/orders/route.ts': 'export async function GET() { return Response.json([]); }\n' });
+  for (const [request, surface] of [['Add a weather API to the dashboard', 'screen'], ['Add an API to the settings page where users create tokens', 'screen'], ['Add an API to list orders', 'service'], ['Add a public API with token auth', 'service']])
+    assert.equal(await requestSurface(root, request, ['app/orders/page.tsx']), surface, request);
 });
 
 test('requestSurface: ambiguous words need a project that fits them', async t => {

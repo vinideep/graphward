@@ -104,8 +104,12 @@ export function pythonFunctions(code: string): Map<string, PySignature> {
 }
 
 /** Whether `code` still gives the module something called `name`, in any way. */
+/** `(price, tax) = load()`, also over several lines. */
+const inTargetList = (code: string, word: string) => new RegExp(`^[ \\t]*[(\\[](?:[^()\\[\\]=]*[^\\w.()\\[\\]=])?${word}\\b[^()\\[\\]=]*[)\\]][ \\t]*=(?!=)`, "m").test(code);
+
 export function pythonProvides(code: string, name: string): boolean {
   const word = escaped(name);
+  if (inTargetList(code, word)) return true;
   return new RegExp(`(?:def|class)[ \\t]+${word}\\b|\\bimport[ \\t]*\\([^)]*\\b${word}\\b|\\bimport\\b[^\\n(]*\\b${word}\\b|\\bimport[ \\t]+\\*|^[^\\n=(#]*(?<![\\w.])${word}\\b[^\\n=(]*=(?!=)|\\b(?:as|for|global)[ \\t]+${word}\\b|\\bglobals\\(|\\bdef[ \\t]+__getattr__\\b|\\bsetattr\\(`, "m").test(code);
 }
 
@@ -151,6 +155,7 @@ let lastOutside: { code: string; outside: string } | undefined;
 /** Whether `code` binds `name` other than by importing it: a parameter, a variable, a function. */
 export function bindsAgain(code: string, name: string): boolean {
   const word = escaped(name);
+  if (inTargetList(code, word)) return true;
   if (new RegExp(`(?:def|class)[ \\t]+${word}\\b|\\bfor[ \\t(]+(?:\\w+[ \\t]*,[ \\t(]*)*${word}\\b|\\b(?:with|except)\\b[^\\n]*\\bas[ \\t(]+${word}\\b|\\b${word}[ \\t]*:=`).test(code)) return true;
   if (new RegExp(`^[ \\t]*${word}[ \\t]*(?::[^=\\n]+)?=(?!=)|^[ \\t]*(?:[\\w.]+[ \\t]*,[ \\t]*)+${word}\\b[^\\n=(]*=(?!=)|^[ \\t]*${word}[ \\t]*,[^\\n=(]*=(?!=)`, "m").test(outsideBrackets(code))) return true;
   for (const match of code.matchAll(/\bdef[ \t]+\w+\s*(?:\[[^\]]*\]\s*)?\(/g)) if (itemsAt(code, match.index! + match[0].length - 1)?.some(item => new RegExp(`^\\*{0,2}${word}\\b`).test(item))) return true;

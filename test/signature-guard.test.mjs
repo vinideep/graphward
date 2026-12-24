@@ -141,6 +141,20 @@ test('a function that is still there in another form is not called gone', async 
   assert.deepEqual(await listed(t, { 'src/price.ts': before, ...use, 'src/type.ts': 'import type { price } from "./price";\nexport type P = typeof price;\n' }, { 'src/price.ts': 'const price = (a: number) => a;\nexport const other = price;\n' }), ['src/use.tsx:2', 'src/type.ts:1 (imported)']);
 });
 
+test('a removed function that is still provided some other way is not called gone', async t => {
+  const before = 'function fmt(x) { return x; }\nexport function main() { return fmt(1); }\n', after = 'export function main() { return fmt(1); }\n';
+  const left = (extra, text = after) => listed(t, { 'src/a.ts': before, ...extra }, { 'src/a.ts': text });
+  assert.deepEqual(await left({}), ['src/a.ts:1']);
+  assert.deepEqual(await left({ 'package.json': '{"dependencies":{"nuxt":"4"}}', 'server/utils/fmt.ts': 'export const fmt = (x: number) => x;\n' }), []);
+  assert.deepEqual(await left({ 'package.json': '{"devDependencies":{"unplugin-auto-import":"20"}}' }), []);
+  assert.deepEqual(await left({ 'types/globals.d.ts': 'declare function fmt(x: number): number;\n' }), []);
+  assert.deepEqual(await left({}, `/* global fmt */\n${after}`), []);
+  assert.deepEqual(await left({}, `globalThis.fmt = x => x;\n${after}`), []);
+  // Node's own `events`, though `baseUrl` leads to a file of that name.
+  const once = parameters => `export function once(${parameters}) { return a; }\n`;
+  assert.deepEqual(await listed(t, { 'tsconfig.json': '{"compilerOptions":{"baseUrl":"src"}}', 'src/events.ts': once('a'), 'src/b.ts': 'import { once } from "events";\nonce(1);\n', 'src/c.ts': 'import { once } from "./events";\nonce(1);\n' }, { 'src/events.ts': once('a, b') }), ['src/c.ts:2 (1 argument)']);
+});
+
 test('calls are counted as the language reads them', async t => {
   const edit = { 'src/check.ts': 'export function check(ok: unknown, message: unknown) { return [ok, message]; }\n' };
   const calls = async (lines, before = 'export function check(ok: unknown) { return ok; }\n') => listed(t, { 'src/check.ts': before, 'src/use.tsx': `import { check } from "./check";\n${lines.join('\n')}\n` }, edit);
@@ -228,6 +242,9 @@ test('Python: what is ambiguous stays unsaid, what is certain is listed', async 
   for (const after of ['from app.money import price\n', 'def cost(a):\n    return a\n\nprice = cost\n', 'try:\n    from fast import price\nexcept ImportError:\n    def price(a, b):\n        return a\n', 'from typing import overload\n\n@overload\ndef price(a: int): ...\n@overload\ndef price(a: str, b: str): ...\ndef price(a, b=None):\n    return a\n', 'def price[T](a: T) -> T:\n    return a\n', '@app.command()\ndef price(a, b):\n    return a\n'])
     assert.deepEqual(await listing(`${IMPORT}price(1)\n`, after), [], after);
   assert.deepEqual(await listing(`${IMPORT}price(1)\n`, 'def cost(a):\n    return a\n'), ['app/use.py:2']);
+  // Bound by a list of targets in brackets.
+  assert.deepEqual(await listing(`${IMPORT}price(1)\n`, 'def load():\n    return 1, 2\n\n(price, other) = load()\n'), []);
+  assert.deepEqual(await listing(`${IMPORT}def g():\n    [other, price] = load()\n    return price(1)\n`), []);
   // Keyword-only and renamed parameters.
   assert.deepEqual(await listing(`${IMPORT}price(body="x")\nprice()\n`, 'def price(to="all", *, body):\n    return to\n', 'def price(to="all"):\n    return to\n'), ['app/use.py:3 (0 arguments)']);
   assert.deepEqual(await listing(`${IMPORT}price(a=1)\nprice(1)\n`, 'def price(amount):\n    return amount\n'), ['app/use.py:2 (passes a=)']);

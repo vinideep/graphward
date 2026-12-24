@@ -12,7 +12,8 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -142,8 +143,26 @@ async function jsCallers({ root, repository, graph, deadline }: Project, edited:
     }
     return undefined;
   };
+  /** A name used without an import can still be right: a framework imports it, or it is declared as a global. */
+  const providedElsewhere = (file: string, name: string, text: string): boolean => {
+    const word = name.replace(/\$/g, "\\$");
+    if (new RegExp(`/\\*\\s*(?:globals?|exported)\\b[^*]*\\b${word}\\b|\\b(?:globalThis|window|global|self)\\.${word}\\s*=(?!=)`).test(text)) return true;
+    for (const directory of above(file)) {
+      packageOf(posixJoin(directory, "x"));
+      const { dependencies, devDependencies } = (manifests.get(directory) ?? {}) as { dependencies?: object; devDependencies?: object };
+      if (Object.keys({ ...dependencies, ...devDependencies }).some(item => /^(?:nuxt|nuxt-nightly|nuxt3|@nuxt\/kit|nitro|nitropack|wxt|unplugin-auto-import|unimport)$/.test(item))) return true;
+      for (const folder of ["", "src", "types", "@types", "typings"]) {
+        const names = declarations.get(posixJoin(directory, folder)) ?? (() => { try { return readdirSync(path.join(root, directory, folder)).filter(item => item.endsWith(".d.ts")).slice(0, 50); } catch { return []; } })();
+        declarations.set(posixJoin(directory, folder), names);
+        for (const item of names) { try { if (new RegExp(`\\b(?:function|const|let|var|class)\\s+${word}\\b`).test(readFileSync(path.join(root, directory, folder, item), "utf8"))) return true; } catch { /* gone */ } }
+      }
+    }
+    return false;
+  };
+  const posixJoin = path.posix.join, declarations = new Map<string, string[]>();
   const aliases = new Map<string, ReturnType<typeof pathAliases>>();
   const aliased = (file: string, specifier: string): string | undefined => {
+    if (isBuiltin(specifier)) return undefined; // Node's own `events`, whatever `baseUrl` would find
     for (const directory of above(file)) {
       if (!aliases.has(directory)) aliases.set(directory, pathAliases(root, directory, exists));
       const paths = aliases.get(directory);
@@ -229,7 +248,7 @@ async function jsCallers({ root, repository, graph, deadline }: Project, edited:
     for (const [local, was] of old.functions) {
       const is = now.functions.get(local);
       // Gone, with calls in the file itself left behind. A name the runtime provides reaches that now.
-      if (!is && (now.bound.has(local) || !now.module || /^(?:default$|exports\.)/.test(local) || local in globalThis || PROVIDED.has(local))) continue;
+      if (!is && (now.bound.has(local) || !now.module || /^(?:default$|exports\.)/.test(local) || local in globalThis || PROVIDED.has(local) || providedElsewhere(rel, local, await textOf(rel) ?? ""))) continue;
       if (is && !differs(was, is)) continue;
       const same = changes.find(item => is ? item.is === is : !item.is && item.label === local);
       if (same) same.local = local; else change(`local:${local}`, { label: was.name, was, is, local });

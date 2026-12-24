@@ -35,6 +35,18 @@ test('lock implementation', async (t) => {
     await release();
   });
 
+  await t.test('a lock without an owner is removed once it is old', async () => {
+    // Its process was stopped between creating the file and writing its name.
+    const file = path.join(testRoot, '.graphward', '.lock');
+    await fs.writeFile(file, '');
+    await assert.rejects(acquireLock(testRoot, { timeoutMs: 200, retryIntervalMs: 50 }), /Timeout acquiring lock/);
+    const old = new Date(Date.now() - 5_000);
+    await fs.utimes(file, old, old);
+    const release = await acquireLock(testRoot, { timeoutMs: 200, retryIntervalMs: 50 });
+    assert.match(await fs.readFile(file, 'utf8'), /"pid"/);
+    await release();
+  });
+
   await t.test('stale lock recovery', async () => {
     const gwDir = path.join(testRoot, '.graphward');
     await fs.mkdir(gwDir, { recursive: true });

@@ -663,6 +663,7 @@ export type AffectedRunPlan =
  */
 /** A leading build step in an affected-test template (`npm run build && node --test {files}`). */
 const LEADING_BUILD = /^\s*(?:npm run build|pnpm(?: run)? build|yarn(?: run)? build|npx tsc|tsc)(?:\s+[^&|;]*)?\s*&&\s*/;
+const BUILD_STEP = /^\s*(?:npm run build|pnpm(?: run)? build|yarn(?: run)? build|(?:npx )?tsc)\b(?!.*--noEmit)/;
 /** Files a TypeScript build compiles; tests in .mjs/.js/.py read the existing output. */
 const COMPILED_SOURCE = /\.(?:ts|tsx|mts|cts)$/;
 /**
@@ -793,7 +794,7 @@ async function loadPlan(root: string, changed: string[]): Promise<LoadedPlan> {
 async function planWith(root: string, commands: string[], changed: string[], load: () => Promise<LoadedPlan>, depth: number | undefined, focus: boolean, skip: string[], partial: boolean): Promise<AffectedRunPlan> {
   try {
     const plan = await load();
-    const { selectAffectedTests, testsStarting } = await import("./impact.js");
+    const { selectAffectedTests } = await import("./impact.js");
     const select = (maxDepth = depth ?? plan.fullDepth) => {
       const found = selectAffectedTests(changed, plan.graph, { maxDepth, isExcluded: file => plan.excluded.has(file) });
       // A command-line tool is tested by starting it, which no import shows.
@@ -817,9 +818,13 @@ async function planWith(root: string, commands: string[], changed: string[], loa
       plan.graph = JSON.parse(await readFile(path.join(root, GRAPH_FILE), "utf8"));
       selection = select();
     }
-    const unknown = selection.unmapped.filter(file => !plan.started.has(file));
+    // Only for a file no test imports, near or far: imports say more than a started program.
+    const reached = selection.unmapped.some(file => !plan.started.has(file)) ? selectAffectedTests(changed, plan.graph, { maxDepth: Math.max(selection.maxDepth, plan.fullDepth) }).unmapped : [];
+    const unknown = selection.unmapped.filter(file => !plan.started.has(file) && reached.includes(file));
     if (unknown.length) {
-      for (const [file, tests] of await testsStarting(root, unknown, plan.graph)) plan.started.set(file, tests);
+      const builds = commands.some(command => BUILD_STEP.test(command)) || LEADING_BUILD.test(await affectedTestCommand(root) ?? "");
+      const { testsStarting } = await import("./started-tests.js");
+      for (const [file, tests] of await testsStarting(root, unknown, plan.graph, builds)) plan.started.set(file, tests);
       selection = select();
     }
     // A deleted test file has nothing left to run.

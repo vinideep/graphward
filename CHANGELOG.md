@@ -9,7 +9,7 @@
 - **Questions that fit the project.** A new feature on a screen is asked about its states and who sees it, an endpoint about its response, errors and access. Exit codes and `--json` come up in command-line tools only.
 - **`graphward status` shows what GraphWard did lately**: requests and notes, edited files, caller notes, edits held back, end-of-turn tests and hook errors. Counts only, kept on your machine.
 - **Fixed at the end of a turn:** an earlier test failure was repeated after only a configuration file had been corrected, or after a missing package had been installed and the tests had passed. A renamed or deleted test file kept all others from running. In a project that is a subfolder of its repository, no tests ran at all.
-- **Fixed:** edits reported at the same moment could lose each other.
+- **Fixed:** edits reported at the same moment could lose each other. A hook that was stopped while it took its lock slowed down every later one.
 - CI installs the packed package into an empty home folder and works through a new project, a clone on another machine, a worktree and a Python project with its own `.venv`.
 
 ## 1.7.2 - Unreleased
