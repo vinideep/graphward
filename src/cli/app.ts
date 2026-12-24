@@ -1073,18 +1073,12 @@ export async function main(): Promise<void> {
 
   if (options.command === "map") {
     const { buildGraph } = await import("../graph/index.js");
-    let result: Awaited<ReturnType<typeof buildGraph>>;
-    try {
-      result = await buildGraph(options.root, {
-        update: options.update_,
-        files: options.files.length > 0 ? options.files : undefined,
-        // A hook-started background rebuild never runs indexers; an explicit `gw map` does.
-        scipIndexers: process.env.GRAPHWARD_BACKGROUND_INDEX !== "1",
-      });
-    } finally {
-      // Started by the hook fast path: clear its marker so the next deferral can start a new job.
-      if (process.env.GRAPHWARD_BACKGROUND_INDEX === "1") await (await import("node:fs/promises")).rm(path.join(options.root, ".graphward/.hooks-state/graph-rebuild.json"), { force: true });
-    }
+    const result = await buildGraph(options.root, {
+      update: options.update_,
+      files: options.files.length > 0 ? options.files : undefined,
+      // A hook-started background rebuild never runs indexers; an explicit `gw map` does.
+      scipIndexers: process.env.GRAPHWARD_BACKGROUND_INDEX !== "1",
+    });
     output.write(`Graph built: ${result.graphPath}\n`);
     output.write(`  ${result.nodeCount} nodes, ${result.edgeCount} edges (${result.fileCount} source files scanned)\n`);
     if (result.wasIncremental) output.write("  [incremental update]\n");

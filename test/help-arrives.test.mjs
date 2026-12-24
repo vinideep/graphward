@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { claudeCodeHookSettings, runHook } from '../dist/hooks/index.js';
 import { typedPrompt } from '../dist/hooks/machine-messages.js';
 import { GW_CONFIG_SCHEMA_VERSION, defaultGwConfig, loadGwConfig, migrateGwConfig, setProviderExpertMode } from '../dist/config/index.js';
-import { buildGraph } from '../dist/graph/index.js';
+import { GRAPH_REBUILD_MARKER, buildGraph } from '../dist/graph/index.js';
 import { syncEngineeringKnowledge } from '../dist/orchestrators/change.js';
 import { backgroundCwd, backgroundEnv } from '../dist/process/background.js';
 import { withHostEnv } from '../dist/process/host-env.js';
@@ -23,7 +23,7 @@ import { readUserWords } from '../dist/spec/answers.js';
 import { detectCheckCommands, missingRunner, runVerification } from '../dist/verify/index.js';
 import { commandCovers } from '../dist/verify/observed-run.js';
 import { narrowableCommand } from '../dist/verify/test-commands.js';
-import { GRAPH_REBUILD_MARKER, startBackgroundGraphBuild } from '../dist/context/preparation.js';
+import { startBackgroundGraphBuild } from '../dist/context/preparation.js';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli', 'index.js');
 const posix = { skip: process.platform === 'win32' ? 'POSIX check commands' : false };
@@ -182,6 +182,18 @@ test('a background graph build that failed is not started again by every prompt'
   await writeFile(path.join(root, GRAPH_REBUILD_MARKER), JSON.stringify({ pid: gone }));
   assert.match(await startBackgroundGraphBuild(root), /did not finish/);
   assert.equal(JSON.parse(await readFile(path.join(root, GRAPH_REBUILD_MARKER), 'utf8')).pid, gone, 'no new job');
+  // Any full build that succeeds clears it; one that fails leaves it.
+  await buildGraph(root, { write: true });
+  assert.equal(existsSync(path.join(root, GRAPH_REBUILD_MARKER)), false);
+  await rm(path.join(root, '.graphward/graph'), { recursive: true });
+  await writeFile(path.join(root, '.graphward/graph'), 'a file where the folder belongs');
+  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+  await withHostEnv(env, () => startBackgroundGraphBuild(root));
+  const { pid } = JSON.parse(await readFile(path.join(root, GRAPH_REBUILD_MARKER), 'utf8'));
+  const end = Date.now() + 30_000;
+  for (;;) { try { process.kill(pid, 0); } catch { break; } assert.ok(Date.now() < end, 'the build ends'); await new Promise(resolve => setTimeout(resolve, 100)); }
+  assert.match(await startBackgroundGraphBuild(root), /did not finish/);
+  assert.equal(JSON.parse(await readFile(path.join(root, GRAPH_REBUILD_MARKER), 'utf8')).pid, pid, 'the failed build is not repeated at once');
 });
 
 test('missingRunner names a check\'s own missing program and nothing else', () => {
@@ -205,6 +217,12 @@ test('missingRunner names a check\'s own missing program and nothing else', () =
   assert.equal(run('npm test', '\n> demo@1.0.0 test\n> node --test\n\nsh: node: command not found\nnot ok 1 - starts\n# fail 1\n', 1), undefined);
   assert.equal(run('npm test', '\n> demo@1.0.0 test\n> node run.js\n\nsh: node: command not found\n', 1), undefined, 'the shell reports its own missing program with 127');
   assert.equal(run('npm test', '\n> demo@1.0.0 test\n> vitest run --reporter ffmpeg\n\nsh: ffmpeg: command not found\n'), undefined, 'an argument is not the program');
+  assert.equal(run('node run.js ; cleanup tmp', 'Error: add is broken\n/bin/sh: cleanup: command not found\n'), undefined, 'runs after the tests, also when they failed');
+  assert.equal(run('node run.js || notify fail', 'Error: add is broken\n/bin/sh: notify: command not found\n'), undefined);
+  assert.equal(run('npm test', '\n> demo@1.0.0 test\n> node run.js; cleanup\n\nboom\nsh: cleanup: command not found\n'), undefined);
+  assert.equal(run('bundle exec rspec', '3 examples, 1 failure\nbundler: command not found: rspec\n'), undefined);
+  assert.equal(run('mocha test', '  1) adds\nAssertionError: 1 == 2\nsh: mocha: command not found\n'), undefined);
+  assert.equal(run('npm test', '\n> demo@1.0.0 test\n> tsc && vitest run\n\nsh: vitest: command not found\n'), 'vitest', 'a build before the tests');
   // The words other tools use.
   assert.equal(run('yarn test', 'yarn run v1.22.22\n$ mocha test\n/bin/sh: mocha: command not found\nerror Command failed with exit code 127.\n'), 'mocha');
   assert.equal(run('poetry run pytest', 'Command not found: pytest\n', 1), 'pytest');

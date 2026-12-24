@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadGwConfig } from "../config/index.js";
 import { acquireLock } from "../manifest/lock.js";
-import { buildGraph, ensureFreshGraph } from "../graph/index.js";
+import { buildGraph, ensureFreshGraph, GRAPH_REBUILD_MARKER } from "../graph/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { hostEnv } from "../process/host-env.js";
 import { backgroundCwd, backgroundEnv } from "../process/background.js";
@@ -21,8 +21,6 @@ const isProviderUnknown = (message: string) => /^(?:graphify|cce): /.test(messag
 const DEADLINE_NOTE = "Preparation deadline reached during provider refresh";
 /** Non-blocking: the hook fast path keeps the current graph while a background job rebuilds it. */
 export const GRAPH_DEFERRED_NOTE = "graph: full rebuild deferred to a background job";
-/** Under the ignored state folder: a clone would otherwise show it as a new file. */
-export const GRAPH_REBUILD_MARKER = ".graphward/.hooks-state/graph-rebuild.json";
 /** A rebuild marker older than this is treated as abandoned. */
 const GRAPH_REBUILD_STALE_MS = 15 * 60_000;
 
@@ -37,7 +35,7 @@ export async function startBackgroundGraphBuild(root: string): Promise<string> {
     const job = JSON.parse(await readFile(marker, "utf8")) as { pid?: number };
     const age = Date.now() - (await stat(marker)).mtimeMs;
     if (typeof job.pid === "number" && age < GRAPH_REBUILD_STALE_MS) {
-      // A finished build removes the marker. One whose process is gone failed: every prompt and edit
+      // A build that succeeds removes the marker. One whose process is gone failed: every prompt and edit
       // would start it again, so it waits until the marker is stale.
       let running = true;
       try { process.kill(job.pid, 0); } catch (error) { running = (error as NodeJS.ErrnoException).code === "EPERM"; }

@@ -397,11 +397,15 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
 // ---------------------------------------------------------------------------
 
 /** Any sign that tests ran: then a missing program is something a test called, and the failure is real. */
-const TESTS_RAN = /^\s*(?:not )?ok \d+\b|^# (?:tests|pass|fail) \d|\b\d+ (?:passed|failed|passing|failing|errors?)\b|^Failing tests:|^FAILED\b|^={3,}|^\s*(?:✓|✔|✕|✖|×|PASS|FAIL)\s/m;
+const TESTS_RAN = /^\s*(?:not )?ok \d+\b|^# (?:tests|pass|fail) \d|\b\d+ (?:passed|failed|passing|failing|errors?)\b|\b\d+ (?:examples?|failures?)\b|AssertionError|^\s*\d+\) |^Failing tests:|^FAILED\b|^={3,}|^\s*(?:✓|✔|✕|✖|×|PASS|FAIL)\s/m;
 
-/** The programs a shell line starts, each without its directory-free wrapper: `cd a && X=1 uv run pytest -q` runs uv and pytest. */
+/**
+ * The programs a shell line needs before its tests can run, and what a wrapper starts:
+ * `cd a && X=1 uv run pytest -q` needs cd, uv and pytest. Whatever follows `;`, `||` or `|` runs
+ * after the tests, also when they failed, so its absence explains nothing.
+ */
 function programsOf(line: string): string[] {
-  return line.split(/&&|\|\||[;|]/).flatMap(step => {
+  return line.split(/\|\||[;|]/)[0].split("&&").flatMap(step => {
     const words = step.trim().split(/\s+/).map(word => word.replace(/^["']|["']$/g, ""));
     while (words.length && (/^\w+=/.test(words[0]) || /^(?:cross-env|env|exec|time)$/.test(words[0]))) words.shift();
     const wrapped = /^(?:uv|poetry|pipenv|pdm|hatch|rye)$/.test(words[0] ?? "") && words[1] === "run" ? words[2]
