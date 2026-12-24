@@ -1648,7 +1648,7 @@ export async function main(): Promise<void> {
     return;
   }
   if (options.command === "update") {
-    const { migrateGwConfig } = await import("../config/index.js");
+    const { migrateGwConfig, GATE_REMOVED_NOTE } = await import("../config/index.js");
     let ides: IdeId[] | undefined = options.ides.length > 0 ? options.ides : undefined;
     if (!ides && readline && !options.yes) {
       ides = await selectIdes(options, readline);
@@ -1656,11 +1656,18 @@ export async function main(): Promise<void> {
     if (!options.dryRun) {
       const migration = await migrateGwConfig(options.root);
       if (migration.changed) output.write(`Configuration migrated to schema ${migration.config.schemaVersion}.\n`);
+      if (migration.gateRemoved) output.write(`${GATE_REMOVED_NOTE}\n`);
     }
     const result = ides && ides.length > 0
       ? await install(options.root, ides, { dryRun: options.dryRun, force: options.force, packageVersion: version, promptOverwrite })
       : await update(options.root, { dryRun: options.dryRun, force: options.force, packageVersion: version, promptOverwrite });
     printResult("Update complete", result, options.dryRun);
+    if (!options.dryRun && !existsSync(path.join(options.root, ".graphward/graph/dependency-graph.json"))) {
+      // The graph is not committed: a clone or worktree has none until it is built here.
+      const { buildGraph } = await import("../graph/index.js");
+      const graph = await buildGraph(options.root);
+      output.write(`Code graph built: ${graph.fileCount} files.\n`);
+    }
     process.exitCode = result.conflicts > 0 ? 1 : 0;
     if (readline) readline.close();
     return;

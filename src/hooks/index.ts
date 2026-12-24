@@ -24,6 +24,8 @@ import { defaultGwConfig, loadGwConfig } from "../config/index.js";
 import { toCanonicalPath } from "../providers/workspace.js";
 import { execFile, spawn } from "node:child_process";
 import { hostEnv } from "../process/host-env.js";
+import { backgroundCwd } from "../process/background.js";
+import { typedPrompt } from "./machine-messages.js";
 import { withLock } from "../manifest/lock.js";
 import type ts from "typescript";
 import { createRequire } from "node:module";
@@ -219,7 +221,9 @@ export function claudeCodeHookSettings(): string {
         SessionStart: [{ hooks: [{ type: "command", command: hookCommand("session-start") }] }],
         PreToolUse: [
           // Anchored: an unanchored regex matcher also fires on TodoWrite, BashOutput, etc.
-          { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|AskUserQuestion|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("pre-tool-use"), onFailure: "block" }] },
+          // A hook that cannot start (Node or the package moved) must not stop the agent: the command
+          // holds absolute paths, and "block" would refuse every edit and shell command, repairs included.
+          { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|AskUserQuestion|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("pre-tool-use"), onFailure: "continue" }] },
         ],
         PostToolUse: [
           { matcher: "^(Edit|Write|NotebookEdit|MultiEdit|Bash|PowerShell|Task|Agent|AskUserQuestion|ExitPlanMode|mcp__.*)$", hooks: [{ type: "command", command: hookCommand("post-tool-use") }] },
@@ -948,6 +952,8 @@ interface SessionState {
   unavailableValidation?: { identity: string; quote: string; host: HookHost; recordedAt: string };
   /** The exact unverified state Stop last blocked on; blocking it again in the same turn cannot help. */
   stopBlock?: string;
+  /** The missing test program this session was already told about. */
+  missingRunner?: string;
   /** Hosts without a prompt-submit event: digest of the last prompt already observed from a tool event. */
   observedPrompt?: string;
   /** Copilot: the note its prompt hook could not deliver, waiting for the next tool call. */
@@ -1105,6 +1111,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       validationCommands: Array.isArray(parsed.validationCommands) ? parsed.validationCommands : [],
       unavailableValidation: parsed.unavailableValidation,
       stopBlock: typeof parsed.stopBlock === "string" ? parsed.stopBlock : undefined,
+      missingRunner: typeof parsed.missingRunner === "string" ? parsed.missingRunner : undefined,
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
       pendingNote: typeof parsed.pendingNote === "string" ? parsed.pendingNote : undefined,
       sentBack: typeof parsed.sentBack === "string" ? parsed.sentBack : undefined,
@@ -1770,7 +1777,7 @@ async function startEarlyVerify(root: string): Promise<void> {
   if (config.stopVerify !== "auto" || config.verifyScope !== "affected" || config.earlyVerify === "off" || !config.requireValidationOnStop) return;
   const verify = await import("../verify/index.js");
   const invocation = resolveRuntimeInvocation();
-  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: root, detached: true, windowsHide: true, stdio: "ignore", env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "early" } });
+  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore", env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "early" } });
   child.on("error", () => {});
   child.unref();
 }
@@ -1875,7 +1882,7 @@ async function startWiderRun(root: string, required: string[], changed: string[]
   try {
     const invocation = resolveRuntimeInvocation();
     const child = spawn(invocation.command, [...invocation.args, "verify", root], {
-      cwd: root, detached: true, windowsHide: true, stdio: "ignore",
+      cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore",
       env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "background" },
     });
     child.on("error", () => {});
@@ -1915,7 +1922,7 @@ async function unreportedBackgroundFailure(root: string, files: string[]): Promi
   ].filter(Boolean).join("\n");
 }
 
-async function verifyAtStop(root: string, candidates: string[], config: HookConfig, agentPassed: string[] = []): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string }> {
+async function verifyAtStop(root: string, candidates: string[], config: HookConfig, agentPassed: string[] = []): Promise<{ kind: "pass" | "fail" | "unavailable"; message: string; missingRunner?: string }> {
   const verify = await import("../verify/index.js");
   // Direct tests first: they catch a broken module in seconds. A file only tested through another
   // module has no direct test, so the whole selection runs at Stop as before.
@@ -1934,7 +1941,10 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
   };
   // A run that timed out or saw files change says nothing about the code: it is "not verified",
   // never a failure, whether it just ran or is reused below.
+  const absent = (record: import("../verify/index.js").VerificationRecord) => record.commands.map(run => verify.missingRunner(run)).find(Boolean);
   const inconclusive = (record: import("../verify/index.js").VerificationRecord): string | undefined => {
+    const missing = absent(record);
+    if (missing) return `The tests could not start: \`${missing}\` is not installed here, or not on the PATH your coding agent was started with.`;
     if (record.commands.some(run => run.timedOut)) return `The affected tests did not finish within the ${Math.round(budget / 1000)} s Stop budget.`;
     if (record.changedDuringChecks?.length) return `Files changed while GraphWard verified them (${record.changedDuringChecks.slice(0, 3).join(", ")}); verification must see a stable tree.`;
     // The affected tests passed and only a whole-project lint failed. Lint runs over every file,
@@ -1958,7 +1968,7 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
     }
     if (same) {
       const reason = inconclusive(last);
-      return reason ? { kind: "unavailable", message: `${reason} (Unchanged since that run, so not re-run.)` } : { kind: "fail", message: failure(last, true) };
+      return reason ? { kind: "unavailable", message: `${reason} (Unchanged since that run, so not re-run.)`, missingRunner: absent(last) } : { kind: "fail", message: failure(last, true) };
     }
   }
   let record: import("../verify/index.js").VerificationRecord;
@@ -1976,7 +1986,7 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
     return { kind: "pass", message: "" };
   }
   const reason = inconclusive(record);
-  if (reason) return { kind: "unavailable", message: reason };
+  if (reason) return { kind: "unavailable", message: reason, missingRunner: absent(record) };
   return { kind: "fail", message: failure(record, false) };
 }
 
@@ -2077,6 +2087,12 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
     const auto = await verifyAtStop(root, candidates, config, own.passed);
     if (auto.kind === "pass") return ALLOW;
     if (auto.kind === "fail") return blockOnce(auto.message);
+    // Nothing in the project can fix a program this machine lacks, so say it once, not every turn.
+    if (auto.missingRunner && !config.stopBlockUnverified) {
+      if (state.missingRunner === auto.missingRunner) return ALLOW;
+      await writeState(root, input, { ...state, missingRunner: auto.missingRunner }).catch(() => {});
+      return notice(`GraphWard: your changes are not tested. ${auto.message} Start the agent from the environment that has it, or set \`verifyCommands\` under \`hooks\` in .graphward/gw.config.json. Shown once per session.`);
+    }
     // A change the affected tests could not cover in time is reported, not blocked: blocking sent
     // agents into multi-minute full-suite runs on every turn. CI or `gw verify` covers it.
     if (!config.stopBlockUnverified) return notice(`GraphWard: not verified in this turn. ${auto.message} Run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\` or rely on CI before shipping.`);
@@ -2101,7 +2117,7 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
 
   if (lastFailed && records[0] === lastFailed) {
     const failing = lastFailed.commands.find((c) => c.exitCode !== 0);
-    if (failing) {
+    if (failing && !verify.missingRunner(failing)) {
       reason.push(`The last run FAILED: \`${failing.command}\` exited ${failing.exitCode}.`);
       if (failing.outputTail) reason.push(failing.outputTail.trim().split("\n").slice(-6).join("\n"));
     }
@@ -2308,6 +2324,11 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
  * sub-agent's task is not the user's request. Neither gets a note.
  */
 async function promptNote(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
+  if (typeof input.prompt === "string") {
+    const typed = typedPrompt(input.prompt);
+    if (typed === undefined) return ALLOW;
+    if (typed !== input.prompt) input = { ...input, prompt: typed };
+  }
   if (host === "claude-code" || host === "codex") return onUserPrompt(root, input, config, host);
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (!prompt || input.subagent === true) return ALLOW;
@@ -2363,6 +2384,17 @@ async function lastUserPrompt(file: string): Promise<string | undefined> {
 }
 
 /**
+ * The code graph is not committed, so a fresh clone or worktree has GraphWard's hooks and settings
+ * but no graph, and every note and affected-test run would stay empty. Build it once, detached.
+ */
+async function buildMissingGraph(root: string): Promise<void> {
+  if (existsSync(path.join(root, ".graphward/graph/dependency-graph.json")) || !existsSync(path.join(root, ".graphward/gw.config.json"))) return;
+  if (process.env.NODE_TEST_CONTEXT && process.env.GRAPHWARD_BACKGROUND_GRAPH !== "1") return;
+  const { startBackgroundGraphBuild } = await import("../context/preparation.js");
+  await startBackgroundGraphBuild(root);
+}
+
+/**
  * Run a hook event. Managed mutation failures deny; advisory event failures
  * remain unavailable rather than certifying readiness.
  */
@@ -2370,6 +2402,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
   try {
     if (host === "claude-code" && handledByOwnHooks(event, root, input)) return { exitCode: 0 };
     const config = await loadHookConfig(root);
+    if (event === "session-start" || event === "user-prompt-submit") await buildMissingGraph(root).catch(() => {});
     let decision: HookDecision;
     switch (event) {
       case "session-start": decision = await onSessionStart(root, input, config, host); break;
@@ -2378,7 +2411,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
         // Antigravity has no prompt-submit event but sends the prompt (lastUserInput) with every tool
         // call. Observe each new prompt once, as UserPromptSubmit would, so prompt-derived scoping and
         // a pasted approval challenge work there too.
-        if ((host === "antigravity" || host === "antigravity-cli") && typeof input.prompt === "string" && input.session_id) {
+        if ((host === "antigravity" || host === "antigravity-cli") && typeof input.prompt === "string" && typedPrompt(input.prompt) !== undefined && input.session_id) {
           const state = await readState(root, input);
           const promptDigest = digest(input.prompt);
           if (state.observedPrompt !== promptDigest) {

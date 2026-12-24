@@ -96,18 +96,31 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
     onProgress: message => { const phase = friendlyPhase(message); if (phase) update(phase); },
   }), () => "GraphWard is set up");
 
-  const providers = result.providers.statuses.map(status => `${status.displayName} ${status.health === "healthy" ? ui.green("ready") : ui.yellow(status.health)}`);
   const conflicts = result.setup.installOp.conflicts;
   const indexing = "background" in result.cce && result.cce.background;
+  // "Ready" means it worked on this project, not only that the program is installed.
+  const failed = result.providers.statuses.filter(status => status.health === "healthy" && !(status.name === "cce" ? indexing || result.cce.ok : result.graphify.ok));
+  const providers = result.providers.statuses.map(status => `${status.displayName} ${status.health !== "healthy" ? ui.yellow(status.health) : failed.includes(status) ? ui.yellow("not working yet") : ui.green("ready")}`);
   ui.note([
     `${ui.dim("Agents")}     ${result.setup.ides.map(id => IDE_LABELS[id] ?? id).join(", ")}`,
     `${ui.dim("Code graph")} ${result.setup.graph ? `${plural(result.setup.graph.fileCount, "file")}, ${plural(result.setup.graph.edgeCount, "link")}` : "not built"}`,
     `${ui.dim("Search")}     ${profile === "lightweight" ? "built-in" : providers.join(" · ") || "built-in"}`,
     ...(indexing ? [`${ui.dim("           ")}semantic index is building in the background; built-in search is used until it is ready`] : []),
+    ...result.providers.statuses.filter(status => failed.includes(status) || (status.health !== "healthy" && status.health !== "disabled")).map(status => {
+      const reason = failed.includes(status) ? failureReason(status.name === "cce" ? result.cce : result.graphify) : failureReason(status);
+      return `${ui.yellow("▲")} ${status.displayName}: ${reason} Built-in search is used; ${ui.cyan(failed.includes(status) ? "graphward update" : "graphward providers install")} tries again.`;
+    }),
     ...(conflicts ? [`${ui.yellow("▲")} ${conflicts} file(s) you edited were left as they are; run ${ui.cyan("graphward update --force")} to replace them.`] : []),
   ]);
   ui.outro(nextSteps(ui, result.setup.ides, options.root));
   return result.ok ? 0 : 1;
+}
+
+/** Why a search tool did not work here, in one line: the last line a failed program wrote is its reason. */
+function failureReason(result: { message: string; status?: { message?: string } }): string {
+  const detail = (result.status?.message ?? "").split("\n").map(line => line.trim()).filter(Boolean).pop();
+  const text = (detail && /failed/i.test(result.status?.message ?? "") ? detail : result.message.split(";")[0]).slice(0, 200);
+  return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
 /** What the user does next, in their agent's words. */
@@ -127,12 +140,14 @@ export function nextSteps(ui: Ui, ides: IdeId[], root?: string): string[] {
 export async function runUpdate(ui: Ui, options: FlowOptions & { force?: boolean }, display: { framed?: boolean } = {}): Promise<number> {
   if (!display.framed) ui.intro(`GraphWard ${options.version}`, displayPath(options.root));
   if (!isInstalled(options.root)) { ui.outro([`GraphWard is not set up here yet. Run ${ui.cyan("graphward")}.`]); return 1; }
-  const { migrateGwConfig, unsetRecommendedHookSettings, chooseRecommendedHookSettings } = await import("../config/index.js");
+  const { migrateGwConfig, GATE_REMOVED_NOTE, unsetRecommendedHookSettings, chooseRecommendedHookSettings } = await import("../config/index.js");
   const { update } = await import("../installer/index.js");
+  let gateRemoved = false;
   const installed = await ui.step("Updating the agent integration", async () => {
-    await migrateGwConfig(options.root);
+    gateRemoved = (await migrateGwConfig(options.root)).gateRemoved === true;
     return update(options.root, { packageVersion: options.version, force: options.force });
   }, op => `Agent integration up to date${op.changed ? ` (${op.changed} file(s) refreshed)` : ""}`);
+  if (gateRemoved) ui.note([GATE_REMOVED_NOTE]);
   // Settings added since this project was set up change how checks and approvals work, so they
   // are offered, never switched on silently.
   let unset = await unsetRecommendedHookSettings(options.root);
@@ -168,7 +183,16 @@ export async function runStatus(ui: Ui, root: string, display: { framed?: boolea
     else ui.note([ui.dim(text.trim())]);
   }
   const versionDrift = /differs from canonical/.test(health.text);
-  ui.outro([health.ok ? ui.green("All good.") : versionDrift ? `Needs attention: run ${ui.cyan("graphward update")}.` : `Needs attention: see the ${ui.red("✖")} lines above; ${ui.cyan("graphward update")} fixes most of them.`]);
+  // A stale index is normal after an edit; a tool that is missing or broken is not "all good".
+  type Tools = { policy?: string; statuses?: Array<{ name: string; displayName: string; health: string }>; projectRuns?: Array<{ name: string; health: string }> };
+  const tools = (health.json as { providers?: Tools }).providers;
+  const missing = tools?.policy === "native" ? [] : (tools?.statuses ?? []).filter(status => status.health !== "disabled"
+    && (status.health !== "healthy" || (tools?.projectRuns ?? []).some(run => run.name === status.name && (run.health === "missing" || run.health === "invalid"))));
+  const retry = missing.some(status => status.health !== "healthy") ? "graphward providers install" : "graphward update";
+  const healthy = missing.length
+    ? `${ui.green("Working")} with built-in search. Not ready: ${missing.map(status => status.displayName).join(", ")}; ${ui.cyan(retry)} sets ${missing.length === 1 ? "it" : "them"} up.`
+    : ui.green("All good.");
+  ui.outro([health.ok ? healthy : versionDrift ? `Needs attention: run ${ui.cyan("graphward update")}.` : `Needs attention: see the ${ui.red("✖")} lines above; ${ui.cyan("graphward update")} fixes most of them.`]);
   return health.ok ? 0 : 1;
 }
 

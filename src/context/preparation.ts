@@ -6,6 +6,7 @@ import { acquireLock } from "../manifest/lock.js";
 import { buildGraph, ensureFreshGraph } from "../graph/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { hostEnv } from "../process/host-env.js";
+import { backgroundCwd } from "../process/background.js";
 import { computeProviderSourceSnapshot, toCanonicalPath } from "../providers/workspace.js";
 import { inspectProjectProviderRuns, type ProjectProviderRunStatus } from "../providers/project-status.js";
 import { providerStatus } from "../providers/manager.js";
@@ -28,7 +29,7 @@ const GRAPH_REBUILD_STALE_MS = 15 * 60_000;
  * Start one detached `gw map` so a full graph rebuild survives the hook that needed it. A hook
  * killed at its time limit never saved its rebuild, so every later edit started it again.
  */
-async function startBackgroundGraphBuild(root: string): Promise<string> {
+export async function startBackgroundGraphBuild(root: string): Promise<string> {
   if (process.env.GRAPHWARD_NO_BACKGROUND_INDEX === "1") return `${GRAPH_DEFERRED_NOTE} (background jobs disabled); the current graph is used.`;
   const marker = path.join(root, GRAPH_REBUILD_MARKER);
   try {
@@ -39,7 +40,7 @@ async function startBackgroundGraphBuild(root: string): Promise<string> {
   try {
     const { spawn } = await import("node:child_process");
     const invocation = resolveRuntimeInvocation();
-    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: root, detached: true, windowsHide: true, stdio: "ignore", env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore", env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
     if (!child.pid) return `${GRAPH_DEFERRED_NOTE} could not start; the current graph is used.`;
     child.unref();
     await mkdir(path.dirname(marker), { recursive: true });

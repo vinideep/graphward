@@ -124,9 +124,10 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
   let installOp: OperationResult;
   let wasUpdate = false;
   if (!options.dryRun) {
-    const { migrateGwConfig } = await import("../config/index.js");
+    const { migrateGwConfig, GATE_REMOVED_NOTE } = await import("../config/index.js");
     const migration = await migrateGwConfig(root);
     if (migration.changed) log(`Migrated configuration to schema ${migration.config.schemaVersion}.`);
+    if (migration.gateRemoved) log(GATE_REMOVED_NOTE);
   }
   if (alreadyInstalled) {
     const { readManifest } = await import("../manifest/index.js");

@@ -72,11 +72,14 @@ export function graphNeedsRebuild(graph: { builder?: number; nodes: Array<{ path
 }
 
 /**
- * Whether an incremental update of `files` must rebuild the native graph in full anyway: a graph
- * input changed, an unresolved import may now resolve (no diagnostic ownership index), or the
+ * Whether an incremental update of `files` must rebuild the native graph in full anyway: there is no
+ * graph to extend, a graph input changed, an unresolved import may now resolve (no diagnostic ownership index), or the
  * graph predates the current builder.
  */
 function incrementalNeedsFullBuild(existing: DependencyGraph | null | undefined, files: string[]): boolean {
+  // Merging into nothing would save a graph of the changed files alone, which later updates then
+  // extend: a clone kept a handful of files mapped and still reported itself up to date.
+  if (!existing?.nodes.some(node => node.kind === "module")) return true;
   return files.some(file => GRAPH_INPUT_RE.test(file)) || !!existing?.unknowns.some(item => item.startsWith("unresolved import")) || !!(existing && graphNeedsRebuild(existing));
 }
 

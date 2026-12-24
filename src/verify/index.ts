@@ -20,9 +20,11 @@
  */
 
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { lstat, mkdir, readFile, writeFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { runProcess } from "../process/index.js";
+import { hostEnv } from "../process/host-env.js";
 import { parseGitStatusPaths } from "./git-paths.js";
 import { quoteFileArguments, resolveRuntimeInvocation } from "../runtime/invocation.js";
 import { narrowableCommand, scriptTemplate, type NarrowableCommand } from "./test-commands.js";
@@ -183,6 +185,18 @@ export async function changedFiles(root: string): Promise<string[]> {
 // Command discovery
 // ---------------------------------------------------------------------------
 
+/**
+ * pytest from the project's own virtual environment when it has one. Coding agents are usually
+ * started outside it, where a bare `pytest` is missing or belongs to another environment.
+ */
+function projectPytest(root: string): string {
+  const windows = process.platform === "win32";
+  for (const environment of [".venv", "venv"]) {
+    if (existsSync(path.join(root, environment, windows ? "Scripts/pytest.exe" : "bin/pytest"))) return windows ? `${environment}\\Scripts\\pytest` : `${environment}/bin/pytest`;
+  }
+  return "pytest";
+}
+
 /** The project's own check commands, in the order they should run. */
 export async function detectCheckCommands(root: string): Promise<string[]> {
   const commands: string[] = [];
@@ -202,9 +216,9 @@ export async function detectCheckCommands(root: string): Promise<string[]> {
   } catch { /* not a node project */ }
 
   for (const [marker, cmd] of [
-    ["pyproject.toml", "pytest"],
-    ["setup.cfg", "pytest"],
-    ["tox.ini", "pytest"],
+    ["pyproject.toml", projectPytest(root)],
+    ["setup.cfg", projectPytest(root)],
+    ["tox.ini", projectPytest(root)],
     ["Cargo.toml", "cargo test"],
     ["go.mod", "go test ./..."],
     ["Gemfile", "bundle exec rspec"],
@@ -372,6 +386,24 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
 // Running verification
 // ---------------------------------------------------------------------------
 
+/**
+ * The program a check needed and this machine does not have, when that is why the check failed. Such
+ * a run says nothing about the code. The name must be the check's own program (written in the command
+ * or in the package script it runs): a missing tool that a test itself calls is a real failure.
+ */
+export function missingRunner(run: Pick<CommandRun, "command" | "exitCode" | "outputTail">): string | undefined {
+  if (run.exitCode === 0 || !run.outputTail) return undefined;
+  const output = run.outputTail;
+  const name = /^(?:.*sh: )?(?:line \d+: |\d+: )?((?:\.?venv\/bin\/)?[\w.@+-]+): (?:command )?not found\s*$/m.exec(output)?.[1]
+    ?? /^(?:.*sh: )?(?:line \d+: |\d+: )?(\.?venv\/bin\/[\w.-]+): .*bad interpreter/m.exec(output)?.[1]
+    ?? /^error: Failed to spawn: `([\w.-]+)`/m.exec(output)?.[1]
+    ?? /^'([\w.@+-]+)' is not recognized as an internal or external command/m.exec(output)?.[1]
+    ?? /^.*python[\d.]*(?:\.exe)?: No module named ([\w.]+)\s*$/m.exec(output)?.[1];
+  if (!name) return undefined;
+  const named = (line: string) => line.split(/[\s"'&|;()]+/).includes(name);
+  return named(run.command) || output.split("\n").some(line => line.startsWith("> ") && named(line)) ? name : undefined;
+}
+
 async function runOne(root: string, command: string, timeoutMs: number, args?: string[], signal?: AbortSignal): Promise<CommandRun> {
   const started = Date.now();
   // Verification commands are explicitly configured project commands. Invoke
@@ -386,7 +418,7 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
   // nested `node --test` then skips every file and exits 0: a "pass" that ran nothing.
   // Variables Claude Code sets for hooks only are dropped too: at Stop they made a project's test
   // fail that passes in every shell (a tool under test took this project for its own).
-  const { NODE_TEST_CONTEXT: _nestedTestContext, CLAUDE_PROJECT_DIR: _hookProject, CLAUDE_ENV_FILE: _hookEnvFile, CLAUDE_PLUGIN_ROOT: _hookPlugin, ...env } = process.env;
+  const { NODE_TEST_CONTEXT: _nestedTestContext, CLAUDE_PROJECT_DIR: _hookProject, CLAUDE_ENV_FILE: _hookEnvFile, CLAUDE_PLUGIN_ROOT: _hookPlugin, ...env } = hostEnv();
   // A check that itself verifies this project must not wait for the run it belongs to.
   const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env: { ...env, [VERIFYING_ENV]: await realpath(root) }, signal });
   return {
