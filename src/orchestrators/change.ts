@@ -68,7 +68,9 @@ export async function syncEngineeringKnowledge(root: string, files?: string[]) {
   const ccePromise = cceHealthy ? runCceIndex(root) : Promise.resolve({ ok: false, degraded: providers.policy !== "native", message: "CCE unavailable or disabled; native retrieval remains active." });
   const graphify = graphifyHealthy ? await runGraphifyExtraction(root) : { ok: false, degraded: providers.policy !== "native", message: "Graphify unavailable or disabled; native graph synchronization used." };
   const [graph, facts] = await Promise.all([
-    buildGraph(root, changed.length > 0 && changed.length <= 200 ? { update: true, files: changed, providerEvidence: graphify.ok } : { providerEvidence: graphify.ok }),
+    // Only files the caller named are a complete list. Uncommitted changes are not: a pull or a branch
+    // switch since the last graph leaves other files out of date.
+    buildGraph(root, files?.length && files.length <= 200 ? { update: true, files, providerEvidence: graphify.ok } : { providerEvidence: graphify.ok }),
     deriveFacts(root),
   ]);
   const derived = await deriveClaims(root, { facts });

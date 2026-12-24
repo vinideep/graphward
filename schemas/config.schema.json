@@ -3,7 +3,7 @@
   "title": "GraphWard Project Config",
   "type": "object",
   "properties": {
-    "schemaVersion": { "type": "number", "const": 2 },
+    "schemaVersion": { "type": "number", "enum": [2, 3] },
     "workflow": {
       "type": "object",
       "properties": { "mode": { "type": "string", "enum": ["strict", "concise"], "default": "strict" } }

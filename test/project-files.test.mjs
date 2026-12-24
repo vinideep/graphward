@@ -107,7 +107,7 @@ test("legacy token budgets are read and migrated atomically into gw.config.json"
   const migration = await migrateEiConfig(root);
   assert.equal(migration.changed, true);
   const persisted = JSON.parse(await readFile(path.join(root, ".graphward", "gw.config.json"), "utf8"));
-  assert.equal(persisted.schemaVersion, 2);
+  assert.equal(persisted.schemaVersion, 3);
   assert.equal(persisted.tokenBudgets.get_graph, 3210);
   assert.equal((await migrateEiConfig(root)).changed, false);
 });

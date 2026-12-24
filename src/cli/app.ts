@@ -1073,18 +1073,12 @@ export async function main(): Promise<void> {
 
   if (options.command === "map") {
     const { buildGraph } = await import("../graph/index.js");
-    let result: Awaited<ReturnType<typeof buildGraph>>;
-    try {
-      result = await buildGraph(options.root, {
-        update: options.update_,
-        files: options.files.length > 0 ? options.files : undefined,
-        // A hook-started background rebuild never runs indexers; an explicit `gw map` does.
-        scipIndexers: process.env.GRAPHWARD_BACKGROUND_INDEX !== "1",
-      });
-    } finally {
-      // Started by the hook fast path: clear its marker so the next deferral can start a new job.
-      if (process.env.GRAPHWARD_BACKGROUND_INDEX === "1") await (await import("node:fs/promises")).rm(path.join(options.root, ".graphward/.graph-rebuild.json"), { force: true });
-    }
+    const result = await buildGraph(options.root, {
+      update: options.update_,
+      files: options.files.length > 0 ? options.files : undefined,
+      // A hook-started background rebuild never runs indexers; an explicit `gw map` does.
+      scipIndexers: process.env.GRAPHWARD_BACKGROUND_INDEX !== "1",
+    });
     output.write(`Graph built: ${result.graphPath}\n`);
     output.write(`  ${result.nodeCount} nodes, ${result.edgeCount} edges (${result.fileCount} source files scanned)\n`);
     if (result.wasIncremental) output.write("  [incremental update]\n");
@@ -1648,7 +1642,7 @@ export async function main(): Promise<void> {
     return;
   }
   if (options.command === "update") {
-    const { migrateGwConfig } = await import("../config/index.js");
+    const { migrateGwConfig, GATE_REMOVED_NOTE } = await import("../config/index.js");
     let ides: IdeId[] | undefined = options.ides.length > 0 ? options.ides : undefined;
     if (!ides && readline && !options.yes) {
       ides = await selectIdes(options, readline);
@@ -1656,11 +1650,18 @@ export async function main(): Promise<void> {
     if (!options.dryRun) {
       const migration = await migrateGwConfig(options.root);
       if (migration.changed) output.write(`Configuration migrated to schema ${migration.config.schemaVersion}.\n`);
+      if (migration.gateRemoved) output.write(`${GATE_REMOVED_NOTE}\n`);
     }
     const result = ides && ides.length > 0
       ? await install(options.root, ides, { dryRun: options.dryRun, force: options.force, packageVersion: version, promptOverwrite })
       : await update(options.root, { dryRun: options.dryRun, force: options.force, packageVersion: version, promptOverwrite });
     printResult("Update complete", result, options.dryRun);
+    if (!options.dryRun && !existsSync(path.join(options.root, ".graphward/graph/dependency-graph.json"))) {
+      // The graph is not committed: a clone or worktree has none until it is built here.
+      const { buildGraph } = await import("../graph/index.js");
+      const graph = await buildGraph(options.root);
+      output.write(`Code graph built: ${graph.fileCount} files.\n`);
+    }
     process.exitCode = result.conflicts > 0 ? 1 : 0;
     if (readline) readline.close();
     return;

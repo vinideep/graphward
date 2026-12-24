@@ -20,9 +20,11 @@
  */
 
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, writeFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { runProcess } from "../process/index.js";
+import { hostEnv } from "../process/host-env.js";
 import { parseGitStatusPaths } from "./git-paths.js";
 import { quoteFileArguments, resolveRuntimeInvocation } from "../runtime/invocation.js";
 import { narrowableCommand, scriptTemplate, type NarrowableCommand } from "./test-commands.js";
@@ -183,6 +185,28 @@ export async function changedFiles(root: string): Promise<string[]> {
 // Command discovery
 // ---------------------------------------------------------------------------
 
+/**
+ * pytest from the project's own virtual environment when it has one. Coding agents are usually
+ * started outside it, where a bare `pytest` is missing or belongs to another environment.
+ */
+function projectPytest(root: string): string {
+  for (const environment of [".venv", "venv"]) {
+    const at = (file: string) => path.join(root, environment, file);
+    if (process.platform === "win32") {
+      if (existsSync(at("Scripts/pytest.exe")) && existsSync(at("Scripts/python.exe"))) return `${environment}\\Scripts\\pytest`;
+      continue;
+    }
+    // A moved, copied or half-deleted environment still has the script, but not the Python it names.
+    if (!existsSync(at("bin/pytest")) || !existsSync(at("bin/python"))) continue;
+    try {
+      const [first, second = ""] = readFileSync(at("bin/pytest"), "utf8").split("\n", 2);
+      const interpreters = [/^#!\s*(\/\S+)/.exec(first)?.[1], /^'{3}exec' (?:"([^"]+)"|(\S+))/.exec(second)?.slice(1).find(Boolean)];
+      if (interpreters.every(file => !file || existsSync(file))) return `${environment}/bin/pytest`;
+    } catch { /* unreadable: not usable either */ }
+  }
+  return "pytest";
+}
+
 /** The project's own check commands, in the order they should run. */
 export async function detectCheckCommands(root: string): Promise<string[]> {
   const commands: string[] = [];
@@ -202,9 +226,9 @@ export async function detectCheckCommands(root: string): Promise<string[]> {
   } catch { /* not a node project */ }
 
   for (const [marker, cmd] of [
-    ["pyproject.toml", "pytest"],
-    ["setup.cfg", "pytest"],
-    ["tox.ini", "pytest"],
+    ["pyproject.toml", projectPytest(root)],
+    ["setup.cfg", projectPytest(root)],
+    ["tox.ini", projectPytest(root)],
     ["Cargo.toml", "cargo test"],
     ["go.mod", "go test ./..."],
     ["Gemfile", "bundle exec rspec"],
@@ -372,6 +396,62 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
 // Running verification
 // ---------------------------------------------------------------------------
 
+/** Any sign that tests ran: then a missing program is something a test called, and the failure is real. */
+const TESTS_RAN = /^\s*(?:not )?ok \d+\b|^# (?:tests|pass|fail) \d|\b\d+ (?:passed|failed|passing|failing|errors?)\b|\b\d+ (?:examples?|failures?)\b|AssertionError|^\s*\d+\) |^Failing tests:|^FAILED\b|^={3,}|^\s*(?:✓|✔|✕|✖|×|PASS|FAIL)\s/m;
+
+/**
+ * The programs a shell line needs before its tests can run, and what a wrapper starts:
+ * `cd a && X=1 uv run pytest -q` needs cd, uv and pytest. Whatever follows `;`, `||` or `|` runs
+ * after the tests, also when they failed, so its absence explains nothing.
+ */
+function programsOf(line: string): string[] {
+  return line.split(/\|\||[;|]/)[0].split("&&").flatMap(step => {
+    const words = step.trim().split(/\s+/).map(word => word.replace(/^["']|["']$/g, ""));
+    while (words.length && (/^\w+=/.test(words[0]) || /^(?:cross-env|env|exec|time)$/.test(words[0]))) words.shift();
+    const wrapped = /^(?:uv|poetry|pipenv|pdm|hatch|rye)$/.test(words[0] ?? "") && words[1] === "run" ? words[2]
+      : /(?:^|[\\/])python[\d.]*$/.test(words[0] ?? "") && words[1] === "-m" ? words[2]
+      : /^(?:bundle|npx)$/.test(words[0] ?? "") ? words.slice(1).find(word => word !== "exec" && !word.startsWith("-")) : undefined;
+    return [words[0], wrapped].filter((word): word is string => !!word);
+  });
+}
+
+/**
+ * The program a check needed and this machine does not have, when that is why the check failed. Such
+ * a run says nothing about the code. Hiding a real failure would be worse than reporting a missing
+ * tool as one, so it must be the check's own program (in the command, or in the package script the
+ * package manager printed before it), and nothing may show that tests ran.
+ */
+export function missingRunner(run: Pick<CommandRun, "command" | "exitCode" | "outputTail">): string | undefined {
+  if (run.exitCode === 0 || !run.outputTail || TESTS_RAN.test(run.outputTail)) return undefined;
+  const PROGRAM = "((?:\\.?venv\\/bin\\/)?[\\w.@+-]+)";
+  const SHELL = "^(?:[^\\s:]*sh: )?(?:line \\d+: |\\d+: )?";
+  const forms: Array<[pattern: RegExp, anyExitCode?: true]> = [
+    [new RegExp(`${SHELL}${PROGRAM}: (?:command )?not found\\s*$`)],
+    [new RegExp(`${SHELL}${PROGRAM}: .*bad interpreter`)],
+    [new RegExp(`${SHELL}${PROGRAM}: cannot execute: required file not found`)],
+    [/^(?:bundler: |zsh: )?command not found: ([\w.@+-]+)\s*$/],
+    // These report a missing program with an ordinary exit code.
+    [/^Command not found: ([\w.@+-]+)\s*$/, true],
+    [/^'([\w.@+-]+)' is not recognized as an internal or external command/, true],
+    [/^error: Failed to spawn: `([\w.@+-]+)`/, true],
+    [/npx canceled due to missing packages and no YES option: \["([\w.-]+)@/, true],
+    [/python[\d.]*(?:\.exe)?: No module named ([\w-]+)\s*$/, true],
+  ];
+  const started = new Set(programsOf(run.command));
+  const packageManager = /(?:^|&&\s*)(?:npm|pnpm|yarn|bun)\s/.test(run.command);
+  for (const raw of run.outputTail.split("\n")) {
+    const line = raw.trimEnd();
+    for (const [pattern, anyExitCode] of forms) {
+      const name = pattern.exec(line)?.[1];
+      if (name && started.has(name) && (anyExitCode || run.exitCode === 127 || run.exitCode === 126)) return name;
+    }
+    // npm and pnpm print the script as "> vitest run", yarn as "$ vitest run".
+    const script = packageManager ? /^[>$] (.+)$/.exec(line)?.[1] : undefined;
+    if (script) for (const program of programsOf(script)) started.add(program);
+  }
+  return undefined;
+}
+
 async function runOne(root: string, command: string, timeoutMs: number, args?: string[], signal?: AbortSignal): Promise<CommandRun> {
   const started = Date.now();
   // Verification commands are explicitly configured project commands. Invoke
@@ -386,9 +466,12 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
   // nested `node --test` then skips every file and exits 0: a "pass" that ran nothing.
   // Variables Claude Code sets for hooks only are dropped too: at Stop they made a project's test
   // fail that passes in every shell (a tool under test took this project for its own).
-  const { NODE_TEST_CONTEXT: _nestedTestContext, CLAUDE_PROJECT_DIR: _hookProject, CLAUDE_ENV_FILE: _hookEnvFile, CLAUDE_PLUGIN_ROOT: _hookPlugin, ...env } = process.env;
+  const { NODE_TEST_CONTEXT: _nestedTestContext, CLAUDE_PROJECT_DIR: _hookProject, CLAUDE_ENV_FILE: _hookEnvFile, CLAUDE_PLUGIN_ROOT: _hookPlugin, ...env } = hostEnv();
+  // GraphWard writes `npx vitest run <files>` itself. Without the project's node_modules, npx would
+  // download the newest version unasked and run the tests with that.
+  const ownNpx = /(?:^|&&\s*)npx (?:vitest run|jest --runTestsByPath)\s/.test(command) ? { npm_config_yes: "false" } : {};
   // A check that itself verifies this project must not wait for the run it belongs to.
-  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env: { ...env, [VERIFYING_ENV]: await realpath(root) }, signal });
+  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env: { ...env, ...ownNpx, [VERIFYING_ENV]: await realpath(root) }, signal });
   return {
     command,
     exitCode: result.exitCode,
