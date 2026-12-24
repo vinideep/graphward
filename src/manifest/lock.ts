@@ -15,13 +15,15 @@ export function lockIsHeld(error: unknown, platform: NodeJS.Platform = process.p
 export interface LockOptions {
   timeoutMs?: number;
   name?: string;
+  /** Where the lock file goes; the project's .graphward folder unless given. */
+  directory?: string;
   retryIntervalMs?: number;
 }
 
 export async function acquireLock(root: string, options?: LockOptions): Promise<() => Promise<void>> {
   const timeoutMs = options?.timeoutMs ?? 10000;
   const interval = options?.retryIntervalMs ?? 100;
-  const directory = path.join(root, '.graphward');
+  const directory = options?.directory ?? path.join(root, '.graphward');
   const lockFile = path.join(directory, options?.name ?? '.lock');
   if (path.dirname(lockFile) !== directory) throw new Error('Lock name must be a basename.');
   await fs.mkdir(directory, { recursive: true });

@@ -11,12 +11,14 @@ export interface PyCall { line: number; positional: number; keywords: string[]; 
 
 const escaped = (name: string) => name.replace(/[$]/g, "\\$&");
 
+const STRINGS = /#[^\n]*|("""|''')(?:\\[\s\S]|(?!\1)[\s\S])*(?:\1|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?/g;
+
 /** The source with comments blanked and strings emptied, at the same length and with the same lines. */
 export function pythonCode(source: string): string {
   const parts: string[] = [];
   const blank = (text: string) => text.replace(/[^\n]/g, " ");
   let from = 0;
-  for (const match of source.matchAll(/#[^\n]*|("""|''')(?:\\[\s\S]|(?!\1)[\s\S])*(?:\1|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?/g)) {
+  for (const match of source.matchAll(STRINGS)) {
     parts.push(source.slice(from, match.index));
     const text = match[0];
     parts.push(text[0] === "#" ? blank(text) : text.length < 2 ? " " : `"${blank(text.slice(1, -1))}"`);
@@ -24,6 +26,17 @@ export function pythonCode(source: string): string {
   }
   parts.push(source.slice(from));
   return parts.join("");
+}
+
+/** Whether a string or a bracket is still open at the end: an edit is half done. */
+export function pythonBroken(source: string): boolean {
+  for (const [text] of source.matchAll(STRINGS)) if (/^(?:"""|\'\'\')/.test(text) && (text.length < 6 || !text.endsWith(text.slice(0, 3)))) return true;
+  const open: string[] = [];
+  for (const [char] of pythonCode(source).matchAll(/[()[\]{}]/g)) {
+    if ("([{".includes(char)) open.push(char);
+    else if (")]}".indexOf(char) !== "([{".indexOf(open.pop() ?? "?")) return true;
+  }
+  return open.length > 0;
 }
 
 /** Line numbers by position, without counting from the start each time. */
@@ -119,10 +132,27 @@ export function pythonCalls(code: string, names: string[], objects: string[], me
   return calls;
 }
 
+/** The code with everything inside brackets blanked: there, `total=1` names an argument. */
+function outsideBrackets(code: string): string {
+  if (lastOutside?.code === code) return lastOutside.outside;
+  const parts: string[] = [];
+  let depth = 0, from = 0;
+  for (const match of code.matchAll(/[()[\]{}]/g)) {
+    const at = match.index!;
+    if ("([{".includes(match[0])) { if (!depth++) { parts.push(code.slice(from, at + 1)); from = at + 1; } }
+    else if (depth && !--depth) { parts.push(code.slice(from, at).replace(/[^\n]/g, " ")); from = at; }
+  }
+  parts.push(depth ? code.slice(from).replace(/[^\n]/g, " ") : code.slice(from));
+  lastOutside = { code, outside: parts.join("") };
+  return lastOutside.outside;
+}
+let lastOutside: { code: string; outside: string } | undefined;
+
 /** Whether `code` binds `name` other than by importing it: a parameter, a variable, a function. */
 export function bindsAgain(code: string, name: string): boolean {
   const word = escaped(name);
-  if (new RegExp(`(?:def|class)[ \\t]+${word}\\b|^[ \\t]*${word}[ \\t]*(?::[^=\\n]+)?=(?!=)|^[ \\t]*(?:[\\w.]+[ \\t]*,[ \\t]*)+${word}\\b[^\\n=(]*=(?!=)|^[ \\t]*${word}[ \\t]*,[^\\n=(]*=(?!=)|\\bfor[ \\t(]+(?:\\w+[ \\t]*,[ \\t(]*)*${word}\\b|\\b(?:with|except)\\b[^\\n]*\\bas[ \\t(]+${word}\\b|\\b${word}[ \\t]*:=`, "m").test(code)) return true;
+  if (new RegExp(`(?:def|class)[ \\t]+${word}\\b|\\bfor[ \\t(]+(?:\\w+[ \\t]*,[ \\t(]*)*${word}\\b|\\b(?:with|except)\\b[^\\n]*\\bas[ \\t(]+${word}\\b|\\b${word}[ \\t]*:=`).test(code)) return true;
+  if (new RegExp(`^[ \\t]*${word}[ \\t]*(?::[^=\\n]+)?=(?!=)|^[ \\t]*(?:[\\w.]+[ \\t]*,[ \\t]*)+${word}\\b[^\\n=(]*=(?!=)|^[ \\t]*${word}[ \\t]*,[^\\n=(]*=(?!=)`, "m").test(outsideBrackets(code))) return true;
   for (const match of code.matchAll(/\bdef[ \t]+\w+\s*(?:\[[^\]]*\]\s*)?\(/g)) if (itemsAt(code, match.index! + match[0].length - 1)?.some(item => new RegExp(`^\\*{0,2}${word}\\b`).test(item))) return true;
   for (const match of code.matchAll(/\blambda\b([^:\n]*):/g)) if (new RegExp(`(?<![\\w.=])${word}\\b`).test(match[1])) return true;
   return false;

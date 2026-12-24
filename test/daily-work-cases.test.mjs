@@ -75,9 +75,61 @@ test('shell edits: only what this command wrote, whatever else happens meanwhile
   await sleep(20);
   assert.match(await shell(root, 'node codemod.js', async () => {
     await put(root, { 'src/price.js': NEW_PRICE }); await sleep(20);
-    await edit(root, 'src/lonely.js');
+    await hook('post-tool-use', root, { agent_id: 'sub', tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/lonely.js') } });
     await hook('user-prompt-submit', root, { prompt: '<task-notification>\n<task-id>x</task-id>\n<status>completed</status>\n</task-notification>' });
   }), /src\/cart\.js:2/);
+});
+
+test('shell edits of a command that failed are found with the next tool call', async t => {
+  const root = await project(t, shop, quietStop);
+  await hook('user-prompt-submit', root, { prompt: 'go on' });
+  // Claude Code reports no end of a command that exits with an error.
+  const failing = { tool_name: 'Bash', tool_use_id: 'f', tool_input: { command: 'node codemod.mjs && npm test' } };
+  await hook('pre-tool-use', root, failing);
+  await sleep(10);
+  await put(root, { 'src/price.js': NEW_PRICE });
+  assert.match(note(await hook('post-tool-use', root, { tool_name: 'Bash', tool_use_id: 'r', tool_input: { command: 'cat src/price.js' } })), /src\/cart\.js:2/);
+  assert.equal(await shell(root, 'npm test'), '', 'said once');
+  // A new message ends the search: what the user changes by hand is not the agent's.
+  await hook('pre-tool-use', root, { ...failing, tool_use_id: 'g' });
+  await sleep(10);
+  await hook('user-prompt-submit', root, { prompt: 'I changed something, go on' });
+  await put(root, { 'src/lonely.js': 'export const lonely = 2;\n' });
+  await edit(root, 'src/cart.js');
+  assert.deepEqual(JSON.parse(await readFile(path.join(root, '.graphward/.hooks-state/s.json'), 'utf8')).changedFiles, ['src/price.js', 'src/cart.js']);
+});
+
+test('shell edits of two sessions at the same time go to the one that can have made them', async t => {
+  for (const [writer, other, both] of [['node codemod.mjs && npm test', 'npm run lint', false], ['node codemod.mjs', 'npx eslint src && cat a.txt', false], ['node a.mjs', 'node b.mjs', true]]) {
+    const root = await project(t, shop, quietStop);
+    let second;
+    const first = await shell(root, writer, async () => {
+      second = await shell(root, other, async () => { await sleep(10); await put(root, { 'src/price.js': NEW_PRICE }); }, { session: 'two' });
+    });
+    assert.match(first, /src\/cart\.js:2/, writer);
+    assert[both ? 'match' : 'doesNotMatch'](second, /src\/cart\.js:2/, other);
+  }
+});
+
+test('a project in a subfolder of its repository: scripts are seen and its tests run', async t => {
+  const top = await project(t, { 'README.md': 'x\n', ...Object.fromEntries(Object.entries(shop).map(([file, text]) => [`web/${file}`, text])) });
+  const root = path.join(top, 'web');
+  await put(root, { '.graphward/install-manifest.json': '{}', '.graphward/gw.config.json': await readFile(path.join(top, '.graphward/gw.config.json'), 'utf8') });
+  await buildGraph(root, { write: true });
+  await put(top, { 'README.md': 'y\n' });
+  assert.match(await shell(root, 'node codemod.mjs', () => put(root, { 'src/price.js': NEW_PRICE })), /src\/cart\.js:2/);
+  assert.match(said(await hook('stop', root)), /ran the affected tests for your change \(1 test file\(s\)\) and they failed/);
+});
+
+test('a codemod gets one short note per file', async t => {
+  const names = Array.from({ length: 8 }, (_, index) => `m${index}`);
+  const root = await project(t, { ...shop, ...Object.fromEntries(names.flatMap(name => [[`src/${name}.js`, `export function ${name}(a) { return a; }\n`], ...[1, 2, 3, 4].map(at => [`src/use${at}-${name}.js`, `import { ${name} } from "./${name}.js";\n${name}(1);\n`])])) }, quietStop);
+  const text = await shell(root, 'node codemod.mjs', () => put(root, Object.fromEntries(names.map(name => [`src/${name}.js`, `export function ${name}(a, b) { return a + b; }\n`]))));
+  assert.equal(text.split('\n').length, 8);
+  assert.match(text, /src\/use1-m0\.js:2 \(1 argument\), src\/use2-m0\.js:2 \(1 argument\) \(\+2 more\)\./);
+  assert.ok(text.length < 3_500, `${text.length} characters`);
+  await edit(root, 'src/m0.js');
+  assert.equal(note(await edit(root, 'src/m0.js')), '', 'the same finding, however much of it was shown');
 });
 
 test('shell edits: a file moved into place, and any shell tool', async t => {

@@ -179,10 +179,14 @@ export async function isGitWorkTree(root: string): Promise<boolean> {
   return (await git(root, ["rev-parse", "--is-inside-work-tree"]))?.trim() === "true";
 }
 
+/** Files changed since HEAD, relative to `root`, which may be a folder inside its repository. */
 export async function changedFiles(root: string): Promise<string[]> {
-  const porcelain = await git(root, ["status", "--porcelain=v1", "-z", "-uall"]);
+  // Git names files from the top of the repository.
+  const prefix = existsSync(path.join(root, ".git")) ? "" : (await git(root, ["rev-parse", "--show-prefix"]))?.trim() ?? "";
+  const porcelain = await git(root, ["status", "--porcelain=v1", "-z", "-uall", ...(prefix ? ["--", "."] : [])]);
   if (porcelain === null) return [];
-  return parseGitStatusPaths(porcelain).filter((file) => file !== ".graphward" && !file.startsWith(".graphward/"));
+  return parseGitStatusPaths(porcelain).filter(file => file.startsWith(prefix)).map(file => file.slice(prefix.length))
+    .filter((file) => file !== ".graphward" && !file.startsWith(".graphward/"));
 }
 
 // ---------------------------------------------------------------------------

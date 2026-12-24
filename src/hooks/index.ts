@@ -27,7 +27,7 @@ import { execFile, spawn } from "node:child_process";
 import { hostEnv } from "../process/host-env.js";
 import { backgroundCwd, backgroundEnv } from "../process/background.js";
 import { typedPrompt } from "./machine-messages.js";
-import { withLock } from "../manifest/lock.js";
+import { acquireLock, withLock } from "../manifest/lock.js";
 import type ts from "typescript";
 import { createRequire } from "node:module";
 
@@ -353,77 +353,124 @@ function editedFiles(root: string, input: HookInput): string[] {
   if (!FILE_EDIT_TOOLS.test(tool) || tool === "Delete") return [];
   return [...new Set(editPaths(input).map(file => path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, file))).replace(/\\/g, "/")))];
 }
-const commandMarker = (root: string, input: HookInput) => path.join(root, STATE_DIR, "commands",
-  digest(JSON.stringify([input.session_id, input.tool_use_id ?? input.tool_input?.command])).slice(0, 24));
-/** Before a shell command runs: a file whose time is the command's start, by the same clock that stamps what it writes. */
+const commandsDirectory = (root: string) => path.join(root, STATE_DIR, "commands");
+const commandMarker = (root: string, input: HookInput) => path.join(commandsDirectory(root), digest(JSON.stringify([input.session_id, input.tool_use_id ?? input.tool_input?.command])).slice(0, 24));
+/** Where a shell command's relative paths may start. */
+const commandFolders = (root: string, input: HookInput) => [input.tool_input?.Cwd, input.tool_input?.cwd, input.tool_input?.workdir, input.cwd, root].filter((folder): folder is string => typeof folder === "string" && path.isAbsolute(folder));
+/** Tests, linters, type checks and builds, as far as they change nothing. */
+const CHECK_COMMAND = /^(?:\w+=\S*\s+)*(?:(?:npx|bunx|pnpm|yarn|(?:pnpm|npm|yarn|bun) (?:exec|x)|(?:uv|poetry|pipenv) run|python3? -m)\s+)*(?:node --test|(?:npm|pnpm|yarn|bun) (?:run )?(?:test|lint|typecheck|type-check|check|build)|(?:test|lint|typecheck|build)|jest|vitest|mocha|pytest|tox|nox|unittest|eslint|tsc|mypy|pyright|flake8|pylint|ruff check|(?:cargo|go|dotnet) (?:test|check|clippy|vet|build))(?=[\s:]|$)/;
+function onlyChecks(command: string): boolean {
+  if (/\s(?:--(?:fix|write|update)\S*|-u)\b/.test(command)) return false;
+  const segments = splitShellSegments(command);
+  return !!segments?.length && segments.map(words => words.join(" ")).every(segment => CHECK_COMMAND.test(segment) || isReadOnlyShellCommand(segment));
+}
+/** A shell command that has started: its marker's time is the start, by the same clock that stamps what it writes. */
+interface StartedCommand { marker: string; since: number; at: number; session?: string; agent?: string; command: string; folders: string[]; checks: boolean }
 async function noteCommandStart(root: string, input: HookInput): Promise<void> {
-  const marker = commandMarker(root, input);
+  const marker = commandMarker(root, input), command = String(input.tool_input?.command ?? "");
   await mkdir(path.dirname(marker), { recursive: true });
   await ensureStateGitignored(root);
-  await writeFile(marker, "");
+  await writeFile(marker, JSON.stringify({ at: Date.now(), session: input.session_id, agent: input.agent_id, command: command.slice(0, 4_000), folders: commandFolders(root, input), checks: onlyChecks(command) }));
 }
-async function takeCommandStart(root: string, input: HookInput): Promise<number | undefined> {
-  const marker = commandMarker(root, input);
-  try { return (await lstat(marker)).mtimeMs; } catch { return undefined; } finally { await rm(marker, { force: true }).catch(() => {}); }
+async function startedCommands(root: string): Promise<StartedCommand[]> {
+  const found: StartedCommand[] = [];
+  for (const name of await readdir(commandsDirectory(root)).catch(() => [])) {
+    const marker = path.join(commandsDirectory(root), name);
+    try {
+      const { at, session, agent, command, folders, checks } = JSON.parse(await readFile(marker, "utf8")) as StartedCommand;
+      found.push({ marker, since: (await lstat(marker)).mtimeMs, at, session, agent, command, folders, checks });
+    } catch { /* being written, or gone */ }
+  }
+  return found;
 }
-/** Commands that never came back (interrupted, refused) leave their marker. */
+/** Longer than a coding agent lets a command run. */
+const LONGEST_COMMAND_MS = 10 * 60_000;
+/** Commands that never came back (interrupted, refused, failed) leave their marker. */
 async function clearOldCommandStarts(root: string): Promise<void> {
-  const directory = path.join(root, STATE_DIR, "commands");
-  for (const name of await readdir(directory).catch(() => [])) {
-    const file = path.join(directory, name);
-    try { if (Date.now() - (await lstat(file)).mtimeMs > 86_400_000) await rm(file, { force: true }); } catch { /* gone */ }
+  for (const name of await readdir(commandsDirectory(root)).catch(() => [])) {
+    const file = path.join(commandsDirectory(root), name);
+    try { if (Date.now() - (await lstat(file)).mtimeMs > 6 * LONGEST_COMMAND_MS) await rm(file, { force: true }); } catch { /* gone */ }
   }
 }
-/** Files other sessions in this folder wrote at or after `since`. */
-async function editedElsewhere(root: string, input: HookInput, since: number): Promise<Set<string>> {
-  const directory = path.join(root, STATE_DIR), own = path.basename(statePath(root, input)), files = new Set<string>();
+/** Files other sessions in this folder wrote at or after `since`; `unclear` when it may have been somebody else's command. */
+async function editedElsewhere(root: string, input: HookInput, since: number): Promise<Map<string, "sure" | "unclear">> {
+  const directory = path.join(root, STATE_DIR), own = path.basename(statePath(root, input)), files = new Map<string, "sure" | "unclear">();
   for (const name of await readdir(directory).catch(() => [])) {
     if (!name.endsWith(".json") || name === own || name.startsWith("readonly-")) continue;
     try {
       if ((await lstat(path.join(directory, name))).mtimeMs < since) continue;
-      const { editedAt } = JSON.parse(await readFile(path.join(directory, name), "utf8")) as SessionState;
-      for (const [file, at] of Object.entries(editedAt ?? {})) if (Date.parse(at) >= since) files.add(file);
+      const { editedAt, unclear } = JSON.parse(await readFile(path.join(directory, name), "utf8")) as SessionState;
+      for (const [file, at] of Object.entries(editedAt ?? {})) if (Date.parse(at) >= since && files.get(file) !== "sure") files.set(file, unclear?.includes(file) ? "unclear" : "sure");
     } catch { /* not a session's state */ }
   }
   return files;
 }
 
 /**
- * The source files a finished shell command wrote. Coding agents make many of their edits with sed,
- * heredocs and scripts, which no edit event reports. Claude Code may name the files with the result.
- * Otherwise they are the changed files in Git written since the command started (or, on a host that
- * reports only its end, since the user's message), and the files the command itself names.
+ * The source files shell commands of this session wrote. Coding agents make many of their edits with
+ * sed, heredocs and scripts, which no edit event reports. Claude Code may name the files with the
+ * result. Otherwise they are the changed files in Git written since the command started (or, on a
+ * host that reports only its end, since the user's message), and the files the command itself names.
+ *
+ * A command that ends with an error is not reported at all (`node codemod.mjs && npm test`, and the
+ * tests fail), so what it wrote is found with the next tool call of the same agent, whatever that is:
+ * an agent runs one writing command at a time, only its sub-agents work beside it. `unclear` are
+ * files written while a command of another session was running that may be their writer.
  */
-async function shellEditedFiles(root: string, input: HookInput, state: SessionState): Promise<string[]> {
-  const started = await takeCommandStart(root, input);
-  const command = input.tool_input?.command;
-  if (typeof command !== "string" || !command.trim() || isReadOnlyShellCommand(command)) return [];
+async function shellEditedFiles(root: string, input: HookInput, state: SessionState, shell: boolean): Promise<{ files: string[]; unclear: string[] }> {
+  const command = shell && typeof input.tool_input?.command === "string" ? input.tool_input.command : "";
+  const writes = !!command.trim() && !isReadOnlyShellCommand(command);
+  const markers = await startedCommands(root), ownMarker = commandMarker(root, input);
+  const own = shell ? markers.find(({ marker }) => marker === ownMarker) : undefined;
+  if (own) await rm(own.marker, { force: true }).catch(() => {});
+  const messageAt = Date.parse(state.lookedAt ?? ""), left: StartedCommand[] = [];
+  for (const started of markers) if (started !== own && started.session === input.session_id && started.agent === input.agent_id) {
+    if (!(started.at < messageAt)) left.push(started);
+    // Seen with this call. One that may still be running is looked at again, from now on.
+    if (started.at < messageAt || Date.now() - started.at > LONGEST_COMMAND_MS) await rm(started.marker, { force: true }).catch(() => {});
+    else await writeFile(started.marker, JSON.stringify({ at: started.at, session: started.session, agent: started.agent, command: started.command, folders: started.folders, checks: started.checks })).catch(() => {});
+  }
   const canonicalRoot = toCanonicalPath(root);
   const inProject = (files: string[]) => [...new Set(files.map(file => path.relative(canonicalRoot, canonicalTarget(path.resolve(root, file))).replace(/\\/g, "/")))]
     .filter(file => file && file !== ".." && !file.startsWith("../") && !path.isAbsolute(file) && !file.startsWith(".graphward/") && isSourceFile(file) && existsSync(path.join(root, file)));
-  const listed = (input.tool_response as { bashEditDiff?: { files?: unknown } } | undefined)?.bashEditDiff?.files;
-  if (Array.isArray(listed)) return inProject(listed.map(item => (item as { filePath?: unknown } | null)?.filePath).filter((file): file is string => typeof file === "string"));
+  const reported = (input.tool_response as { bashEditDiff?: { files?: unknown } } | undefined)?.bashEditDiff?.files;
+  const listed = writes && Array.isArray(reported) ? inProject(reported.map(item => (item as { filePath?: unknown } | null)?.filePath).filter((file): file is string => typeof file === "string")) : undefined;
 
-  const since = started ?? Date.parse(state.lookedAt ?? "");
+  const looking = [...writes && !listed ? [{ command, folders: commandFolders(root, input), since: own?.since ?? messageAt, checks: onlyChecks(command) }] : [], ...left];
+  if (!looking.length) return { files: listed ?? [], unclear: [] };
+  const since = looking.some(item => Number.isNaN(item.since)) ? NaN : Math.min(...looking.map(item => item.since));
   // Moving a file into place keeps its old modification time, so the time of the move counts too.
-  // Without the command's start, a file this session wrote earlier in the turn is new only if it changed again.
+  const writtenAt = (file: string) => { const { mtimeMs, ctimeMs } = lstatSync(path.join(root, file)); return Math.max(mtimeMs, ctimeMs); };
+  // Before this command's own start, a file this session is known to have written is new only if it changed again.
   const isNew = (file: string) => {
-    try { const { mtimeMs, ctimeMs } = lstatSync(path.join(root, file)), at = Math.max(mtimeMs, ctimeMs); return !(at < since) && (started !== undefined || !(at <= Date.parse(state.editedAt?.[file] ?? ""))); }
+    try { const at = writtenAt(file); return !(at < since) && (at >= (own?.since ?? Infinity) || !(at <= Date.parse(state.editedAt?.[file] ?? ""))); }
     catch { return false; }
   };
-  // Named by the command: relative to where it ran, which a leading `cd` may have changed.
-  const into = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*(?:&&|;|\n)/.exec(command)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
-  const folders = [input.tool_input?.Cwd, input.tool_input?.cwd, input.tool_input?.workdir, input.cwd, root].filter((folder): folder is string => typeof folder === "string" && path.isAbsolute(folder));
-  const bases = [...into ? folders.map(folder => path.resolve(folder, into)) : [], ...folders];
-  const named = likelyShellWriteTargets(command).flatMap(target => bases.flatMap(base => inProject([path.resolve(base, target)])).filter(isNew).slice(0, 1));
-  if (Number.isNaN(since)) return [...new Set(named)];
+  // Named by a command: relative to where it ran, which a leading `cd` may have changed.
+  const named = new Set(looking.flatMap(({ command, folders }) => {
+    const into = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*(?:&&|;|\n)/.exec(command)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
+    const bases = [...into ? folders.map(folder => path.resolve(folder, into)) : [], ...folders];
+    return likelyShellWriteTargets(command).flatMap(target => bases.flatMap(base => inProject([path.resolve(base, target)])).filter(isNew).slice(0, 1));
+  }));
+  const files = new Set([...listed ?? [], ...named]), unclear: string[] = [];
+  if (Number.isNaN(since)) return { files: [...files], unclear };
 
   const verify = await import("../verify/index.js");
   const repositories = await verify.isGitWorkTree(root) ? [""] : (await verify.nestedRepositories(root)).slice(0, 12);
   const changed = (await Promise.all(repositories.map(async repository => (await verify.changedFiles(path.join(root, repository))).map(file => path.posix.join(repository, file))))).flat();
-  const written = inProject(changed.filter(isSourceFile).filter(isNew));
-  const others = written.some(file => !named.includes(file)) ? await editedElsewhere(root, input, since) : new Set<string>();
-  return [...new Set([...named, ...written.filter(file => !others.has(file))])];
+  const written = inProject(changed.filter(isSourceFile).filter(isNew)).filter(file => !files.has(file));
+  if (written.length) {
+    const checks = looking.every(item => item.checks), elsewhere = await editedElsewhere(root, input, since);
+    const running = markers.filter(item => item.session !== input.session_id && !item.checks && Date.now() - item.at < LONGEST_COMMAND_MS);
+    for (const file of written) {
+      const shared = running.some(item => item.at <= writtenAt(file) + 5);
+      // A test run or a linter is not the writer when anything else can be.
+      if (elsewhere.get(file) === "sure" || (checks && (shared || elsewhere.has(file)))) continue;
+      files.add(file);
+      if (shared) unclear.push(file);
+    }
+  }
+  return { files: [...files], unclear };
 }
 
 /** Resolve symlinks through the nearest existing ancestor, so a new file written via an
@@ -1038,6 +1085,8 @@ interface SessionState {
   lookedAt?: string;
   /** Source files this session wrote, with the time (ISO), so another session's shell command is not taken for their writer. */
   editedAt?: Record<string, string>;
+  /** Those of them another session's command, running at the same time, may have written. */
+  unclear?: string[];
   /** Hosts without a prompt-submit event: digest of the last prompt already observed from a tool event. */
   observedPrompt?: string;
   /** Copilot: the note its prompt hook could not deliver, waiting for the next tool call. */
@@ -1199,6 +1248,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       reportedGap: typeof parsed.reportedGap === "string" ? parsed.reportedGap : undefined,
       lookedAt: typeof parsed.lookedAt === "string" ? parsed.lookedAt : undefined,
       editedAt: parsed.editedAt && typeof parsed.editedAt === "object" ? parsed.editedAt : undefined,
+      unclear: Array.isArray(parsed.unclear) ? parsed.unclear : undefined,
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
       pendingNote: typeof parsed.pendingNote === "string" ? parsed.pendingNote : undefined,
       sentBack: typeof parsed.sentBack === "string" ? parsed.sentBack : undefined,
@@ -1472,11 +1522,17 @@ const stateWrites = new Map<string, Promise<void>>();
 /**
  * Changes the session's state as it is now. Hooks of one session run at the same time (parallel tool
  * calls, sub-agents, a Stop that waits minutes for tests), so what a hook read at its start is old by
- * the time it writes. Calls in this process take turns.
+ * the time it writes. Calls in this process take turns, and so do separate hook processes; one that
+ * waits too long goes ahead, since a lost entry is better than a lost answer.
  */
 async function updateState(root: string, input: HookInput, change: (now: SessionState) => SessionState): Promise<void> {
   const file = statePath(root, input);
-  const turn = (stateWrites.get(file) ?? Promise.resolve()).then(async () => writeState(root, input, change(await readState(root, input))));
+  const turn = (stateWrites.get(file) ?? Promise.resolve()).then(async () => {
+    const apply = async () => writeState(root, input, change(await readState(root, input)));
+    let release: (() => Promise<void>) | undefined;
+    try { release = await acquireLock(root, { directory: path.join(root, STATE_DIR), name: `${path.basename(file, ".json")}.lock`, timeoutMs: 1_500, retryIntervalMs: 10 }); } catch { /* go ahead */ }
+    try { await apply(); } finally { await release?.().catch(() => {}); }
+  });
   const settled = turn.catch(() => {});
   stateWrites.set(file, settled);
   try { await turn; } finally { if (stateWrites.get(file) === settled) stateWrites.delete(file); }
@@ -1767,7 +1823,8 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
   // derives the real change set from git, so edits this matcher never sees
   // (sed -i, patch, a subagent) are still covered.
   const shell = SHELL_TOOLS.test(baseToolName(tool));
-  const edits = shell ? await shellEditedFiles(root, input, state).catch(() => []) : editedFiles(root, input);
+  const byShell = await shellEditedFiles(root, input, state, shell).catch(() => ({ files: [], unclear: [] }));
+  const edits = [...new Set([...editedFiles(root, input), ...byShell.files])];
   const sources = edits.filter(isSourceFile);
   for (const rel of sources) if (!state.changedFiles.includes(rel)) state.changedFiles.push(rel);
   if (input.facts && sources.length) Object.assign(input.facts, { edited: sources.map(file => digest(file).slice(0, 8)), ...(shell ? { shell: true } : {}) });
@@ -1785,22 +1842,23 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
   // An edit that removed a function or changed its parameters: list the callers it left behind.
   const notes: string[] = [];
   const settings = edits.length ? await loadHookConfig(root) : {} as HookConfig;
-  for (const edited of edits.slice(0, MAX_NOTED_FILES)) {
-    if (!isSourceFile(edited)) continue;
-    if (/\.(?:[cm]?[jt]sx?|py)$/.test(edited) && settings.callerCheck !== "off") {
-      const found = await (async () => {
-        const { staleCallSites } = await import("./signature-guard.js");
-        const { loadGraph } = await import("./edit-context.js");
-        return staleCallSites(root, edited, await loadGraph(root) as never);
-      })().catch(() => undefined);
-      const key = found ? digest(found) : "";
+  const noted = sources.slice(0, MAX_NOTED_FILES), started = Date.now();
+  const callers = noted.some(file => /\.(?:[cm]?[jt]sx?|py)$/.test(file)) && settings.callerCheck !== "off" ? await (async () => {
+    const { staleCallNotes } = await import("./signature-guard.js");
+    const { loadGraph } = await import("./edit-context.js");
+    return staleCallNotes(root, noted, await loadGraph(root) as never);
+  })().catch(() => undefined) : undefined;
+  for (const edited of noted) {
+    if (callers) {
+      const { text: found, key = "" } = callers.get(edited) ?? {};
       if ((state.callerNotes?.[edited] ?? "") !== key) {
         added.callerNotes[edited] = key;
         if (found) { notes.push(found); if (input.facts) input.facts.callers = true; }
       }
     }
     // The model-free audit rules on the lines this edit changed (TKT-037).
-    if (/\.(?:[cm]?[jt]sx?)$/.test(edited) && settings.editAudit !== "off") {
+    // A codemod can write many files: the agent waits for this, so the later ones are left to the end of the turn.
+    if (/\.(?:[cm]?[jt]sx?)$/.test(edited) && settings.editAudit !== "off" && Date.now() - started < 3_000) {
       const { editAuditNote } = await import("./edit-audit.js");
       const found = await editAuditNote(root, edited).catch(() => undefined);
       const key = found ? digest(found) : "";
@@ -1814,7 +1872,7 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
   if (edits.length || added.validation || added.observed) await updateState(root, input, now => ({
     ...now,
     changedFiles: [...new Set([...now.changedFiles, ...sources])],
-    ...(edits.length ? { editedAt: Object.fromEntries([...Object.entries(now.editedAt ?? {}).filter(([file]) => !sources.includes(file)), ...sources.map(file => [file, editedAt] as const)].slice(-200)) } : {}),
+    ...(edits.length ? { editedAt: Object.fromEntries([...Object.entries(now.editedAt ?? {}).filter(([file]) => !sources.includes(file)), ...sources.map(file => [file, editedAt] as const)].slice(-200)), unclear: [...(now.unclear ?? []).filter(file => !sources.includes(file)), ...byShell.unclear].slice(-200) } : {}),
     ...(added.validation && !now.validationCommands.includes(added.validation) ? { validationCommands: [...now.validationCommands, added.validation] } : {}),
     ...(added.observed ? { observedRuns: [...(now.observedRuns ?? []), added.observed].slice(-5) } : {}),
     callerNotes: { ...now.callerNotes, ...added.callerNotes },

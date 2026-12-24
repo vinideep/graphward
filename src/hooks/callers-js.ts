@@ -23,6 +23,10 @@ export interface ModuleView {
   commonJs: boolean;
   /** The exports are built in a way that cannot be read, so nothing can be said to be missing. */
   open: boolean;
+  /** It imports or exports something. The top level of any other script is shared with the page. */
+  module: boolean;
+  /** Syntax errors: an edit may be half done, and what follows the gap reads as part of something else. */
+  errors: number;
 }
 
 const KINDS: Record<string, ts.ScriptKind> = { ts: ts.ScriptKind.TS, mts: ts.ScriptKind.TS, cts: ts.ScriptKind.TS, tsx: ts.ScriptKind.TSX };
@@ -41,16 +45,47 @@ function usesArguments(node: ts.Node): boolean {
   return !!ts.forEachChild(node, child => usesArguments(child) || undefined);
 }
 
+const THROWS = (node: ts.Statement): boolean => ts.isThrowStatement(node) || (ts.isBlock(node) && node.statements.some(ts.isThrowStatement));
+/** Plain JavaScript has no `?`: whether the body copes with the parameter missing (`a || {}`, `a ?? 1`, `if (a === undefined)`). */
+function copesWithout(body: ts.Node, name: string): boolean {
+  const is = (node: ts.Node) => { while (ts.isParenthesizedExpression(node)) node = node.expression; return ts.isIdentifier(node) && node.text === name; };
+  /** Not when the condition it is part of ends in an exception: then the argument is needed after all. */
+  const decides = (node: ts.Node): boolean => {
+    let up = node;
+    while (ts.isParenthesizedExpression(up.parent) || ts.isPrefixUnaryExpression(up.parent) || (ts.isBinaryExpression(up.parent) && /^(?:&&|\|\|)$/.test(up.parent.operatorToken.getText()))) up = up.parent;
+    return !(ts.isIfStatement(up.parent) && up.parent.expression === up && THROWS(up.parent.thenStatement));
+  };
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.getText();
+      if (/^(?:\|\||\?\?|&&|\|\|=|\?\?=)$/.test(operator) && is(node.left) && decides(node.left)) return true;
+      if (/^[!=]==?$/.test(operator)) for (const [side, other] of [[node.left, node.right], [node.right, node.left]]) {
+        if (is(side) && /^(?:undefined|null|void 0)$/.test(other.getText()) && decides(node)) return true;
+        if (ts.isTypeOfExpression(side) && is(side.expression) && decides(node)) return true;
+      }
+    }
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isCallExpression(node)) && node.questionDotToken && is(node.expression)) return true;
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken && is(node.operand) && decides(node)) return true;
+    if ((ts.isIfStatement(node) && is(node.expression) && !THROWS(node.thenStatement)) || (ts.isConditionalExpression(node) && is(node.condition))) return true;
+    return !!ts.forEachChild(node, child => visit(child) || undefined);
+  };
+  return visit(body);
+}
+
 function signatureOf(node: ts.FunctionLikeDeclaration, name: string, exported: boolean): Signature | undefined {
   if (!node.body || usesArguments(node.body)) return undefined;
   const parameters = node.parameters.filter(parameter => !(ts.isIdentifier(parameter.name) && parameter.name.text === "this"));
-  let required = 0;
+  const plain = /\.[cm]?jsx?$/i.test(node.getSourceFile().fileName);
+  let required = 0, declared = 0;
   parameters.forEach((parameter, index) => {
     const optional = parameter.questionToken || parameter.initializer || parameter.dotDotDotToken
-      || ts.getJSDocParameterTags(parameter).some(tag => tag.isBracketed || tag.typeExpression?.type.kind === ts.SyntaxKind.JSDocOptionalType);
-    if (!optional) required = index + 1;
+      || ts.getJSDocParameterTags(parameter).some(({ isBracketed, typeExpression }) => isBracketed || typeExpression?.type.kind === ts.SyntaxKind.JSDocOptionalType
+        || (plain && typeExpression && ts.isUnionTypeNode(typeExpression.type) && typeExpression.type.types.some(type => type.kind === ts.SyntaxKind.UndefinedKeyword)));
+    if (optional) return;
+    declared = index + 1;
+    if (!(plain && ts.isIdentifier(parameter.name) && copesWithout(node.body!, parameter.name.text))) required = index + 1;
   });
-  return { name, required, total: parameters.some(parameter => parameter.dotDotDotToken) ? Infinity : parameters.length, line: lineOf(node), exported };
+  return { name, required, declared, total: parameters.some(parameter => parameter.dotDotDotToken) ? Infinity : parameters.length, line: lineOf(node), exported };
 }
 
 function namesIn(name: ts.BindingName): string[] {
@@ -65,7 +100,7 @@ const requiredModule = (node: ts.Expression | undefined): string | undefined => 
 };
 
 export function readModule(source: ts.SourceFile): ModuleView {
-  const view: ModuleView = { functions: new Map(), exports: new Map(), passed: new Map(), stars: [], bound: new Set(), commonJs: false, open: false };
+  const view: ModuleView = { functions: new Map(), exports: new Map(), passed: new Map(), stars: [], bound: new Set(), commonJs: false, open: false, module: false, errors: (source as unknown as { parseDiagnostics?: unknown[] }).parseDiagnostics?.length ?? 0 };
   const ambiguous = new Set<string>();
   const imported = new Map<string, { from: string; name: string }>();
   const define = (name: string, node: ts.Expression | ts.FunctionDeclaration | undefined, exported: boolean) => {
@@ -93,6 +128,7 @@ export function readModule(source: ts.SourceFile): ModuleView {
     } else if (ts.isVariableStatement(statement)) {
       for (const declaration of statement.declarationList.declarations) {
         const from = requiredModule(declaration.initializer);
+        if (from) view.module = true;
         if (ts.isIdentifier(declaration.name)) {
           define(declaration.name.text, declaration.type ? undefined : declaration.initializer, exported);
           publish(declaration.name.text);
@@ -106,7 +142,12 @@ export function readModule(source: ts.SourceFile): ModuleView {
       if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) ambiguous.add(name);
       view.bound.add(name);
       publish(name);
+    } else if (ts.isImportEqualsDeclaration(statement)) {
+      view.bound.add(statement.name.text);
+      publish(statement.name.text);
+      view.module = true;
     } else if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      view.module = true;
       const from = statement.moduleSpecifier.text, clause = statement.importClause;
       if (clause?.name) { view.bound.add(clause.name.text); imported.set(clause.name.text, { from, name: "default" }); }
       if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) view.bound.add(clause.namedBindings.name.text);
@@ -159,29 +200,54 @@ export function readModule(source: ts.SourceFile): ModuleView {
     }
   }
   for (const name of ambiguous) view.functions.delete(name);
+  if (view.commonJs || view.exports.size || view.passed.size || view.stars.length) view.module = true;
   for (const [name, local] of view.exports) if (local !== undefined && imported.has(local)) view.passed.set(name, imported.get(local)!);
   return view;
 }
 
-/** `compilerOptions.paths` of the tsconfig.json or jsconfig.json in `directory` (relative to `root`), with targets relative to `root`. */
-export function pathAliases(root: string, directory: string, exists: (file: string) => boolean): Array<{ prefix: string; suffix: string; targets: string[] }> | undefined {
+export interface PathAlias { prefix: string; suffix: string; /** Without `*`: only this very specifier. */ exact: boolean; targets: string[] }
+/**
+ * How the tsconfig.json or jsconfig.json in `directory` (relative to `root`) maps imports:
+ * `compilerOptions.paths`, then `baseUrl`, each also from a configuration it extends. Targets are
+ * relative to `root`.
+ */
+export function pathAliases(root: string, directory: string, exists: (file: string) => boolean): PathAlias[] | undefined {
   for (const start of ["tsconfig.json", "tsconfig.app.json", "tsconfig.base.json", "jsconfig.json"]) {
-    let file = path.posix.join(directory, start);
-    for (let depth = 0; depth < 5 && exists(file); depth++) {
+    let file = path.posix.join(directory, start), base: string | undefined, paths: { entries: Array<[string, unknown]>; directory: string } | undefined;
+    for (let depth = 0; depth < 5 && exists(file) && (base === undefined || !paths); depth++) {
       let text: string;
       try { text = readFileSync(path.join(root, file), "utf8"); } catch { break; }
       const config = ts.parseConfigFileTextToJson(file, text).config as { extends?: unknown; compilerOptions?: { baseUrl?: unknown; paths?: Record<string, unknown> } } | undefined;
-      const paths = config?.compilerOptions?.paths, base = path.posix.join(path.posix.dirname(file), typeof config?.compilerOptions?.baseUrl === "string" ? config.compilerOptions.baseUrl : ".");
-      if (paths && typeof paths === "object") return Object.entries(paths).map(([pattern, targets]) => {
-        const [prefix, suffix = ""] = pattern.split("*");
-        return { prefix, suffix, targets: (Array.isArray(targets) ? targets : []).filter((target): target is string => typeof target === "string").map(target => path.posix.join(base, target)) };
-      }).sort((a, b) => b.prefix.length - a.prefix.length);
+      const options = config?.compilerOptions, here = path.posix.dirname(file);
+      if (base === undefined && typeof options?.baseUrl === "string") base = path.posix.join(here, options.baseUrl);
+      if (!paths && options?.paths && typeof options.paths === "object") paths = { entries: Object.entries(options.paths), directory: here };
       const parent = [config?.extends].flat().find((item): item is string => typeof item === "string" && item.startsWith("."));
       if (!parent) break;
-      file = path.posix.join(path.posix.dirname(file), parent.endsWith(".json") ? parent : `${parent}.json`);
+      file = path.posix.join(here, parent.endsWith(".json") ? parent : `${parent}.json`);
     }
+    if (base === undefined && !paths) continue;
+    const mapped = (paths?.entries ?? []).map(([pattern, targets]) => {
+      const [prefix, suffix = ""] = pattern.split("*");
+      return { prefix, suffix, exact: !pattern.includes("*"), targets: (Array.isArray(targets) ? targets : []).filter((target): target is string => typeof target === "string").map(target => path.posix.join(base ?? paths!.directory, target)) };
+    }).sort((a, b) => Number(b.exact) - Number(a.exact) || b.prefix.length - a.prefix.length);
+    return base === undefined ? mapped : [...mapped, { prefix: "", suffix: "", exact: false, targets: [path.posix.join(base, "*")] }];
   }
   return undefined;
+}
+
+/** The files a package's `exports` name for `key` ("." or "./date"), under any condition. */
+export function exportedFiles(exports: unknown, key: string): string[] {
+  const leaves = (value: unknown): string[] => typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(leaves) : [];
+  const entries = exports && typeof exports === "object" && !Array.isArray(exports) ? Object.entries(exports).filter(([name]) => name.startsWith(".")) : [];
+  if (!entries.length) return key === "." ? leaves(exports) : [];
+  const exact = entries.find(([name]) => name === key);
+  if (exact) return leaves(exact[1]);
+  for (const [name, value] of entries.sort(([a], [b]) => b.length - a.length)) {
+    const [prefix, suffix] = name.split("*");
+    if (suffix === undefined || !key.startsWith(prefix) || !key.endsWith(suffix) || key.length < prefix.length + suffix.length) continue;
+    return leaves(value).map(file => file.replace("*", key.slice(prefix.length, key.length - suffix.length)));
+  }
+  return [];
 }
 
 export interface CallSite { line: number; /** undefined with a spread argument: the count is not in the text. */ args?: number }

@@ -180,6 +180,45 @@ test('imports lead to the edited module and to no other', async t => {
   assert.deepEqual(await listed(t, { 'src/price.js': 'export default function (a) { return a; }\n', 'src/use.js': 'import cost from "./price.js";\ncost(1);\n' }, { 'src/price.js': 'export default function (a, b) { return a; }\n' }), ['src/use.js:2 (1 argument)']);
 });
 
+test('imports without a leading dot: baseUrl, exact aliases, workspace packages, $lib', async t => {
+  const date = 'export function day(d) { return d; }\n', longer = 'export function day(d, locale) { return d; }\n';
+  const use = specifier => `import { day } from "${specifier}";\nday(1);\n`, site = file => [`${file}:2 (1 argument)`];
+  const cases = [
+    ['src/users/date.ts', { 'tsconfig.json': '{"compilerOptions":{"baseUrl":"./"}}', 'src/orders/a.ts': use('src/users/date') }, 'src/orders/a.ts'],
+    ['components/date.js', { 'jsconfig.json': '{"compilerOptions":{"baseUrl":"."}}', 'pages/a.js': use('components/date') }, 'pages/a.js'],
+    ['src/utils/index.ts', { 'tsconfig.json': '{"extends":"./base.json","compilerOptions":{"paths":{"@/*":["./*"]}}}', 'base.json': '{"compilerOptions":{"baseUrl":"src"}}', 'src/x/a.ts': use('utils') }, 'src/x/a.ts'],
+    ['libs/ui/src/index.ts', { 'tsconfig.base.json': '{"compilerOptions":{"paths":{"@acme/ui":["libs/ui/src/index.ts"]}}}', 'apps/web/p.ts': use('@acme/ui-core'), 'apps/web/r.ts': use('@acme/ui') }, 'apps/web/r.ts'],
+    ['packages/utils/src/date.ts', { 'packages/utils/package.json': '{"name":"@repo/utils","exports":{"./*":"./src/*.ts"}}', 'apps/web/a.ts': use('@repo/utils/date') }, 'apps/web/a.ts'],
+    ['packages/utils/src/date.ts', { 'packages/utils/package.json': '{"name":"@repo/utils","exports":{"./date":{"types":"./dist/date.d.ts","default":"./dist/date.js"}}}', 'apps/web/a.ts': use('@repo/utils/date') }, 'apps/web/a.ts'],
+    ['src/lib/date.js', { 'package.json': '{}', 'src/routes/a.js': use('$lib/date') }, 'src/routes/a.js'],
+  ];
+  for (const [file, files, caller] of cases) assert.deepEqual(await listed(t, { [file]: date, ...files }, { [file]: longer }), site(caller), caller + Object.keys(files)[0]);
+});
+
+test('a file that is half edited says nothing about the functions below the gap', async t => {
+  const tax = 'export function tax(a) {\n  return a;\n}\n', use = { 'src/bill.js': 'import { tax } from "./price.js";\ntax(1);\n' };
+  for (const half of ['export function price(a) {\n  try {\n    return a;\n}\n', 'export const note = `open;\n', '/** open\nexport const x = 1;\n']) assert.deepEqual(await listed(t, { 'src/price.js': `export function price(a) {\n  return a;\n}\n${tax}`, ...use }, { 'src/price.js': half + tax }), [], half);
+  const python = { 'app/__init__.py': '', 'app/prices.py': 'def price(a):\n    return a\n\ndef tax(a):\n    return a\n', 'app/use.py': 'from app.prices import tax\ntax(1)\n' };
+  for (const half of ['def price(a):\n    """open\n    return a\n', 'def price(a):\n    return max(a,\n']) assert.deepEqual(await listed(t, python, { 'app/prices.py': `${half}\ndef tax(a):\n    return a\n` }), [], half);
+});
+
+test('both kinds of export, calls in the file itself, and parameters a JavaScript body can do without', async t => {
+  const users = { 'src/a.js': 'import { price } from "./price.js";\nprice(1);\n', 'src/b.js': 'import price from "./price.js";\nprice(1);\n' };
+  assert.deepEqual(await listed(t, { 'src/price.js': 'export function price(a) { return a; }\nexport default price;\n', ...users }, { 'src/price.js': 'export function price(a, b) { return a; }\nexport default price;\n' }), ['src/a.js:2 (1 argument)', 'src/b.js:2 (1 argument)']);
+  // Renamed, but still called by its old name below; one that hides a built-in may go; page scripts share their names.
+  const total = '\nexport function total(x) {\n  return price(x);\n}\n';
+  assert.deepEqual(await listed(t, { 'src/price.js': `export function price(a) { return a; }${total}`, 'src/a.js': users['src/a.js'] }, { 'src/price.js': `export function cost(a) { return a; }${total}` }), ['src/price.js:3', 'src/a.js:2']);
+  assert.deepEqual(await listed(t, { 'src/x.js': 'function fetch(a) { return a; }\nexport const y = () => fetch(1);\n' }, { 'src/x.js': 'export const y = () => fetch(1);\n' }), []);
+  assert.deepEqual(await listed(t, { 'js/x.js': 'function price(a) { return a; }\nprice(1);\n' }, { 'js/x.js': 'price(1);\n' }), []);
+  assert.deepEqual(await listed(t, { 'app/p.py': 'def price(a):\n    return a\n\ndef total(x):\n    return price(x)\n' }, { 'app/p.py': 'def cost(a):\n    return a\n\ndef total(x):\n    return price(x)\n' }), ['app/p.py:5']);
+  const fits = async (body, head = '') => listed(t, { 'src/price.js': 'export function price(a) { return a; }\n', 'src/a.js': users['src/a.js'] }, { 'src/price.js': `${head}export function price(a, b) {\n  ${body}\n  return a;\n}\n` });
+  for (const body of ['b = b || {};', 'const c = b ?? 1;', 'if (b === undefined) b = 1;', 'if (!b) return a;', 'b?.();', 'const c = b ? 1 : 2;', 'if (typeof b === "function") b(a);', 'b && b(a);']) assert.deepEqual(await fits(body), [], body);
+  assert.deepEqual(await fits('', '/** @param {number} a @param {number|undefined} b */\n'), []);
+  for (const body of ['a += b;', 'if (!b) throw new Error("currency missing");', 'if (a || b === undefined) { throw new Error("x"); }']) assert.deepEqual(await fits(body), ['src/a.js:2 (1 argument)'], body);
+  // The declaration did not change, only how the body copes: no caller is behind.
+  assert.deepEqual(await listed(t, { 'src/price.js': 'export function price(a, b) { return a * (b || 1); }\n', 'src/a.js': users['src/a.js'] }, { 'src/price.js': 'export function price(a, b) { return a * b; }\n' }), []);
+});
+
 test('Python: what is ambiguous stays unsaid, what is certain is listed', async t => {
   const module = 'def price(a):\n    return a\n', longer = 'def price(a, b):\n    return a\n';
   const listing = (use, after = longer, before = module, extra = {}) => listed(t, { 'app/__init__.py': '', 'app/prices.py': before, 'app/use.py': use, ...extra }, { 'app/prices.py': after });
@@ -192,6 +231,8 @@ test('Python: what is ambiguous stays unsaid, what is certain is listed', async 
   // Keyword-only and renamed parameters.
   assert.deepEqual(await listing(`${IMPORT}price(body="x")\nprice()\n`, 'def price(to="all", *, body):\n    return to\n', 'def price(to="all"):\n    return to\n'), ['app/use.py:3 (0 arguments)']);
   assert.deepEqual(await listing(`${IMPORT}price(a=1)\nprice(1)\n`, 'def price(amount):\n    return amount\n'), ['app/use.py:2 (passes a=)']);
+  // An argument of the same name on its own line binds nothing.
+  assert.deepEqual(await listing(`${IMPORT}def g(x):\n    return dict(\n        price=price(x),\n        size=1,\n    )\n`), ['app/use.py:4 (1 argument)']);
   // The standard library, a package that passes on another function of the same name, and one that passes on this one.
   assert.deepEqual(await listed(t, { 'app/__init__.py': '', 'app/json.py': 'def dumps(data):\n    return data\n', 'app/main.py': 'import json\nprint(json.dumps({}))\n' }, { 'app/json.py': 'def dumps(data, pretty):\n    return data\n' }), []);
   const passing = init => ({ 'app/__init__.py': init, 'app/date.py': module, 'main.py': 'from app import price\nprice(1)\n' });
