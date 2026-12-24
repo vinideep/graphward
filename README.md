@@ -25,7 +25,7 @@ Needs Node.js 20.11+. Full setup also uses `uv` and Python 3.11+ for its search 
 | Command | What it does |
 |---|---|
 | `graphward` | Set up this project, or update it if it's already set up |
-| `graphward status` | Check that GraphWard is healthy and its knowledge matches the code |
+| `graphward status` | Check that GraphWard is healthy and its knowledge matches the code, and see what it did in the last week |
 | `graphward update` | Refresh the agent integration and the code graph |
 | `graphward verify` | Run the tests affected by your changes (`--full` runs everything) |
 | `graphward uninstall` | Remove GraphWard from this project |
@@ -55,13 +55,13 @@ The hooks add the following. Each can be turned off in `hooks` in `.graphward/gw
 
 | When | What the agent gets | Setting |
 |---|---|---|
-| Each prompt | A short context pack: the files, lines and tests for the request. Files the prompt names come first. Search hits are then ranked by graph distance from them (imports and calls), and tests come after source. | `promptContext` |
+| Your first request | A short context pack: the files, lines and tests for the request. Files the prompt names come first. Search hits are then ranked by graph distance from them (imports and calls), and tests come after source. Later messages get nothing, unless one asks for a new feature. | `promptContext` |
 | A sub-agent starts | The same pack for the sub-agent's own task. | `subagentContext` |
 | After compaction | The task state from GraphWard's records: the request, the user's answers word for word, changed files, verification status and callers not yet updated. | `compactState` |
-| After an edit that changes a function's parameters or removes it | The call sites in other files that still use the old form. | `callerCheck` |
+| After an edit that changes a function's parameters or removes it | The call sites in other files that still use the old form. Edits made with `sed`, scripts or other shell commands count too. | `callerCheck` |
 | After a JS/TS edit | Audit rule findings on the lines the edit changed, such as boolean sort comparators, un-awaited async calls, unit slips, and missing permission or tenant checks that sibling code has. Costs about 0.2–0.4 s per edit. | `editAudit` |
 | After an edit | The affected tests start in the background once edits pause for 4 s, so Stop usually finds them done. | `earlyVerify` |
-| At Stop | Of many affected tests, the ones that name what changed run first; the rest run in the background. Test files the agent already passed on the same code are not run again. | `stopTestDepth` |
+| At Stop | Of many affected tests, the ones that name what changed run first; the rest run in the background. Test files the agent already passed on the same code are not run again. A changed file that no test reaches is named once; the other tests still run, and the result counts for part of the change only. | `stopTestDepth` |
 
 ## Advanced reference
 
