@@ -154,7 +154,9 @@ async function buildInitializationEvidence(root: string, providers: PrepareProvi
   const graph = await loadExistingGraph(path.join(root, ".graphward", "graph", "dependency-graph.json"));
   const incoming = new Map<string, number>();
   for (const edge of graph?.edges ?? []) incoming.set(edge.to, (incoming.get(edge.to) ?? 0) + 1);
-  const topology = (graph?.nodes ?? []).filter((node) => node.kind === "module").map((node) => ({ id: node.id, path: node.path, dependents: incoming.get(node.id) ?? 0 })).sort((a, b) => b.dependents - a.dependents || a.id.localeCompare(b.id)).slice(0, 20);
+  // Only files that exist: a test that imports `../dist/x.js` before a build leaves a module without
+  // a path, and naming that in the notes would make them outdated the moment they are written.
+  const topology = (graph?.nodes ?? []).filter((node) => node.kind === "module" && node.path).map((node) => ({ id: node.id, path: node.path, dependents: incoming.get(node.id) ?? 0 })).sort((a, b) => b.dependents - a.dependents || a.id.localeCompare(b.id)).slice(0, 20);
   const corroborated = (graph?.edges ?? []).filter((edge) => edge.metadata.corroborated === true).length;
   const providerOnly = (graph?.edges ?? []).filter((edge) => edge.metadata.provider === "graphify" && edge.metadata.corroborated !== true).length;
   const contested = (graph?.edges ?? []).filter((edge) => edge.metadata.trustState === "contested").length;
