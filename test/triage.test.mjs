@@ -99,9 +99,10 @@ test('the prompt hook adds the lane instruction; triage off adds none', async t 
   await mkdir(path.join(root, '.graphward'), { recursive: true });
   await mkdir(path.join(root, 'src'), { recursive: true });
   await writeFile(path.join(root, 'src/freshness.ts'), 'export function computeDriftDecision() { return "Proceed"; }\n');
+  let session = 0; // each request is the first one of its conversation
   const context = async (hooks, prompt) => {
     await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks }));
-    const out = (await runHook('user-prompt-submit', root, { session_id: 's1', prompt, cwd: root }, 'claude-code')).stdout;
+    const out = (await runHook('user-prompt-submit', root, { session_id: `s${++session}`, prompt, cwd: root }, 'claude-code')).stdout;
     return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
   };
   const grounded = await context({ promptTriage: 'auto', promptContext: 'auto' }, 'Make the freshness drift decision better');
@@ -110,7 +111,7 @@ test('the prompt hook adds the lane instruction; triage off adds none', async t 
   assert.match(await context({ promptTriage: 'auto' }, 'Add a CSV export for quote requests'), /new feature that the request does not fully specify[\s\S]*spec_session[\s\S]*never ask it/);
   assert.match(await context({ promptTriage: 'auto' }, 'Make the freshness drift decision better'), /1\. Which file, command or component should change\?/, 'without retrieval the question stays open-ended');
   assert.match(await context({ promptTriage: 'auto' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /Make the change directly. Run only/, 'no task gate by default: no proposal or approval');
-  assert.match(await context({ promptTriage: 'auto', taskGate: 'confirm' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /sessionId s1/);
+  assert.match(await context({ promptTriage: 'auto', taskGate: 'confirm' }, 'Add a --fail-on-stale flag to the freshness command so it exits with status 2'), /sessionId s\d/);
   assert.match(await context({ promptTriage: 'auto' }, 'Bug report: computeDriftDecision returns "Block implementation" for uncited docs; it should return "Proceed". Fix it.'), /Make the change directly/);
   assert.equal(await context({ promptTriage: 'off' }, 'Make the freshness drift decision better'), '');
   // `/graphward feature`: the spec note even for a settled change; the command is not part of the request.

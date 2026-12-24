@@ -977,6 +977,8 @@ interface SessionState {
   stopBlock?: string;
   /** The missing test program this session was already told about. */
   missingRunner?: string;
+  /** The session had its first note. Later ones come only with a request for a new feature. */
+  guided?: boolean;
   /** Digest of the last "not covered by tests" report, so the same gap is not repeated every turn. */
   reportedGap?: string;
   /** When this session last looked at the files (ISO). What a shell command wrote is newer. */
@@ -1139,6 +1141,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       unavailableValidation: parsed.unavailableValidation,
       stopBlock: typeof parsed.stopBlock === "string" ? parsed.stopBlock : undefined,
       missingRunner: typeof parsed.missingRunner === "string" ? parsed.missingRunner : undefined,
+      guided: parsed.guided === true,
       reportedGap: typeof parsed.reportedGap === "string" ? parsed.reportedGap : undefined,
       lookedAt: typeof parsed.lookedAt === "string" ? parsed.lookedAt : undefined,
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
@@ -1321,7 +1324,7 @@ async function askReminder(root: string, input: HookInput): Promise<string | und
   // session never started. The hook starts it here and hands over the round to ask instead.
   const started = pending.request ? await startSessionForAsk(root, pending.request, input.tool_input?.questions).catch(() => undefined) : undefined;
   if (started) return started;
-  return "GraphWard: not yet. Start a spec_session first (action start, the user's request verbatim). It returns questions grounded in the code, including the contract ones these questions tend to miss (exact output and --json shape, exit codes, ID reuse, order and limits). Add your questions to it in the same call, call next, and ask what next returns in one AskUserQuestion. This note appears once; asking again goes through.";
+  return "GraphWard: not yet. Start a spec_session first (action start, the user's request verbatim). It returns questions grounded in the code, including the contract ones these questions tend to miss (exact output, bad input, empty and failed cases, order and limits). Add your questions to it in the same call, call next, and ask what next returns in one AskUserQuestion. This note appears once; asking again goes through.";
 }
 
 /**
@@ -2293,6 +2296,12 @@ function handledByOwnHooks(event: HookEvent, root: string, input: HookInput): bo
 }
 
 /** What a new request gets: the triage, and the files, tests and importers it concerns. */
+/** How the project's task gate changes the triage of a request. */
+async function gateOptions(root: string): Promise<import("../aidlc/triage.js").TriageOptions> {
+  const gate = await (await import("../aidlc/task-contract.js")).taskGateMode(root);
+  return { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" };
+}
+
 async function onUserPrompt(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
   const observed = await observeUserPrompt(root, host, input.session_id ?? '', typeof input.prompt === 'string' ? input.prompt : '');
   if (typeof input.prompt === "string" && /^Validation is unavailable; no check commands are configured\.?$/i.test(input.prompt.trim())) {
@@ -2319,18 +2328,27 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
     const { triageRequest } = await import("../aidlc/triage.js");
     trivialRequest = triageRequest(rawPrompt, []).trivial;
   }
+  // Later in a conversation the agent knows more about the task than a note can tell it: few of the
+  // files named there were used, and "make the change directly" was often beside the point.
+  const later = featureRequest === undefined && !reply && (await readState(root, input)).guided === true;
+  const newFeature = async () => {
+    const { triageRequest, FOLLOW_UP } = await import("../aidlc/triage.js");
+    return !FOLLOW_UP.test(rawPrompt.trim()) && triageRequest(rawPrompt, [], await gateOptions(root)).lane === "spec";
+  };
+  const quiet = later && !await newFeature();
   // An answer needs no code search; a question the user asks back ("which files import it?") does.
-  const pack = config.promptContext === "auto" && promptText && !trivialRequest && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config, host) : undefined;
+  const pack = config.promptContext === "auto" && promptText && !trivialRequest && !quiet && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config, host) : undefined;
   let guidance: string | undefined = reply;
   let packText = pack?.text;
   if (config.promptTriage === "auto" && promptText && !observed.confirmed && !reply) {
     const { triageRequest, triageInstruction } = await import("../aidlc/triage.js");
     const { wantsPromptContext } = await import("../context/prompt-context.js");
     if (featureRequest !== undefined || wantsPromptContext(promptText)) {
-      const { taskGateMode } = await import("../aidlc/task-contract.js");
-      const gate = await taskGateMode(root);
-      const triage = triageRequest(rawPrompt, pack?.pointers ?? [], { autoApproveConcrete: gate !== "confirm", autoApproveAll: gate === "auto" || gate === "off", gateOff: gate === "off" });
-      guidance = triageInstruction(triage, { host, sessionId: input.session_id ?? "" });
+      const options = await gateOptions(root);
+      const triage = triageRequest(rawPrompt, pack?.pointers ?? [], options);
+      // The approval gate, where a project still uses it, needs its line every time.
+      const speaks = !later || !options.autoApproveConcrete || !quiet && (triage.lane === "spec" || triage.lane === "clarify");
+      guidance = speaks ? triageInstruction(triage, { host, sessionId: input.session_id ?? "" }) : undefined;
       // The contract questions travel with the note too, so they reach the user even when the
       // agent asks without a session (7 of 12 benchmark runs did).
       if (triage.lane === "spec" && guidance) {
@@ -2346,7 +2364,7 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
       // Remembered so the first edit can point out that the questions were skipped.
       if (input.session_id) {
         const state = await readState(root, input);
-        const pending = triage.lane === "spec" || triage.lane === "clarify" ? { at: new Date().toISOString(), lane: triage.lane, request: promptText.slice(0, 4000) } : undefined;
+        const pending = guidance && (triage.lane === "spec" || triage.lane === "clarify") ? { at: new Date().toISOString(), lane: triage.lane, request: promptText.slice(0, 4000) } : undefined;
         if (pending || state.specPending || state.specTurn) await writeState(root, input, { ...state, specPending: pending, specTurn: pending });
       }
       if (triage.trivial) packText = undefined; // the request already names its target
@@ -2364,6 +2382,8 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
   }
   const backgroundFailure = await unreportedBackgroundFailure(root, []).catch(() => undefined);
   const note = [backgroundFailure, confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
+  // "Concrete chore, make the change directly" told the agent nothing about the code: the next request still may.
+  if ((packText || guidance && !trivialRequest) && !later && input.session_id) await writeState(root, input, { ...await readState(root, input), guided: true }).catch(() => {});
   if (packText && pack?.covered) await import("./edit-context.js").then(module => module.skipEditContext(root, pack.covered!, sessionId(input))).catch(() => {});
   return note ? context(note) : ALLOW;
 }

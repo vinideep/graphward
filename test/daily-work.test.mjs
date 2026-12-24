@@ -13,6 +13,8 @@ import { buildGraph } from '../dist/graph/index.js';
 import { runHook } from '../dist/hooks/index.js';
 import { bindingsOf, callsOf, codeOnly, importsModule } from '../dist/hooks/signature-guard.js';
 import { coverageFor, readRecords } from '../dist/verify/index.js';
+import { contractQuestions } from '../dist/spec/grounding.js';
+import { requestSurface } from '../dist/spec/surface.js';
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t.co', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
 async function put(root, files) {
@@ -180,4 +182,48 @@ test('only real callers of the edited function are listed', async t => {
   const found = note(await hook('post-tool-use', root, { tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/price.js') } }));
   const sites = /not updated: (.*?)\.\s+Update/.exec(found)?.[1].split(', ').sort();
   assert.deepEqual(sites, ['src/cart.js:2 (1 argument)', 'src/inline.js:1 (1 argument)', 'src/named.js:2 (1 argument)', 'src/through.js:2 (1 argument)', 'test/price.test.js:4 (1 argument)']);
+});
+
+test('after its first note GraphWard stays silent unless a request really is a new feature', async t => {
+  const root = await project(t, shop, { promptContext: 'auto', promptTriage: 'auto', taskGate: 'off' });
+  const say = async (text, session_id = 's') => note(await hook('user-prompt-submit', root, { prompt: text, session_id }));
+  assert.match(await say('Change price in src/price.js so it rounds to whole numbers'), /src\/price\.js/);
+  for (const later of ['Change cart in src/cart.js so it skips empty items', 'Which files call price and what would break?', 'make it a bit nicer', 'yes, go ahead and add the button', 'Fix the bug where price returns NaN for strings'])
+    assert.equal(await say(later), '', later);
+  assert.match(await say('Add a way to export the cart as a spreadsheet'), /do not edit files yet/);
+  assert.match(await say('/graphward feature Change the price rounding'), /asked to specify this feature first/);
+  // Another conversation starts afresh, and a message that got no note does not use up the first one.
+  assert.equal(await say('hello there', 'other'), '');
+  assert.match(await say('Change cart in src/cart.js so it skips empty items', 'other'), /src\/cart\.js/);
+});
+
+test('requestSurface: the words, then the files, then the project', async t => {
+  const root = await project(t, {
+    'web/package.json': '{"dependencies":{"react":"19"}}', 'web/src/util.js': 'export const u = 1;\n', 'web/src/Pay.tsx': 'export const Pay = () => null;\n',
+    'cli/package.json': '{"bin":{"kb":"x.js"}}', 'cli/src/a.js': 'export const a = 1;\n',
+    'api/pyproject.toml': '[project]\ndependencies = ["fastapi"]\n', 'api/app/core.py': 'x = 1\n', 'api/app/routes.py': '@router.get("/a")\ndef a(): ...\n',
+    'tool/pyproject.toml': '[project.scripts]\nt = "t:main"\n', 'tool/t.py': 'x = 1\n', 'lib/pyproject.toml': '[project]\nname = "l"\n', 'lib/l.py': 'x = 1\n',
+  }, {});
+  const cases = [
+    ['Add a `--dry-run` flag', ['web/src/Pay.tsx'], 'command'], ['Make `shop install` print one line', [], 'command'], ['Add dark mode to the settings page', [], 'screen'],
+    ['Add a command palette to the editor page', ['web/src/util.js'], 'screen'], ['Put checkout behind a feature flag', ['web/src/util.js'], 'screen'], ['Add an endpoint to cancel an order', [], 'service'],
+    ['Show the total number of invoices', ['web/src/util.js'], 'screen'], ['Show the total', ['web/src/Pay.tsx'], 'screen'], ['Show the total', ['cli/src/a.js'], 'command'], ['Print page numbers and a form feed', ['cli/src/a.js'], 'command'],
+    ['Allow refunds', ['api/app/core.py'], 'service'], ['Allow refunds', ['api/app/routes.py'], 'service'], ['Allow refunds', ['tool/t.py'], 'command'], ['Allow refunds', ['lib/l.py'], 'library'], ['Allow refunds', [], 'library'],
+  ];
+  for (const [request, files, expected] of cases) assert.equal(await requestSurface(root, request, files), expected, `${request} ${files}`);
+});
+
+test('questions about a screen or an endpoint never speak of exit codes and --json', async t => {
+  const root = await project(t, { 'package.json': '{"dependencies":{"next":"16"}}', 'app/pay.tsx': 'export const Pay = () => { console.error("Payment failed"); return null; };\n' }, {});
+  const ask = async request => (await contractQuestions(root, request, ['app/pay.tsx'], { always: true })).map(({ question, options }) => [question, ...options].join(' '));
+  for (const request of ['Add dark mode to the settings page', 'Add an endpoint to cancel an order', 'Show a warning when the card is about to expire', 'Let users delete an invoice', 'Refuse payments below one euro', 'Show a clear error instead of the blank screen', 'Add a list of recent payments']) {
+    const questions = await ask(request);
+    assert.ok(questions.length >= 1 && questions.length <= 6, `${request}: ${questions.length}`);
+    assert.doesNotMatch(questions.join('\n'), /--json|\bexit\b|stderr|stdout|\bcommands?\b/i, request);
+  }
+  assert.match((await ask('Add dark mode to the settings page')).join(), /remembered, and where/);
+  assert.match((await ask('Add an endpoint to cancel an order')).join(), /same request arrives twice/);
+  assert.match((await ask('Let users delete an invoice')).join(), /can it be undone/);
+  // Command-line projects keep their questions.
+  assert.match((await ask('Add a `pay list` command')).join(), /--json/);
 });
