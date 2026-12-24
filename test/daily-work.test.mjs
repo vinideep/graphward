@@ -227,3 +227,42 @@ test('questions about a screen or an endpoint never speak of exit codes and --js
   // Command-line projects keep their questions.
   assert.match((await ask('Add a `pay list` command')).join(), /--json/);
 });
+
+test('graphward status shows what the hooks did lately, as counts', async t => {
+  const root = await project(t, shop, { promptContext: 'auto', promptTriage: 'auto', taskGate: 'off' });
+  await writeFile(path.join(root, '.graphward/install-manifest.json'), '{}');
+  const { readActivity, activityLines } = await import('../dist/hooks/activity.js');
+  assert.equal(await readActivity(root), undefined, 'nothing to say before the first session');
+  await prompt(root, 'Change price in src/price.js so it takes a currency');
+  await prompt(root, '<task-notification>\n<task-id>x</task-id>\n<status>completed</status>\n</task-notification>');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await put(root, { 'src/price.js': NEW_PRICE });
+  await bash(root, 'python3 fix.py');
+  assert.equal((await hook('stop', root, {})).decision, 'block', 'price(2) is NaN now');
+  await put(root, { 'src/price.js': 'export function price(amount) {\n  return amount + amount;\n}\n' });
+  await hook('post-tool-use', root, { tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/price.js') } });
+  for (let i = 0; i < 3; i++) assert.deepEqual(await hook('stop', root, {}), {}, 'stopping again on the same files counts once');
+  const activity = await readActivity(root);
+  assert.deepEqual(activity.requests, { total: 1, withNote: 1, automatic: 1 });
+  assert.deepEqual(activity.edits, { files: 2, throughShell: 1 });
+  assert.equal(activity.callerNotes, 1);
+  assert.deepEqual(activity.tests, { passed: 1, partly: 0, failed: 1, notRun: 0 });
+  assert.equal(activity.errors.total, 0);
+  const text = activityLines(activity).join('\n');
+  assert.match(text, /Source files edited: 2 \(1 through the shell\)/);
+  assert.match(text, /End-of-turn tests: 1 passed, 0 passed for part of the change, 1 failed and sent back, 0 not run/);
+  // The log holds no prompt and no code.
+  const log = await readFile(path.join(root, '.graphward/.hooks-state/events.jsonl'), 'utf8');
+  assert.doesNotMatch(log, /currency|amount|fix\.py|src\/price/);
+  // Older events are left out, broken lines are skipped.
+  assert.equal(await readActivity(root, 7, Date.now() + 8 * 86_400_000), undefined);
+});
+
+test('status says what to do when tests never run or the approval gate is on', async () => {
+  const { activityLines } = await import('../dist/hooks/activity.js');
+  const text = activityLines({ since: '2026-12-20T00:00:00Z', requests: { total: 3, withNote: 1, automatic: 0 }, edits: { files: 4, throughShell: 0 }, callerNotes: 0, heldBack: { total: 5, approval: 4, questions: 1 }, tests: { passed: 0, partly: 0, failed: 0, notRun: 3, lastReason: 'pytest is not installed.' }, errors: { total: 1, last: 'TypeError: x' } }).join('\n');
+  assert.match(text, /held back: 5 \(1 until the user was asked, 4 by the approval gate\)/);
+  assert.match(text, /Set `taskGate` to "off"/);
+  assert.match(text, /mostly did not run at the end of a turn\. Latest reason: pytest is not installed\./);
+  assert.match(text, /Latest hook error: TypeError: x/);
+});

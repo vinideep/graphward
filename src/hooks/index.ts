@@ -13,9 +13,10 @@
  * managed mutation errors deny the operation. Host-specific coverage limits remain explicit.
  */
 
-import { mkdir, readFile, writeFile, appendFile, rename, stat, lstat, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rename, stat, lstat, rm } from "node:fs/promises";
 import path from "node:path";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { recordEvent, type HookFacts } from "./activity.js";
 import { createHash, randomUUID } from "node:crypto";
 import { resolveRuntimeInvocation, quoteShellArgument } from "../runtime/invocation.js";
 import { autoScopeForEdit, checkTaskReadiness, observeUserPrompt, observeNativeQuestionResponse } from "../aidlc/task-contract.js";
@@ -55,6 +56,8 @@ export interface HookInput {
   tool_response?: { success?: boolean; [k: string]: unknown };
   stop_hook_active?: boolean;
   transcript_path?: string;
+  /** Set by runHook: what this call did, for the event log. Copies of the input share it. */
+  facts?: HookFacts;
   [k: string]: unknown;
 }
 
@@ -1004,7 +1007,6 @@ interface SessionState {
 }
 
 const STATE_DIR = ".graphward/.hooks-state";
-const EVENT_LOG_MAX_BYTES = 1024 * 1024;
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
 interface ReadOnlySession {
@@ -1618,6 +1620,7 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
         if (readiness.ready) autoNote = auto.created ? `GraphWard scoped task ${auto.taskId} from the user's request to the edited file(s); later edits extend it automatically.` : "";
       } else autoNote = ` Automatic scoping did not apply: ${auto.reason}.`;
     }
+    if (!readiness.ready && input.facts) input.facts.held = "approval";
     if (!readiness.ready) return deny(`GraphWard task readiness blocked this mutation: ${readiness.blockers.join(' ')}${autoNote}. Discover → clarify → confirm scope → prepare_task_context → implement → validate.`);
     if (autoNote) return context(autoNote);
     if (effect.kind === "edit" && !paths.length) return deny('Mutation payload does not expose a supported target.');
@@ -1631,6 +1634,7 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
     const source = writes.filter(file => isInsideProject(root, path.resolve(root, file)) && isSourceFile(path.relative(root, path.resolve(root, file)).replace(/\\/g, "/")));
     if (source.length) await noteSpecTurn(root, input, "edited").catch(() => {});
     const reminder = source.length ? await specReminder(root, input).catch(() => undefined) : undefined;
+    if (reminder?.sendBack && input.facts) input.facts.held = "questions";
     return reminder ? (reminder.sendBack ? deny(reminder.message) : context(reminder.message)) : ALLOW;
   }
   if (effect.kind !== "edit") return ALLOW;
@@ -1640,7 +1644,7 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   if (!isSourceFile(rel)) return ALLOW; // editing docs/config/intelligence is always fine
   await noteSpecTurn(root, input, "edited").catch(() => {});
   const reminder = await specReminder(root, input).catch(() => undefined);
-  if (reminder?.sendBack) return deny(reminder.message);
+  if (reminder?.sendBack) { if (input.facts) input.facts.held = "questions"; return deny(reminder.message); }
   // Per-edit "documentation is stale" notes repeated five lines on every edit and the agent
   // learned to ignore them. Only strict mode (blockStaleEdits) still checks freshness here.
   if (!config.blockStaleEdits) {
@@ -1693,6 +1697,7 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
     state.changedFiles.push(rel);
     dirty = true;
   }
+  if (input.facts && edits.some(isSourceFile)) input.facts.edited = edits.filter(isSourceFile).length;
   if (edits.length) { state.lookedAt = new Date().toISOString(); dirty = true; }
   if (shell) {
     const command = input.tool_input?.command ?? "";
@@ -1724,7 +1729,7 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
       if ((state.callerNotes?.[edited] ?? "") !== key) {
         state.callerNotes = { ...(state.callerNotes ?? {}), [edited]: key };
         dirty = true;
-        if (found) notes.push(found);
+        if (found) { notes.push(found); if (input.facts) input.facts.callers = true; }
       }
     }
     // The model-free audit rules on the lines this edit changed (TKT-037).
@@ -2088,7 +2093,10 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   if (backgroundFailure) return block(backgroundFailure);
 
   const coverage = await coverageFor(root, candidates);
+  const hashes = await (await import("../verify/index.js")).hashFiles(root, candidates).catch(() => ({}));
+  const ended = (tests: HookFacts["tests"], why?: string) => { if (input.facts) Object.assign(input.facts, { tests, on: digest(JSON.stringify(hashes)).slice(0, 12), ...(why ? { why: why.slice(0, 200) } : {}) }); };
   if (coverage.covered) {
+    ended("pass");
     return ALLOW; // a passing record vouches for these exact bytes
   }
 
@@ -2108,7 +2116,7 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
       const until = Date.now() + 5_000;
       while (Date.now() < until && (await verify.runningVerification(root))?.token === running.token) await new Promise(resolve => setTimeout(resolve, 100));
     }
-    if ((await coverageFor(root, candidates)).covered) return ALLOW;
+    if ((await coverageFor(root, candidates)).covered) { ended("pass"); return ALLOW; }
     running = await verify.runningVerification(root);
     editedSince = running ? await verify.differingFiles(root, candidates, running.files) : [];
   }
@@ -2134,8 +2142,9 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   if (verifiesAtStop(config, root, host)) {
     // The agent already ran these tests on these bytes and the host saw them pass.
     const own = await observedRunCovers(root, state, candidates, config).catch(() => ({ covers: false, passed: [] as string[] }));
-    if (own.covers) return ALLOW;
+    if (own.covers) { ended("pass"); return ALLOW; }
     const auto = await verifyAtStop(root, candidates, config, own.passed);
+    ended(auto.kind === "unavailable" ? "not-run" : auto.kind, auto.kind === "unavailable" ? auto.message : undefined);
     if (auto.kind === "pass") return ALLOW;
     if (auto.kind === "fail") return blockOnce(auto.message);
     // Nothing in the project can fix a program this machine lacks, so say it once, not every turn.
@@ -2402,7 +2411,7 @@ async function promptNote(root: string, input: HookInput, config: HookConfig, ho
     // Files written from here on are this turn's; what was there before is not the next command's.
     if (input.subagent !== true) await writeState(root, input, { ...await readState(root, input), lookedAt: new Date().toISOString() }).catch(() => {});
     const typed = typedPrompt(input.prompt);
-    if (typed === undefined) return ALLOW;
+    if (typed === undefined) { if (input.facts) input.facts.automatic = true; return ALLOW; }
     if (typed !== input.prompt) input = { ...input, prompt: typed };
   }
   if (host === "claude-code" || host === "codex") return onUserPrompt(root, input, config, host);
@@ -2475,8 +2484,10 @@ async function buildMissingGraph(root: string): Promise<void> {
  * remain unavailable rather than certifying readiness.
  */
 export async function runHook(event: HookEvent, root: string, input: HookInput, host: HookHost = "claude-code"): Promise<HookResult> {
+  const facts: HookFacts = {};
   try {
     if (host === "claude-code" && handledByOwnHooks(event, root, input)) return { exitCode: 0 };
+    input = { ...input, facts };
     const config = await loadHookConfig(root);
     if (event === "session-start" || event === "user-prompt-submit") await buildMissingGraph(root).catch(() => {});
     let decision: HookDecision;
@@ -2523,14 +2534,11 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
     }
     if (event === 'session-start' && decision.kind === 'context' && isGated(config)) decision.message += `\nGraphWard native host: ${host}; parent session ID: ${input.session_id ?? 'unavailable'}. Bind propose_task_contract to this host/session. Task APIs are documented in .graphward/providers/tool-contracts.json.`;
     if (existsSync(path.join(root, '.graphward/install-manifest.json'))) {
-      await mkdir(path.join(root, '.graphward/.hooks-state'), { recursive: true });
-      const eventLog = path.join(root, '.graphward/.hooks-state/events.jsonl');
-      // One line per tool call adds up; keep the current log plus one rotated generation.
-      try { if ((await stat(eventLog)).size > EVENT_LOG_MAX_BYTES) await rename(eventLog, `${eventLog}.1`); } catch { /* absent or raced */ }
-      await appendFile(eventLog, JSON.stringify({ recordedAt: new Date().toISOString(), host, sessionId: input.session_id, event, tool: input.tool_name, decision: decision.kind, processId: process.pid, parentProcessId: process.ppid }) + "\n");
+      await recordEvent(root, { host, sessionId: input.session_id, event, tool: input.tool_name, decision: decision.kind, ...facts, processId: process.pid, parentProcessId: process.ppid });
     }
     return formatDecision(host, event, decision, input);
   } catch (error) {
+    if (existsSync(path.join(root, '.graphward/install-manifest.json'))) await recordEvent(root, { host, sessionId: input.session_id, event, tool: input.tool_name, decision: "error", ...facts, error: String(error).slice(0, 200) }).catch(() => {});
     // Without a task gate, a GraphWard error must never stop the agent's tool call.
     if (event === 'pre-tool-use' && existsSync(path.join(root, '.graphward/install-manifest.json')) && isGated(await loadHookConfig(root))) return formatDecision(host, event, deny(`GraphWard readiness failed: ${String(error)}`));
     if (event === "stop" && input.stop_hook_active && (await loadHookConfig(root)).requireValidationOnStop) return formatDecision(host, event, notice(`GraphWard: NOT VERIFIED. Verification is unavailable: ${String(error)}`));

@@ -193,6 +193,12 @@ export async function runHealth(root: string): Promise<HealthResult> {
     for (const status of unavailableRuns) lines.push(`    ${status.name} project state: ${status.health} — ${status.message}`);
   }
 
+  // 8. What the hooks did lately. Information, never a failure of its own.
+  const { readActivity, activityLines } = await import("../hooks/activity.js");
+  const activity = await readActivity(root).catch(() => undefined);
+  json.activity = activity ?? null;
+  if (activity) lines.push(...activityLines(activity));
+
   lines.push("");
   lines.push(ok ? "Overall: ✓ healthy" : "Overall: ✗ needs attention");
   return { text: lines.join("\n") + "\n", ok, json };
