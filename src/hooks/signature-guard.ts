@@ -6,13 +6,12 @@
  * `undefined` or a runtime TypeError. Language servers can list references, but only when the
  * agent asks; this is pushed at the moment it matters.
  *
- * The comparison is against the file at HEAD, so several edits in a row are judged together.
- * Only top-level functions are compared (methods are reached through objects the text cannot
- * resolve), and a call with a spread argument is never judged. A call counts only when the file
- * imports the function from the edited module; the same name from elsewhere is another function.
+ * A false entry sends the agent to change correct code, so whatever the text leaves open is not
+ * reported: only top-level functions are compared, against the file at HEAD, and a call is listed
+ * only when it reaches this very function through its imports, fitted it before and no longer does.
  */
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -20,177 +19,15 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 type Language = "js" | "py";
 export interface Signature { name: string; required: number; total: number; line: number; exported: boolean }
+export interface StaleCalls { name: string; change: string; sites: string[] }
 
-const languageOf = (file: string): Language | undefined => /\.(?:[cm]?[jt]sx?)$/.test(file) ? "js" : /\.py$/.test(file) ? "py" : undefined;
-
-/**
- * The source with comments blanked and strings emptied, at the same length and with the same line
- * breaks, so names in prose and data are not taken for code. What a template literal interpolates
- * is code and stays; its text is put in square brackets, which make it one argument.
- */
-export function codeOnly(source: string, language: Language): string {
-  const out = [...source].length === source.length ? source.split("") : Array.from({ length: source.length }, (_, index) => source[index]);
-  const blank = (from: number, to: number) => { for (let index = from; index < Math.min(to, out.length); index++) if (out[index] !== "\n") out[index] = " "; };
-  const string = (from: number, end: number) => { blank(from, end + 1); out[from] = '"'; out[end] = '"'; };
-  /** Reads code until `until` closes it (the brace of a template's `${`), returning where it stopped. */
-  const code = (start: number, until?: "}"): number => {
-    let depth = 0;
-    for (let index = start; index < source.length; index++) {
-      const char = source[index];
-      if (language === "py") {
-        if (char === "#") { const end = source.indexOf("\n", index); blank(index, end < 0 ? source.length : end); index = end < 0 ? source.length : end; continue; }
-        if (char !== "'" && char !== '"') continue;
-        const triple = source.startsWith(char.repeat(3), index);
-        const end = closing(index + (triple ? 3 : 1), triple ? char.repeat(3) : char, triple);
-        if (end < 0) { out[index] = " "; continue; }
-        string(index, end + (triple ? 2 : 0)); index = end + (triple ? 2 : 0);
-        continue;
-      }
-      if (char === "/" && source[index + 1] === "/") { const end = source.indexOf("\n", index); blank(index, end < 0 ? source.length : end); index = end < 0 ? source.length : end; continue; }
-      if (char === "/" && source[index + 1] === "*") { const end = source.indexOf("*/", index + 2); blank(index, end < 0 ? source.length : end + 2); index = end < 0 ? source.length : end + 1; continue; }
-      if (char === "/" && /(?:^|[(,=:[!&|?{};+*%<>~^-]|\b(?:return|typeof|case|in|of))\s*$/.test(source.slice(Math.max(0, index - 40), index))) {
-        const literal = /^\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*/.exec(source.slice(index, index + 2000));
-        if (literal) { string(index, index + literal[0].length - 1); index += literal[0].length - 1; }
-        continue;
-      }
-      if (char === "'" || char === '"') {
-        const end = closing(index + 1, char, false);
-        // An apostrophe in JSX text opens nothing.
-        if (end < 0) { out[index] = " "; continue; }
-        string(index, end); index = end;
-        continue;
-      }
-      if (char === "`") { index = template(index); continue; }
-      if (until && char === "{") depth++;
-      if (until && char === "}" && depth-- === 0) return index;
-    }
-    return source.length;
-  };
-  const closing = (from: number, quote: string, multiline: boolean): number => {
-    for (let index = from; index < source.length; index++) {
-      if (source[index] === "\\") { index++; continue; }
-      if (!multiline && source[index] === "\n") return -1;
-      if (source.startsWith(quote, index)) return index;
-    }
-    return -1;
-  };
-  const template = (start: number): number => {
-    out[start] = "[";
-    for (let index = start + 1; index < source.length; index++) {
-      if (source[index] === "\\") { blank(index, index + 2); index++; continue; }
-      if (source[index] === "`") { out[index] = "]"; return index; }
-      if (source[index] === "$" && source[index + 1] === "{") { blank(index, index + 2); index = code(index + 2, "}"); blank(index, index + 1); continue; }
-      blank(index, index + 1);
-    }
-    return source.length;
-  };
-  code(0);
-  return out.join("");
-}
-
-/** The text between the bracket at `open` and its match, or undefined when unbalanced. */
-function enclosed(text: string, open: number): { inner: string; end: number } | undefined {
-  const pairs: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
-  const stack: string[] = [];
-  let quote: string | undefined;
-  for (let index = open; index < text.length; index++) {
-    const char = text[index];
-    if (quote) { if (char === "\\") index++; else if (char === quote) quote = undefined; continue; }
-    if (char === "'" || char === '"' || char === "`") { quote = char; continue; }
-    if (pairs[char]) stack.push(pairs[char]);
-    else if (char === ")" || char === "]" || char === "}") {
-      if (stack.pop() !== char) return undefined;
-      if (!stack.length) return { inner: text.slice(open + 1, index), end: index };
-    }
-  }
-  return undefined;
-}
-
-/** Splits at commas outside brackets, strings and type arguments; drops a trailing empty item. */
-function topLevel(list: string): string[] {
-  const items: string[] = [];
-  let depth = 0, angle = 0, current = "";
-  let quote: string | undefined;
-  for (let index = 0; index < list.length; index++) {
-    const char = list[index];
-    if (quote) { current += char; if (char === "\\") current += list[++index] ?? ""; else if (char === quote) quote = undefined; continue; }
-    if (char === "'" || char === '"' || char === "`") { quote = char; current += char; continue; }
-    if ("([{".includes(char)) depth++;
-    else if (")]}".includes(char)) depth--;
-    else if (char === "<" && /[\w\]]\s*$/.test(current)) angle++;
-    else if (char === ">" && angle > 0 && list[index - 1] !== "=") angle--;
-    if (char === "," && depth === 0 && angle === 0) { items.push(current.trim()); current = ""; continue; }
-    current += char;
-  }
-  if (current.trim()) items.push(current.trim());
-  return items;
-}
-
-function parameters(list: string, language: Language): { required: number; total: number } {
-  let params = topLevel(list.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*/g, ""));
-  if (language === "js") params = params.filter(param => !/^this\s*:/.test(param));
-  else params = params.filter(param => !/^(?:self|cls)\b/.test(param) && param !== "/" && param !== "*");
-  let required = 0, total = 0;
-  for (const param of params) {
-    if (/^(?:\.\.\.|\*)/.test(param)) return { required, total: Infinity };
-    total++;
-    const optional = language === "js"
-      ? /^[\w$]+\?\s*:|^[\w$]+\?$/.test(param) || /=(?!>)/.test(param.replace(/:[^=]*=>/g, ""))
-      : /=/.test(param);
-    if (!optional) required = total;
-  }
-  return { required, total };
-}
-
-const JS_DECLARATION = /^[ \t]*(export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^()]*?>)?\s*\(|^[ \t]*(export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:<[^()]*?>)?\s*\((?=[^)]*\)\s*(?::[^=]+)?=>)/gm;
-const PY_DECLARATION = /^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/gm;
-
-/** Top-level functions of a source file, by name. A name declared twice (overloads) is left out. */
-export function signatures(source: string, language: Language): Map<string, Signature> {
-  const found = new Map<string, Signature>();
-  const repeated = new Set<string>();
-  const pattern = language === "js" ? JS_DECLARATION : PY_DECLARATION;
-  pattern.lastIndex = 0;
-  source = codeOnly(source, language);
-  for (const match of source.matchAll(pattern)) {
-    const name = language === "js" ? match[2] ?? match[4] : match[1];
-    const open = (match.index ?? 0) + match[0].length - 1;
-    const params = enclosed(source, open);
-    if (!name || !params) continue;
-    if (found.has(name)) { repeated.add(name); continue; }
-    const exported = language === "py" ? !name.startsWith("_") : !!(match[1] ?? match[3]);
-    found.set(name, { name, ...parameters(params.inner, language), line: source.slice(0, match.index).split("\n").length, exported });
-  }
-  for (const name of repeated) found.delete(name);
-  return found;
-}
-
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/**
- * Calls of `name` in `source`, with their argument count (undefined when a spread makes it unknown):
- * as `name(…)`, as `x.name(…)` for the objects in `through`, or both ways for any object by default.
- */
-export function callsOf(source: string, name: string, language: Language, through?: "bare" | string[]): Array<{ line: number; args: number | undefined }> {
-  const calls: Array<{ line: number; args: number | undefined }> = [];
-  source = codeOnly(source, language);
-  const object = through === "bare" ? "" : through ? `(?:${through.map(item => escaped(item).replace(/\\\./g, "\\s*\\.\\s*")).join("|") || "(?!)"})\\s*\\??\\.\\s*` : "(?:[A-Za-z_$][\\w$]*\\.)?";
-  const pattern = new RegExp(`(?<![\\w$]|\\.\\s*)${object}${escaped(name)}\\s*(?:<[^()]*?>)?\\s*\\(`, "g");
-  for (const match of source.matchAll(pattern)) {
-    const start = match.index ?? 0;
-    const lineStart = source.lastIndexOf("\n", start) + 1;
-    const before = source.slice(lineStart, start);
-    // Declarations and comments are not calls.
-    if (/(?:function\s*\*?|def|class|new)\s*$/.test(before) || /^\s*(?:\/\/|\*|#)/.test(before)) continue;
-    const args = enclosed(source, start + match[0].length - 1);
-    if (!args) continue;
-    // Nor is a method definition: `name(a, b) {` or `async name(a): T {` at the start of a line.
-    if (/(?:^|[{;,])\s*(?:(?:async|static|public|private|protected|override|get|set)\s+)*$/.test(before) && /^\s*(?::[^;{=]+)?\{/.test(source.slice(args.end + 1, args.end + 200))) continue;
-    const items = topLevel(args.inner);
-    calls.push({ line: source.slice(0, start).split("\n").length, args: items.some(item => /^(?:\.\.\.|\*)/.test(item)) ? undefined : items.length });
-  }
-  return calls;
-}
+const languageOf = (file: string): Language | undefined => /\.d\.[cm]?ts$/.test(file) ? undefined : /\.(?:[cm]?[jt]sx?)$/.test(file) ? "js" : /\.py$/.test(file) ? "py" : undefined;
+/** Generated or minified code: nobody edits its callers. */
+const isGenerated = (file: string) => /(?:^|\/)(?:dist|build|out|coverage|node_modules|\.next|\.nuxt|vendor)\/|\.min\.[cm]?js$|\.bundle\.js$/.test(file);
+const EXTENSIONS = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+const MAX_SOURCE = 600_000;
+/** The post-edit hook waits for this; what was found by then is still true. */
+const TIME_LIMIT_MS = 2_500;
 
 async function git(root: string, args: string[]): Promise<string | undefined> {
   try { return (await run("git", args, { cwd: root, maxBuffer: 32 * 1024 * 1024 })).stdout; } catch { return undefined; }
@@ -198,182 +35,264 @@ async function git(root: string, args: string[]): Promise<string | undefined> {
 
 interface GraphLike { nodes: Array<{ id: string; kind?: string; label?: string; path?: string; metadata?: { sourcePath?: string; line?: number } }>; edges: Array<{ from: string; to: string; relation: string; evidence?: string[] }> }
 
-const withoutExtension = (file: string) => file.replace(/\.(?:d\.ts|[cm]?[jt]sx?|py)$/, "");
-/** What an import names: `lib/index.ts` and `lib/__init__.py` are the folder. */
-const moduleOf = (file: string) => withoutExtension(file).replace(/(?:^|\/)(?:index|__init__)$/, "");
 const directoryOf = (file: string) => { const directory = path.posix.dirname(file); return directory === "." ? "" : directory; };
-const within = (file: string, directory: string) => !directory || file.startsWith(`${directory}/`);
-
-/** Whether `specifier`, as written in `file`, means the module `target`. */
-export function importsModule(file: string, specifier: string, target: string, language: Language): boolean {
-  const wanted = moduleOf(target);
-  if (language === "js") {
-    const plain = withoutExtension(specifier).replace(/\/(?:index)?$/, "");
-    if (/^\.{1,2}(?:\/|$)/.test(specifier)) {
-      const resolved = path.posix.join(directoryOf(file), plain);
-      return (resolved === "." ? "" : resolved) === wanted;
-    }
-    // A path alias (`@/lib/price`, `~/lib/price`, `src/lib/price`); a bare package name is no project file.
-    const tail = plain.replace(/^(?:[@~#]\/|\/)/, "");
-    return (tail !== plain || tail.includes("/")) && !!tail && (wanted === tail || wanted.endsWith(`/${tail}`));
-  }
-  const dots = /^\.*/.exec(specifier)![0].length;
-  const parts = specifier.slice(dots).split(".").filter(Boolean).join("/");
-  if (dots) {
-    let base = directoryOf(file);
-    for (let up = 1; up < dots; up++) base = directoryOf(base);
-    return path.posix.join(base, parts).replace(/^\.$/, "") === wanted;
-  }
-  if (!parts || (wanted !== parts && !wanted.endsWith(`/${parts}`))) return false;
-  // `import utils` means the utils next to the caller or above it, not one in some other package.
-  const base = wanted.slice(0, wanted.length - parts.length).replace(/\/$/, "");
-  return within(file, base) || (/(?:^|\/)(?:src|lib)$/.test(base) && within(file, directoryOf(base)));
-}
-
-/** The names under which `text` (the file `file`) holds `name` from one of `modules`, and where it imports it. */
-export function bindingsOf(text: string, file: string, name: string, modules: string[], language: Language, isDefault = false): { names: string[]; objects: string[]; line?: number } {
-  const names = new Set<string>(), objects = new Set<string>();
-  let line: number | undefined;
-  const at = (index: number) => { line ??= text.slice(0, index).split("\n").length; };
-  const means = (specifier: string) => modules.some(target => importsModule(file, specifier, target, language));
-  const listed = (list: string, index: number, separator: RegExp) => {
-    for (const item of list.split(",")) {
-      const [original, alias] = item.trim().replace(/^type\s+/, "").split(separator).map(part => part.trim());
-      if (original === name) { names.add(alias || name); at(index + Math.max(0, list.search(new RegExp(`(?<![\\w$])${escaped(name)}(?![\\w$])`)))); }
-      if (original === "default" && isDefault) { names.add(alias || name); at(index); }
-    }
-  };
-  // Specifiers are strings, so the commented-out ones are dropped by looking at the code beside them.
-  const code = codeOnly(text, language);
-  const live = (index: number) => /\S/.test(code[index] ?? "");
-  if (language === "js") {
-    for (const match of text.matchAll(/(?<![\w$.])(import|export)\s+(?:type\s+)?([\w$]+\s*,?\s*)?(\*\s*(?:as\s+[\w$]+)?|\{[^}]*\})?\s*from\s*["']([^"'\n]+)["']/g)) {
-      const index = match.index ?? 0;
-      if (!live(index) || !means(match[4])) continue;
-      const only = match[2]?.replace(/[\s,]/g, "");
-      if (only && isDefault) { names.add(only); at(index); }
-      const all = /^\*\s*as\s+([\w$]+)/.exec(match[3] ?? "")?.[1];
-      if (all) objects.add(all);
-      if (only && !isDefault) objects.add(only); // `import api from` a module that exports an object of functions
-      if (match[3]?.startsWith("{")) listed(match[3].slice(1, -1), index + match[0].indexOf("{") + 1, /\s+as\s+/);
-    }
-    for (const match of text.matchAll(/(?:(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*(?::[^=]+)?=\s*(?:await\s+)?)?\b(?:require|import)\s*\(\s*["']([^"'\n]+)["']\s*\)/g)) {
-      const index = match.index ?? 0;
-      if (!live(index) || !means(match[2]) || !match[1]) continue;
-      if (match[1].startsWith("{")) listed(match[1].slice(1, -1), index + match[0].indexOf("{") + 1, /\s*:\s*/);
-      else objects.add(match[1]);
-    }
-  } else {
-    for (const match of text.matchAll(/^[ \t]*from\s+([.\w]+)\s+import\s+(\([^)]*\)|[^\n#;]+)/gm)) {
-      const index = match.index ?? 0;
-      if (!live(index + match[0].search(/\S/))) continue;
-      const list = match[2].replace(/^\(|\)$/g, "").replace(/#[^\n]*/g, comment => " ".repeat(comment.length));
-      if (means(match[1])) {
-        listed(list, index + match[0].length - match[2].length, /\s+as\s+/);
-        if (/^\s*\*/.test(list)) names.add(name);
-      }
-      // `from app import prices` binds the module itself.
-      for (const item of list.split(",")) {
-        const [module, alias] = item.trim().split(/\s+as\s+/);
-        if (/^\w+$/.test(module) && means(match[1].endsWith(".") ? `${match[1]}${module}` : `${match[1]}.${module}`)) objects.add(alias || module);
-      }
-    }
-    for (const match of text.matchAll(/^[ \t]*import\s+([^\n#;]+)/gm)) {
-      if (!live((match.index ?? 0) + match[0].search(/\S/))) continue;
-      for (const item of match[1].split(",")) {
-        const [module, alias] = item.trim().split(/\s+as\s+/);
-        if (/^[\w.]+$/.test(module) && means(module)) objects.add(alias || module);
-      }
-    }
-  }
-  return { names: [...names], objects: [...objects], line };
-}
-
-const INLINE = "_gw$";
-/** `(await import("./x.js")).f()` and `require("./x").f()` with the module replaced by the object name INLINE, at the same length. */
-export function inlineModules(text: string, file: string, modules: string[]): string {
-  return text.replace(/\(\s*await\s+import\(\s*["']([^"'\n]+)["']\s*\)\s*\)(?=\s*\.)|(?<![\w$.])require\(\s*["']([^"'\n]+)["']\s*\)(?=\s*\.)/g, (whole, imported, required) =>
-    modules.some(target => importsModule(file, imported ?? required, target, "js")) ? INLINE + whole.slice(INLINE.length).replace(/[^\n]/g, " ") : whole);
-}
+const withoutExtension = (file: string) => file.replace(/\.[cm]?[jt]sx?$/, "");
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const range = (signature: Signature) => signature.total === Infinity ? `${signature.required}+` : signature.required === signature.total ? `${signature.total}` : `${signature.required}–${signature.total}`;
 
 /** The Git repository that holds `rel`: the project itself, or one of several inside its folder. */
 function repositoryOf(root: string, rel: string): string {
-  for (let directory = directoryOf(rel); ; directory = directoryOf(directory)) {
-    if (existsSync(path.join(root, directory, ".git"))) return directory;
-    if (!directory) return "";
+  for (let directory = directoryOf(rel); directory; directory = directoryOf(directory)) if (existsSync(path.join(root, directory, ".git"))) return directory;
+  return "";
+}
+
+/** Project files (relative to `root`) in `rel`'s repository that contain one of `words`. */
+async function filesNaming(root: string, repository: string, words: string[], language: Language): Promise<string[]> {
+  const listed = await git(path.join(root, repository), ["grep", "-l", "-z", "-w", "-F", "--untracked", ...words.flatMap(word => ["-e", word]), "--", ":(exclude,glob)**/node_modules/**", ":(exclude).graphward"]);
+  return (listed ?? "").split("\0").filter(file => file && languageOf(file) === language).map(file => path.posix.join(repository, file)).filter(file => !isGenerated(file));
+}
+
+/** Which project files import which, as the code graph resolved it (path aliases and workspace packages included). */
+function importsIn(graph: GraphLike | undefined): { targets: Map<string, Set<string>>; importers: Map<string, Set<string>> } {
+  const pathOf = new Map((graph?.nodes ?? []).filter(node => node.kind === "module" && node.path).map(node => [node.id, node.path!]));
+  const targets = new Map<string, Set<string>>(), importers = new Map<string, Set<string>>();
+  const add = (map: Map<string, Set<string>>, key: string, value: string) => { const set = map.get(key); if (set) set.add(value); else map.set(key, new Set([value])); };
+  for (const edge of graph?.edges ?? []) {
+    if (edge.relation !== "imports" && edge.relation !== "re_exports") continue;
+    const from = pathOf.get(edge.from), to = pathOf.get(edge.to);
+    if (from && to && from !== to) { add(targets, from, to); add(importers, to, from); }
   }
+  return { targets, importers };
 }
 
-/** Project files (relative to `root`) in `rel`'s repository that name `name` in JavaScript, TypeScript or Python. */
-async function filesNaming(root: string, repository: string, name: string): Promise<string[]> {
-  const listed = await git(path.join(root, repository), ["grep", "-l", "-w", "-F", "--untracked", "-e", name, "--", ":(exclude,glob)**/node_modules/**", ":(exclude,glob)**/dist/**", ":(exclude).graphward"]);
-  return (listed ?? "").split("\n").filter(file => file && languageOf(file)).map(file => path.posix.join(repository, file));
-}
-
-/** Files that pass `rel`'s exports on (`export * from`, an `__init__.py`), so importing them reaches the same function. */
-async function barrelsOf(root: string, rel: string, graph: GraphLike | undefined, language: Language): Promise<string[]> {
-  if (!graph) return [];
-  const pathOf = new Map(graph.nodes.filter(node => node.path).map(node => [node.id, node.path!]));
-  const own = new Set(graph.nodes.filter(node => node.path === rel).map(node => node.id));
-  const importers = new Set(graph.edges.filter(edge => (edge.relation === "imports" || edge.relation === "re_exports") && own.has(edge.to)).map(edge => pathOf.get(edge.from)).filter((file): file is string => !!file && file !== rel && languageOf(file) === language));
-  if (language === "py") return [...importers].filter(file => /(?:^|\/)__init__\.py$/.test(file));
-  const barrels: string[] = [];
-  for (const file of [...importers].slice(0, 300)) {
-    const text = await readFile(path.join(root, file), "utf8").catch(() => "");
-    for (const match of text.matchAll(/(?<![\w$.])export\s*(?:\*|\{[^}]*\})\s*from\s*["']([^"'\n]+)["']/g)) if (importsModule(file, match[1], rel, language)) { barrels.push(file); break; }
-  }
-  return barrels;
-}
-
-/**
- * A note listing call sites that no longer fit an edited file's functions, or undefined when every
- * caller still fits (or the file is new, untracked or not JavaScript/TypeScript/Python).
- */
+/** A note listing call sites that no longer fit an edited file's functions, or undefined when every caller still fits. */
 export async function staleCallSites(root: string, rel: string, graph?: GraphLike): Promise<string | undefined> {
-  const language = languageOf(rel);
-  if (!language) return undefined;
-  const repository = repositoryOf(root, rel);
-  const before = await git(path.join(root, repository), ["show", `HEAD:${repository ? rel.slice(repository.length + 1) : rel}`]);
-  if (before === undefined) return undefined;
-  const after = await readFile(path.join(root, rel), "utf8").catch(() => undefined);
-  if (after === undefined) return undefined;
-  const old = signatures(before, language);
-  const now = signatures(after, language);
-  const findings: string[] = [];
-  let modules: string[] | undefined;
-  for (const [name, was] of old) {
-    const is = now.get(name);
-    if (is && is.required === was.required && is.total === was.total) continue;
-    if (!is && !was.exported) continue; // a private helper removed with its only callers
-    const sites: string[] = [];
-    modules ??= [rel, ...await barrelsOf(root, rel, graph, language)];
-    const isDefault = language === "js" && new RegExp(`export\\s+default\\s+(?:async\\s+)?(?:function\\s*\\*?\\s*)?${escaped(name)}(?![\\w$])`).test(codeOnly(before, language));
-    for (const file of new Set([rel, ...await filesNaming(root, repository, name)])) {
-      const fileLanguage = languageOf(file)!;
-      if (fileLanguage !== language) continue;
-      if (file === rel) {
-        for (const call of is ? callsOf(after, name, language, "bare") : []) {
-          if (call.line !== is!.line && call.args !== undefined && (call.args < is!.required || call.args > is!.total)) sites.push(`${file}:${call.line} (${call.args} argument${call.args === 1 ? "" : "s"})`);
-        }
-        continue;
-      }
-      const text = await readFile(path.join(root, file), "utf8").catch(() => "");
-      const bound = bindingsOf(text, file, name, modules, language, isDefault);
-      const calls = [...bound.names.flatMap(local => callsOf(text, local, language, "bare")), ...bound.objects.length ? callsOf(text, name, language, bound.objects) : [],
-        ...language === "js" ? callsOf(inlineModules(text, file, modules), name, language, [INLINE]) : []];
-      for (const call of calls) {
-        if (!is) sites.push(`${file}:${call.line}`);
-        else if (call.args !== undefined && (call.args < is.required || call.args > is.total)) sites.push(`${file}:${call.line} (${call.args} argument${call.args === 1 ? "" : "s"})`);
-      }
-      if (!is && !calls.length && bound.names.length && bound.line) sites.push(`${file}:${bound.line} (imported)`);
-    }
-    if (!sites.length) continue;
-    const range = (sig: Signature) => sig.total === Infinity ? `${sig.required}+` : sig.required === sig.total ? `${sig.total}` : `${sig.required}–${sig.total}`;
-    const what = is ? `\`${name}\` now takes ${range(is)} argument(s) (was ${range(was)})` : `\`${name}\` is no longer defined in ${rel}`;
-    findings.push(`${what}; not updated: ${sites.slice(0, 6).join(", ")}${sites.length > 6 ? ` (+${sites.length - 6} more)` : ""}.`);
-  }
+  const findings = await staleCalls(root, rel, graph);
   if (!findings.length) return undefined;
-  return `GraphWard (${rel}): callers this edit has not updated yet. ${findings.slice(0, 4).join(" ")} Update them or keep the old form working before you finish.`;
+  const text = findings.slice(0, 4).map(({ change, sites }) => `${change}; not updated: ${sites.slice(0, 6).join(", ")}${sites.length > 6 ? ` (+${sites.length - 6} more)` : ""}.`);
+  return `GraphWard (${rel}): callers this edit has not updated yet. ${text.join(" ")} Update them or keep the old form working before you finish.`;
+}
+
+/** The same as data, with every site. Empty when the file is new, untracked, generated or in another language. */
+export async function staleCalls(root: string, rel: string, graph?: GraphLike, limit = TIME_LIMIT_MS): Promise<StaleCalls[]> {
+  const language = languageOf(rel);
+  if (!language || isGenerated(rel)) return [];
+  const repository = repositoryOf(root, rel);
+  const after = await readFile(path.join(root, rel), "utf8").catch(() => undefined);
+  if (after === undefined || after.length > MAX_SOURCE) return [];
+  const before = await git(path.join(root, repository), ["show", `HEAD:./${repository ? rel.slice(repository.length + 1) : rel}`]);
+  if (before === undefined || before === after || before.length > MAX_SOURCE) return [];
+  const project = { root, rel, repository, graph: importsIn(graph), deadline: Date.now() + limit };
+  return language === "js" ? jsCalls(project, before, after) : pythonCallers(project, before, after);
+}
+
+interface Project { root: string; rel: string; repository: string; graph: ReturnType<typeof importsIn>; deadline: number }
+
+async function jsCalls({ root, rel, repository, graph, deadline }: Project, before: string, after: string): Promise<StaleCalls[]> {
+  const { parseJs, readModule, findCalls, pathAliases } = await import("./callers-js.js");
+  type View = ReturnType<typeof readModule>;
+  const texts = new Map<string, string | undefined>([[rel, after]]);
+  const textOf = async (file: string) => { if (!texts.has(file)) texts.set(file, await readFile(path.join(root, file), "utf8").catch(() => undefined)); const text = texts.get(file); return text !== undefined && text.length <= MAX_SOURCE ? text : undefined; };
+  const sources = new Map<string, ReturnType<typeof parseJs>>();
+  const sourceOf = async (file: string) => { if (!sources.has(file)) { const text = await textOf(file); if (text === undefined) return undefined; sources.set(file, parseJs(text, file)); } return sources.get(file); };
+  const views = new Map<string, View | undefined>();
+  const viewOf = async (file: string) => { if (!views.has(file)) { const source = await sourceOf(file); views.set(file, source && readModule(source)); } return views.get(file); };
+  const existing = new Map<string, boolean>();
+  const exists = (file: string) => { if (!existing.has(file)) existing.set(file, existsSync(path.join(root, file))); return existing.get(file)!; };
+
+  const present = (base: string): string | undefined => {
+    const plain = base.replace(/\/$/, ""), own = /\.[cm]?jsx?$/.test(plain);
+    const names = [...own ? [plain.replace(/js(x?)$/, "ts$1"), plain.replace(/jsx?$/, "tsx")] : [], plain, ...EXTENSIONS.map(extension => `${plain}.${extension}`), ...EXTENSIONS.map(extension => path.posix.join(plain, `index.${extension}`))];
+    return names.find(name => !name.startsWith("../") && languageOf(name) === "js" && exists(name));
+  };
+  const above = function* (file: string) { for (let directory = directoryOf(file); ; directory = directoryOf(directory)) { yield directory; if (!directory) return; } };
+  const manifests = new Map<string, { name?: string } | undefined>();
+  const packageOf = (file: string): { directory: string; name?: string } | undefined => {
+    for (const directory of above(file)) {
+      const manifest = path.posix.join(directory, "package.json");
+      if (!manifests.has(directory)) { let read: { name?: string } | undefined; if (exists(manifest)) { try { read = JSON.parse(readFileSync(path.join(root, manifest), "utf8")); } catch { read = {}; } } manifests.set(directory, read); }
+      if (manifests.get(directory)) return { directory, name: manifests.get(directory)!.name };
+    }
+    return undefined;
+  };
+  const aliases = new Map<string, ReturnType<typeof pathAliases>>();
+  const aliased = (file: string, specifier: string): string | undefined => {
+    for (const directory of above(file)) {
+      if (!aliases.has(directory)) aliases.set(directory, pathAliases(root, directory, exists));
+      const paths = aliases.get(directory);
+      if (!paths) continue;
+      for (const { prefix, suffix, targets } of paths) {
+        if (!specifier.startsWith(prefix) || !specifier.endsWith(suffix) || specifier.length < prefix.length + suffix.length) continue;
+        const middle = specifier.slice(prefix.length, specifier.length - suffix.length);
+        for (const target of targets) { const found = present(path.posix.normalize(target.replace("*", middle))); if (found) return found; }
+      }
+      return undefined;
+    }
+    // Aliases set in a bundler's configuration: `@/x` is by custom the app's own src/x.
+    const custom = /^[@~]\/(.+)$/.exec(specifier)?.[1], home = packageOf(file)?.directory ?? "";
+    return custom ? present(path.posix.join(home, "src", custom)) ?? present(path.posix.join(home, custom)) : undefined;
+  };
+
+  // Every module through which the changed exports can be reached, and under which name there.
+  const reach = new Map<string, Map<string, string>>();
+  /** The project file that `specifier` means in `file`; undefined for a package or anything unknown. */
+  const resolve = (file: string, specifier: string): string | undefined => {
+    if (/^\.{1,2}(?:\/|$)/.test(specifier)) return present(path.posix.join(directoryOf(file), specifier));
+    const found = aliased(file, specifier);
+    if (found) return found;
+    // A package of the same workspace.
+    for (const target of reach.keys()) { const home = packageOf(target); if (home?.name && home.name === specifier && /^(?:src\/|lib\/)?(?:index|main)\.[cm]?[jt]sx?$/.test(home.directory ? target.slice(home.directory.length + 1) : target)) return target; }
+    // Anything else the code graph resolved; `utils` may match two targets, the nearer the top the better.
+    const tail = withoutExtension(specifier).replace(/\/(?:index)?$/, "");
+    return tail.includes("/") ? [...graph.targets.get(file) ?? []].filter(target => withoutExtension(target).replace(/\/index$/, "").endsWith(`/${tail}`)).sort((a, b) => a.length - b.length)[0] : undefined;
+  };
+
+  /** What `name` of `file` is now: a function, something that cannot be read, or gone. */
+  const lookup = async (file: string, name: string, depth = 0): Promise<Signature | "unknown" | "gone"> => {
+    const view = depth > 4 ? undefined : await viewOf(file);
+    if (!view) return "unknown";
+    const passed = view.passed.get(name);
+    if (passed) { const target = resolve(file, passed.from); return target ? lookup(target, passed.name, depth + 1) : "unknown"; }
+    if (view.exports.has(name)) { const local = view.exports.get(name); return (local !== undefined && view.functions.get(local)) || "unknown"; }
+    if (view.open) return "unknown";
+    if (name !== "default") for (const star of view.stars) {
+      const target = resolve(file, star), found = target ? await lookup(target, name, depth + 1) : "unknown";
+      if (found !== "gone") return found;
+    }
+    return "gone";
+  };
+
+  const old = readModule(parseJs(before, rel)), now = (await viewOf(rel))!;
+  const differs = (was: Signature, is: Signature) => is.required !== was.required || is.total !== was.total;
+  interface Change { id: string; label: string; was: Signature; is?: Signature; export?: string; local?: string; sites: string[]; imports: string[] }
+  const changes: Change[] = [];
+  const reported = new Set<string>();
+  for (const [name, local] of old.exports) {
+    const was = local === undefined ? undefined : old.functions.get(local);
+    if (!was) continue;
+    const is = await lookup(rel, name);
+    if (is === "unknown" || (is !== "gone" && !differs(was, is))) continue;
+    changes.push({ id: `export:${name}`, label: name === "default" && was.name !== "default" ? was.name : name === "default" ? "the default export" : name, was, is: is === "gone" ? undefined : is, export: name, sites: [], imports: [] });
+  }
+  for (const [local, was] of old.functions) {
+    const is = now.functions.get(local);
+    if (!is || !differs(was, is)) continue;
+    const same = changes.find(change => change.is === is);
+    if (same) same.local = local; else changes.push({ id: `local:${local}`, label: was.name, was, is, local, sites: [], imports: [] });
+  }
+  if (!changes.length) return [];
+
+  const judge = (change: Change, file: string, call: { line: number; args?: number }) => {
+    if (!change.is) { change.sites.push(`${file}:${call.line}`); return; }
+    const fits = (signature: Signature) => call.args! >= signature.required && call.args! <= signature.total;
+    if (call.args !== undefined && fits(change.was) && !fits(change.is)) change.sites.push(`${file}:${call.line} (${plural(call.args, "argument")})`);
+  };
+  const byId = new Map(changes.map(change => [change.id, change]));
+  const own = new Map(changes.filter(change => change.local).map(change => [change.local!, change.id]));
+  if (own.size) for (const [id, calls] of findCalls((await sourceOf(rel))!, () => undefined, own).calls) for (const call of calls) judge(byId.get(id)!, rel, call);
+
+  reach.set(rel, new Map(changes.filter(change => change.export).map(change => [change.export!, change.id])));
+  for (const queue = [rel]; queue.length && Date.now() < deadline;) {
+    const file = queue.shift()!, offered = reach.get(file)!;
+    for (const barrel of graph.importers.get(file) ?? []) {
+      if (reach.has(barrel) || isGenerated(barrel) || languageOf(barrel) !== "js") continue;
+      if (!/\bexport\b[^;]*\bfrom\b|\bexport\s*\{/.test(await textOf(barrel) ?? "")) continue;
+      const view = await viewOf(barrel);
+      if (!view) continue;
+      const passes = new Map<string, string>();
+      for (const [name, passed] of view.passed) if (offered.has(passed.name) && resolve(barrel, passed.from) === file) passes.set(name, offered.get(passed.name)!);
+      const stars = view.stars.map(star => resolve(barrel, star));
+      if (stars.includes(file)) for (const [name, id] of offered) {
+        if (name === "default" || view.exports.has(name)) continue;
+        let elsewhere = false; // moved to, or also defined in, another module the barrel passes on
+        for (const star of stars) if (star !== file && (!star || await lookup(star, name) !== "gone")) elsewhere = true;
+        if (!elsewhere) passes.set(name, id);
+      }
+      if (passes.size) { reach.set(barrel, passes); queue.push(barrel); }
+    }
+  }
+
+  const stem = (file: string) => { const module = withoutExtension(file).replace(/\/index$/, ""); return module.slice(module.lastIndexOf("/") + 1); };
+  const words = new Set([...reach].flatMap(([file, offered]) => [...offered.keys()].map(name => name === "default" ? stem(file) : name)));
+  const files = words.size ? new Set(await filesNaming(root, repository, [...words], "js")) : new Set<string>();
+  files.delete(rel);
+  for (const file of files) {
+    if (Date.now() > deadline) break;
+    const text = await textOf(file);
+    if (text === undefined || !/\b(?:import|require|from)\b/.test(text)) continue;
+    const wanted = (specifier: string) => { const target = resolve(file, specifier), offered = target === undefined ? undefined : reach.get(target); return offered && { names: offered, commonJs: !!views.get(target!)?.commonJs || (target === rel && old.commonJs) }; };
+    // Parsing is the slow part: only files that import one of these modules are parsed.
+    if (![...text.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']([^"'\n]+)["']/g)].some(match => wanted(match[1]))) continue;
+    const { calls, imports } = findCalls((await sourceOf(file))!, wanted);
+    sources.delete(file);
+    for (const [id, found] of calls) for (const call of found) judge(byId.get(id)!, file, call);
+    for (const [id, line] of imports) if (!calls.has(id)) byId.get(id)!.imports.push(`${file}:${line} (imported)`);
+  }
+  return changes.map(({ label, was, is, sites, imports }) => ({
+    name: label, sites: is ? sites : [...sites, ...imports],
+    change: is ? `\`${label}\` now takes ${range(is)} argument(s) (was ${range(was)})` : `\`${label}\` is no longer ${now.bound.has(was.name) ? "exported from" : "defined in"} ${rel}`,
+  })).filter(finding => finding.sites.length && !reported.has(finding.change) && reported.add(finding.change));
+}
+
+async function pythonCallers({ root, rel, repository, graph, deadline }: Project, before: string, after: string): Promise<StaleCalls[]> {
+  const python = await import("./callers-py.js");
+  const existing = new Map<string, boolean>();
+  const exists = (file: string) => { if (!existing.has(file)) existing.set(file, existsSync(path.join(root, file))); return existing.get(file)!; };
+  const code = python.pythonCode(after);
+  const old = python.pythonFunctions(python.pythonCode(before)), now = python.pythonFunctions(code);
+  const shape = ({ positional, keywordOnly, anyPositional, anyKeyword }: import("./callers-py.js").PySignature) => JSON.stringify([positional, keywordOnly, anyPositional, anyKeyword]);
+  const changed = [...old.values()].map(was => ({ was, is: now.get(was.name) }))
+    .filter(({ was, is }) => is ? shape(is) !== shape(was) : was.exported && !python.pythonProvides(code, was.name));
+  if (!changed.length) return [];
+
+  const codes = new Map<string, { code: string; lineAt: (position: number) => number } | undefined>([[rel, { code, lineAt: python.lineIndex(code) }]]);
+  const read = async (file: string) => {
+    if (!codes.has(file)) { const text = await readFile(path.join(root, file), "utf8").catch(() => undefined); const plain = text !== undefined && text.length <= MAX_SOURCE ? python.pythonCode(text) : undefined; codes.set(file, plain === undefined ? undefined : { code: plain, lineAt: python.lineIndex(plain) }); }
+    return codes.get(file);
+  };
+  const files = await filesNaming(root, repository, changed.map(({ was }) => was.name), "py");
+  const packages = [...new Set([...graph.importers.get(rel) ?? [], path.posix.join(directoryOf(rel), "__init__.py"), path.posix.join(directoryOf(directoryOf(rel)), "__init__.py")])].filter(file => file !== rel && /(?:^|\/)__init__\.py$/.test(file) && exists(file));
+
+  const findings: StaleCalls[] = [];
+  for (const { was, is } of changed) {
+    // Where the function can be imported from: its module, and packages that pass it on under some name.
+    const reach = [{ file: rel, name: was.name }];
+    for (const file of packages) {
+      const source = await read(file);
+      if (!source) continue;
+      for (const name of python.pythonBindings(source.code, was.name, specifier => python.importsPython(file, specifier, rel, exists), source.lineAt).names) if (!python.bindsAgain(source.code, name)) reach.push({ file, name });
+    }
+    const sites: string[] = [], imports: string[] = [];
+    const same = is && is.required === was.required && is.total === was.total;
+    for (const file of new Set([rel, ...files])) {
+      if (Date.now() > deadline) break;
+      const source = await read(file);
+      if (!source) continue;
+      const calls: import("./callers-py.js").PyCall[] = [];
+      if (file === rel) {
+        // Its own definition binds the name once; a second binding makes every call doubtful.
+        if (is && !python.bindsAgain(code.replace(new RegExp(`^((?:async[ \\t]+)?def[ \\t]+)${was.name}\\b`, "m"), "$1_"), was.name)) calls.push(...python.pythonCalls(code, [was.name], [], was.name, source.lineAt));
+      } else for (const { file: target, name } of reach) {
+        const bound = python.pythonBindings(source.code, name, specifier => python.importsPython(file, specifier, target, exists), source.lineAt);
+        const usable = (local: string) => !python.bindsAgain(source.code, local.split(".")[0]);
+        const local = bound.names.filter(usable), found = python.pythonCalls(source.code, local, bound.objects.filter(usable), name, source.lineAt);
+        calls.push(...found);
+        if (!found.length && local.length && bound.line) imports.push(`${file}:${bound.line} (imported)`);
+      }
+      const seen = new Set<string>();
+      for (const call of calls) {
+        const count = call.positional + call.keywords.length, wrong = call.keywords.find(keyword => is && !is.anyKeyword && ![...is.positional, ...is.keywordOnly].some(parameter => parameter.name === keyword));
+        const site = !is ? `${file}:${call.line}` : `${file}:${call.line} (${same && wrong ? `passes ${wrong}=` : plural(count, "argument")})`;
+        if (seen.has(site) || (is && (call.open || !python.fitsPython(was, call) || python.fitsPython(is, call)))) continue;
+        seen.add(site);
+        sites.push(site);
+      }
+    }
+    if (!is) sites.push(...imports);
+    const list = ({ positional, keywordOnly, anyPositional, anyKeyword }: import("./callers-py.js").PySignature) => `(${[...positional.map(item => item.name), ...anyPositional ? ["*args"] : keywordOnly.length ? ["*"] : [], ...keywordOnly.map(item => item.name), ...anyKeyword ? ["**kwargs"] : []].join(", ")})`;
+    if (sites.length) findings.push({ name: was.name, sites, change: !is ? `\`${was.name}\` is no longer defined in ${rel}` : same ? `\`${was.name}\` now takes ${list(is)} (was ${list(was)})` : `\`${was.name}\` now takes ${range(is)} argument(s) (was ${range(was)})` });
+  }
+  return findings;
 }
 
 /** For the pre-edit note: functions in `rel` that other files call, with how many call sites. */

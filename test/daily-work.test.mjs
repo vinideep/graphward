@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildGraph } from '../dist/graph/index.js';
 import { runHook } from '../dist/hooks/index.js';
-import { bindingsOf, callsOf, codeOnly, importsModule } from '../dist/hooks/signature-guard.js';
+import { importsPython, pythonCode } from '../dist/hooks/callers-py.js';
 import { coverageFor, readRecords } from '../dist/verify/index.js';
 import { contractQuestions } from '../dist/spec/grounding.js';
 import { requestSurface } from '../dist/spec/surface.js';
@@ -121,49 +121,21 @@ test('a project that wants every change verified is still sent back for a partia
   assert.match(output.reason, /src\/lonely\.js \(no test reaches it\)/);
 });
 
-test('codeOnly empties comments and strings and keeps the layout', () => {
-  const js = [
-    "const a = 'price(1)'; // price(2)", '/* price(3)', ' price(4) */ price(5);', 'const b = `price(6) ${price(7, `x ${price(8)}`)} price(9)`;',
-    "const c = <p>Don't price(10)</p>;", 'const d = /price\\(11\\)/g; const e = 4 / price(12) / 2;', 'const f = "it\\"s price(13)";',
-  ].join('\n');
-  const code = codeOnly(js, 'js');
-  assert.equal(code.length, js.length);
-  assert.deepEqual(code.split('\n').map(line => line.length), js.split('\n').map(line => line.length));
-  assert.deepEqual([...code.matchAll(/price\((\d+)/g)].map(match => match[1]), ['5', '7', '8', '10', '12']);
-  assert.deepEqual(callsOf('price(`a, ${b}, c`, "d, e")', 'price', 'js').map(call => call.args), [2]);
-  const py = '"""price(1)\nprice(2)"""\nprice(3)  # price(4)\nx = \'price(5)\' + f"{price}"\nprice("a, b", 2)\n';
-  assert.deepEqual(callsOf(py, 'price', 'py'), [{ line: 3, args: 1 }, { line: 5, args: 2 }]);
-});
-
-test('importsModule: relative paths, aliases, packages and Python modules', () => {
-  const js = (file, specifier, target) => importsModule(file, specifier, target, 'js');
-  assert.ok(js('src/a.ts', './price.js', 'src/price.ts'));
-  assert.ok(js('test/a.test.ts', '../src/price', 'src/price.ts'));
-  assert.ok(js('src/a.ts', './lib', 'src/lib/index.ts'));
-  assert.ok(js('src/a.ts', '@/lib/price', 'web/src/lib/price.ts'));
-  assert.ok(!js('src/other/a.ts', './price', 'src/price.ts'), 'another file with the same name');
-  assert.ok(!js('src/a.ts', 'price', 'src/price.ts'), 'a package');
-  const py = (file, specifier, target) => importsModule(file, specifier, target, 'py');
-  assert.ok(py('app/views.py', 'app.utils', 'app/utils.py'));
-  assert.ok(py('app/views.py', '.utils', 'app/utils.py'));
-  assert.ok(py('app/api/views.py', '..utils', 'app/utils.py'));
-  assert.ok(py('backend/tests/test_a.py', 'utils', 'backend/utils.py'));
-  assert.ok(py('tests/test_a.py', 'pkg.core', 'src/pkg/core.py'));
-  assert.ok(!py('scripts/run.py', 'utils', 'app/utils.py'), 'another utils');
-  assert.ok(!py('app/api/views.py', '.utils', 'app/utils.py'));
-});
-
-test('bindingsOf: aliases, namespaces, defaults and requires', () => {
-  const js = (text, isDefault) => { const { names, objects, line } = bindingsOf(text, 'src/a.js', 'price', ['src/price.js'], 'js', isDefault); return [names, objects, line]; };
-  assert.deepEqual(js("import {\n  other,\n  price as cost,\n} from './price.js';"), [['cost'], [], 3]);
-  assert.deepEqual(js("import * as prices from './price.js';"), [[], ['prices'], undefined]);
-  assert.deepEqual(js("import amount from './price.js';", true), [['amount'], [], 1]);
-  assert.deepEqual(js("const { price } = require('./price');\nconst all = require('./price');"), [['price'], ['all'], 1]);
-  assert.deepEqual(js("// import { price } from './price.js';\nimport { price } from './shop.js';"), [[], [], undefined]);
-  const py = text => { const { names, objects } = bindingsOf(text, 'app/views.py', 'price', ['app/shop.py'], 'py'); return [names, objects]; };
-  assert.deepEqual(py('from app.shop import (\n    other,  # price\n    price as cost,\n)\n'), [['cost'], []]);
-  assert.deepEqual(py('import app.shop as shop\nfrom app import shop as s\nimport app.shop\n'), [[], ['s', 'shop', 'app.shop']]);
-  assert.deepEqual(py('from other.shop import price\n'), [[], []]);
+test('Python text: comments and strings are emptied, imports lead to one module', () => {
+  const py = '"""price(1)\nprice(2)"""\nprice(3)  # price(4)\nx = \'price(5)\' + f"{price}"\n\'it\\\'s\'\n';
+  const code = pythonCode(py);
+  assert.deepEqual(code.split('\n').map(line => line.length), py.split('\n').map(line => line.length));
+  assert.deepEqual([...code.matchAll(/price\((\d)/g)].map(match => match[1]), ['3']);
+  const packages = new Set(['app/__init__.py', 'app/api/__init__.py', 'src/pkg/__init__.py']);
+  const means = (file, specifier, target) => importsPython(file, specifier, target, candidate => packages.has(candidate));
+  assert.ok(means('app/views.py', 'app.utils', 'app/utils.py'));
+  assert.ok(means('app/views.py', '.utils', 'app/utils.py'));
+  assert.ok(means('app/api/views.py', '..utils', 'app/utils.py'));
+  assert.ok(means('backend/tests/test_a.py', 'utils', 'backend/utils.py'));
+  assert.ok(means('tests/test_a.py', 'pkg.core', 'src/pkg/core.py'));
+  assert.ok(!means('app/views.py', 'utils', 'app/utils.py'), 'a module of a package needs the package name');
+  assert.ok(!means('scripts/run.py', 'utils', 'tools/utils.py'), 'another utils');
+  assert.ok(!means('app/api/views.py', '.utils', 'app/utils.py'));
 });
 
 test('only real callers of the edited function are listed', async t => {
