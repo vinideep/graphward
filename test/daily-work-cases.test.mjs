@@ -1,0 +1,334 @@
+/**
+ * 1.8.0: the cases an independent review of "work in real daily work" found, one test per rule.
+ * Shell edits, end-of-turn runs that cover part of a change, notes later in a conversation, the
+ * questions for a feature, and the counts in `graphward status`.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { buildGraph } from '../dist/graph/index.js';
+import { runHook } from '../dist/hooks/index.js';
+import { activityLines, EVENT_LOG_MAX_BYTES, readActivity, recordEvent } from '../dist/hooks/activity.js';
+import { contractQuestions } from '../dist/spec/grounding.js';
+import { requestSurface } from '../dist/spec/surface.js';
+import { newFeatureIn } from '../dist/aidlc/triage.js';
+import { readRecords, runningVerification } from '../dist/verify/index.js';
+
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t.co', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function put(root, files) {
+  for (const [file, text] of Object.entries(files)) {
+    if (text === null) { await rm(path.join(root, file)); continue; }
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), text);
+  }
+}
+async function project(t, files, hooks = {}, repositories = ['.']) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-cases-')));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  await put(root, files);
+  for (const repository of repositories) { const at = path.join(root, repository); await writeFile(path.join(at, '.gitignore'), '.graphward/\nnode_modules/\n'); git(at, 'init', '-q'); git(at, 'add', '-A'); git(at, 'commit', '-qm', 'base'); }
+  await put(root, { '.graphward/install-manifest.json': '{}', '.graphward/gw.config.json': JSON.stringify({ schemaVersion: 3, providers: { policy: 'native' }, hooks: { stopVerify: 'auto', verifyScope: 'affected', requireValidationOnStop: true, earlyVerify: 'off', ...hooks } }) });
+  await buildGraph(root, { write: true });
+  return root;
+}
+const on = host => async (event, root, input = {}) => { const { stdout } = await runHook(event, root, { session_id: 's', cwd: root, ...input }, host); return stdout ? JSON.parse(stdout) : {}; };
+const hook = on('claude-code');
+const note = output => output.hookSpecificOutput?.additionalContext ?? output.additional_context ?? output.additionalContext ?? '';
+const said = output => output.systemMessage ?? output.reason ?? '';
+/** A shell command as Claude Code reports it: before, what it writes, after. */
+async function shell(root, command, work = async () => {}, { session = 's', tool = 'Bash', cwd = root, id = `${Math.random()}` } = {}) {
+  const input = { session_id: session, tool_name: tool, tool_input: { command }, tool_use_id: id, cwd };
+  await hook('pre-tool-use', root, input);
+  await work();
+  return note(await hook('post-tool-use', root, { ...input, tool_response: { stdout: '', stderr: '' } }));
+}
+const edit = (root, file, session = 's') => hook('post-tool-use', root, { session_id: session, tool_name: 'Edit', tool_input: { file_path: path.join(root, file) } });
+
+const NEW_PRICE = 'export function price(amount, currency) {\n  return currency + amount * 2;\n}\n';
+const priceTest = 'import test from "node:test";\nimport assert from "node:assert";\nimport { price } from "../src/price.js";\ntest("doubles", () => assert.equal(price(2), 4));\n';
+const shop = {
+  'package.json': JSON.stringify({ name: 'demo', type: 'module', scripts: { test: 'node --test test/*.test.js' } }),
+  'src/price.js': 'export function price(amount) {\n  return amount * 2;\n}\n',
+  'src/cart.js': "import { price } from './price.js';\nexport const cart = items => items.map(item => price(item));\n",
+  'src/lonely.js': 'export const lonely = 1;\n',
+  'test/price.test.js': priceTest,
+};
+const HARMLESS = 'export function price(amount) {\n  return amount + amount;\n}\n';
+const quietStop = { requireValidationOnStop: false };
+
+test('shell edits: only what this command wrote, whatever else happens meanwhile', async t => {
+  const root = await project(t, shop, quietStop);
+  await hook('user-prompt-submit', root, { prompt: 'go on' });
+  await hook('user-prompt-submit', root, { prompt: 'go on', session_id: 'two' });
+  // Another session's edit, before the command and while it runs.
+  await put(root, { 'src/price.js': NEW_PRICE });
+  await edit(root, 'src/price.js', 'two');
+  await sleep(20);
+  assert.equal(await shell(root, 'node scripts/report.js'), '', 'written before this command');
+  await put(root, { 'src/price.js': HARMLESS });
+  assert.equal(await shell(root, 'node scripts/report.js', async () => { await put(root, { 'src/price.js': NEW_PRICE }); await edit(root, 'src/price.js', 'two'); }), '', 'written by the other session');
+  // A parallel edit and a message from the host arrive before the command ends.
+  await put(root, { 'src/price.js': HARMLESS });
+  await sleep(20);
+  assert.match(await shell(root, 'node codemod.js', async () => {
+    await put(root, { 'src/price.js': NEW_PRICE }); await sleep(20);
+    await edit(root, 'src/lonely.js');
+    await hook('user-prompt-submit', root, { prompt: '<task-notification>\n<task-id>x</task-id>\n<status>completed</status>\n</task-notification>' });
+  }), /src\/cart\.js:2/);
+});
+
+test('shell edits: a file moved into place, and any shell tool', async t => {
+  for (const tool of ['Bash', 'PowerShell']) {
+    const root = await project(t, shop, quietStop);
+    await writeFile(path.join(root, 'new.txt'), NEW_PRICE);
+    await sleep(30);
+    assert.match(await shell(root, 'mv new.txt src/price.js', () => rename(path.join(root, 'new.txt'), path.join(root, 'src/price.js')), { tool }), /src\/cart\.js:2/, tool);
+  }
+  const root = await project(t, shop, quietStop), antigravity = on('antigravity-cli');
+  const input = { tool_name: 'run_command', tool_input: { command: 'node codemod.js', CommandLine: 'node codemod.js' } };
+  await antigravity('pre-tool-use', root, input);
+  await put(root, { 'src/price.js': NEW_PRICE });
+  await antigravity('post-tool-use', root, input);
+  assert.deepEqual(JSON.parse(await readFile(path.join(root, '.graphward/.hooks-state/s.json'), 'utf8')).changedFiles, ['src/price.js']);
+  assert.deepEqual((await readActivity(root)).edits, { files: 1, throughShell: 1 });
+});
+
+test('shell edits in a folder of several repositories, wherever the command ran', async t => {
+  const before = 'def total(items):\n    return sum(items)\n', after = 'def total(items, tax):\n    return sum(items) + tax\n';
+  const files = { 'api/app/__init__.py': '', 'api/app/utils.py': before, 'api/app/views.py': 'from app.utils import total\n\ndef view():\n    return total([1])\n', 'web/index.js': 'export const a = 1;\n' };
+  for (const [command, folder] of [["sed -i '' 's/a/b/' app/utils.py", 'api'], ["cd api && sed -i '' 's/a/b/' app/utils.py", '.'], ['python3 fix.py', '.'], ["sed -i '' 's/a/b/' api/app/utils.py", '.']]) {
+    const root = await project(t, files, quietStop, ['api', 'web']);
+    assert.match(await shell(root, command, () => put(root, { 'api/app/utils.py': after }), { cwd: path.join(root, folder) }), /api\/app\/views\.py:4/, command);
+  }
+});
+
+test('a partial run stays partial: the agent\'s own narrow run, `gw verify`, and a handoff', async t => {
+  const root = await project(t, shop);
+  await put(root, { 'src/price.js': HARMLESS, 'src/lonely.js': 'export const lonely = (((;\n' });
+  const ran = command => hook('post-tool-use', root, { tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: '# tests 1\n# pass 1\n# fail 0\n', stderr: '' } });
+  await ran('node --test test/price.test.js');
+  assert.match(said(await hook('stop', root)), /1 affected test file passed\. Not covered by them: src\/lonely\.js \(no test reaches it\)/);
+  assert.equal((await readRecords(root))[0].affectedSelection.uncovered.untested[0], 'src/lonely.js');
+  const { createPortableHandoff, renderHandoffMarkdown } = await import('../dist/flight/portable.js');
+  assert.match(renderHandoffMarkdown(await createPortableHandoff(root)), /passed for part of the change \(not covered: src\/lonely\.js \(no test reaches it\)\)/);
+  // The whole suite does cover it, as long as nothing changed since.
+  await ran('npm test');
+  assert.deepEqual(await hook('stop', root, { session_id: 's' }), {});
+  await put(root, { 'package.json': shop['package.json'].replace('demo', 'demo2') });
+  assert.match(said(await hook('stop', root)), /package\.json \(can affect every test\)/);
+});
+
+test('gw verify does not take the result of a live run that covers part of the change', { timeout: 60_000 }, async t => {
+  const root = await project(t, { ...shop, 'test/price.test.js': `${priceTest}test("slow", () => new Promise(resolve => setTimeout(resolve, 4000)));\n`, 'test/start.test.js': 'import test from "node:test";\nimport { execFileSync } from "node:child_process";\ntest("starts", () => { execFileSync(process.execPath, ["src/lonely.js"]); });\n' });
+  await put(root, { 'src/price.js': HARMLESS, 'src/lonely.js': 'export const lonely = (((;\n' });
+  const environment = { ...process.env, NODE_TEST_CONTEXT: undefined, GRAPHWARD_NO_BACKGROUND_VERIFY: '1' };
+  const stopping = hook('stop', root);
+  for (let i = 0; i < 200 && !await runningVerification(root); i++) await sleep(50);
+  const verify = spawn(process.execPath, [path.resolve('dist/cli/index.js'), 'verify', root], { env: environment, stdio: 'ignore' });
+  const code = await new Promise(resolve => verify.on('exit', resolve));
+  await stopping;
+  assert.equal(code, 1, 'the whole suite fails on the broken file');
+});
+
+test('an earlier result is used again only for exactly the same project', async t => {
+  const config = strict => JSON.stringify({ compilerOptions: { strict } });
+  const root = await project(t, { ...shop, 'tsconfig.json': config(true), 'test/price.test.js': `${priceTest}import { readFileSync } from "node:fs";\ntest("strict", () => assert.ok(JSON.parse(readFileSync("tsconfig.json", "utf8")).compilerOptions.strict));\n` });
+  await put(root, { 'src/price.js': HARMLESS, 'tsconfig.json': config(false) });
+  assert.equal((await hook('stop', root)).decision, 'block');
+  await put(root, { 'tsconfig.json': config(true) });
+  assert.deepEqual(await hook('stop', root, { stop_hook_active: true }), {}, 'the configuration was the fault, and it is fixed');
+  // A file that was put back, and another commit, make a partial pass old.
+  const second = await project(t, { ...shop, 'src/cart.js': 'import * as all from "./price.js";\nexport const cart = items => items.map(item => (all.net ?? all.price)(item));\n', 'test/cart.test.js': 'import test from "node:test";\nimport { cart } from "../src/cart.js";\ntest("cart", () => { if (cart([1])[0] !== 2) throw new Error("wrong"); });\n' });
+  await put(second, { 'src/price.js': `${HARMLESS}export const net = price;\n`, 'src/cart.js': 'import { net } from "./price.js";\nexport const cart = items => items.map(item => net(item));\n', 'src/lonely.js': 'export const lonely = 2;\n' });
+  assert.match(said(await hook('stop', second)), /2 affected test files passed\. Not covered by them: src\/lonely\.js/);
+  git(second, 'checkout', '-q', '--', 'src/price.js');
+  assert.equal((await hook('stop', second)).decision, 'block', 'cart.js needs `net`');
+});
+
+test('with many affected tests and an untested file, the note says how many ran and the rest follow', { timeout: 60_000 }, async t => {
+  const tests = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`test/t${index}.test.js`, `import test from "node:test";\nimport { price, other } from "../src/price.js";\ntest("t", () => { if (price(1) !== 2 || ${index} > 9 && other() !== 1) throw new Error("other is wrong"); });\n`]));
+  const root = await project(t, { ...shop, ...tests, 'src/price.js': `${shop['src/price.js']}export const other = () => 1;\n` });
+  await put(root, { 'src/price.js': `${HARMLESS}export const other = () => 2;\n`, 'src/lonely.js': 'export const lonely = 2;\n' });
+  process.env.GRAPHWARD_BACKGROUND_VERIFY = '1';
+  try {
+    const first = await hook('stop', root);
+    assert.match(said(first), /^GraphWard: \d of 13 affected test files passed, the ones closest to the change\. Not covered by them: src\/lonely\.js/);
+    for (let i = 0; i < 400 && (await readRecords(root))[0]?.origin !== 'background'; i++) await sleep(50);
+    const [record] = await readRecords(root);
+    assert.equal(record.origin, 'background');
+    assert.equal(record.affectedSelection.tests.length, 13);
+    assert.match((await hook('stop', root)).reason, /wider affected tests .* FAILED/);
+    assert.equal((await readActivity(root)).tests.failed, 1, 'a failure found in the background counts');
+  } finally { delete process.env.GRAPHWARD_BACKGROUND_VERIFY; }
+});
+
+test('what was not covered is named for what it is, and said again only when it differs', async t => {
+  const root = await project(t, {
+    ...shop, 'src/a.js': 'export * from "./b.js";\n', 'src/b.js': 'export * from "./c.js";\n', 'src/c.js': 'export * from "./d.js";\n', 'src/d.js': 'export const d = 1;\n', 'src/gone.js': 'export const gone = 1;\n',
+    'test/a.test.js': 'import test from "node:test";\nimport { d } from "../src/a.js";\ntest("d", () => { if (d !== 1) throw new Error("d"); });\n',
+  });
+  await put(root, { 'src/price.js': HARMLESS, 'src/d.js': 'export const d = 1; // one\nexport const e = 2;\n', 'src/gone.js': null, 'src/lonely.js': 'export const lonely = 2;\n' });
+  assert.match(said(await hook('stop', root)), /Not covered by them: src\/lonely\.js \(no test reaches it\); src\/d\.js \(only tests several imports away reach it\); src\/gone\.js \(deleted\)\./);
+  // Two different changes whose tests take too long are two gaps; the same one is said once.
+  const slow = name => `import test from "node:test";\nimport "../src/${name}.js";\ntest("slow", () => new Promise(resolve => setTimeout(resolve, 8000)));\n`;
+  const other = await project(t, { ...shop, 'src/other.js': 'export const other = 1;\n', 'test/price.test.js': slow('price'), 'test/other.test.js': slow('other') }, { stopVerifyTimeoutMs: 1000 });
+  await put(other, { 'src/price.js': HARMLESS });
+  assert.match(said(await hook('stop', other)), /did not finish within/);
+  git(other, 'commit', '-qam', 'price');
+  await put(other, { 'src/other.js': 'export const other = 2;\n' });
+  assert.match(said(await hook('stop', other)), /did not finish within/);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await hook('stop', other), {});
+  assert.deepEqual((({ timedOut, notRun }) => ({ timedOut, notRun }))((await readActivity(other)).tests), { timedOut: 2, notRun: 0 });
+});
+
+test('edits made while Stop runs the tests are not forgotten', async t => {
+  const root = await project(t, { 'app/package.json': shop['package.json'], 'app/src/price.js': shop['src/price.js'], 'app/src/lonely.js': shop['src/lonely.js'], 'app/test/price.test.js': `${priceTest}test("slow", () => new Promise(resolve => setTimeout(resolve, 1500)));\n` }, {}, ['app']);
+  await put(root, { 'app/src/price.js': HARMLESS, 'app/src/lonely.js': 'export const lonely = 2;\n' });
+  await edit(root, 'app/src/price.js'); await edit(root, 'app/src/lonely.js');
+  const stopping = hook('stop', root);
+  await sleep(300);
+  await put(root, { 'app/src/late.js': 'export const late = 1;\n' });
+  await edit(root, 'app/src/late.js');
+  await stopping;
+  const state = JSON.parse(await readFile(path.join(root, '.graphward/.hooks-state/s.json'), 'utf8'));
+  assert.deepEqual(state.changedFiles, ['app/src/price.js', 'app/src/lonely.js', 'app/src/late.js']);
+});
+
+test('parallel tool calls of one session each keep their entry', async t => {
+  const files = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`src/f${index}.js`, `export const f${index} = 1;\n`]));
+  const root = await project(t, { ...shop, ...files }, quietStop);
+  await Promise.all(Object.keys(files).map(file => edit(root, file)));
+  assert.equal(JSON.parse(await readFile(path.join(root, '.graphward/.hooks-state/s.json'), 'utf8')).changedFiles.length, 12);
+});
+
+test('newFeatureIn: what was said before does not hide a new feature, an answer stays one', () => {
+  const open = { gateOff: true, autoApproveAll: true, autoApproveConcrete: true };
+  for (const message of ['Great. Now add a way to export the invoices', 'Ok, now let users archive a project', 'Perfect! Add support for several currencies', 'Yes. Now add a way to export the invoices', 'Sure, but first add an endpoint to cancel an order', 'Add a page where users can compare these items and share the comparison'])
+    assert.ok(newFeatureIn(message, open), message);
+  for (const message of ['yes, add the export', 'Great, go ahead with those changes', 'Sure, do it', 'add the export as you suggested', 'thanks', 'Great.', 'ok implement these items', 'what does it print?'])
+    assert.equal(newFeatureIn(message, open), undefined, message);
+  assert.equal(newFeatureIn('Ok, let users archive a project', open, true), undefined, 'can be the answer to an open question');
+  assert.ok(newFeatureIn('Ok, next: add dark mode to the settings page', open, true));
+});
+
+const conversation = { promptContext: 'auto', promptTriage: 'auto', taskGate: 'off', requireValidationOnStop: false };
+const FEATURE = 'Add a way for customers to export their invoices';
+test('later in a conversation: a vague message leaves the open questions open', async t => {
+  const root = await project(t, shop, conversation);
+  const say = prompt => hook('user-prompt-submit', root, { prompt });
+  const tryEdit = () => hook('pre-tool-use', root, { tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/price.js') } });
+  await say('Rename price to cost in src/price.js');
+  assert.match(note(await say(`Great. Now ${FEATURE[0].toLowerCase()}${FEATURE.slice(1)}`)), /do not edit files yet|spec_session/i);
+  assert.equal(note(await say('Make it nicer')), '');
+  assert.equal((await tryEdit()).hookSpecificOutput?.permissionDecision, 'deny');
+  // An answer to the questions is one; turning to something else is not.
+  await say(`Now ${FEATURE}`);
+  assert.match(note(await say('Ok, next: add dark mode to the settings page')), /new feature/);
+  assert.match(note(await say('Ok, your recommendations are fine')), /previous request/);
+});
+
+test('with the approval gate the instruction comes whenever an edit will be held', async t => {
+  const root = await project(t, shop, { ...conversation, taskGate: 'auto-low-risk' });
+  const say = prompt => hook('user-prompt-submit', root, { prompt });
+  await say('What does src/price.js do?');
+  await say('Fix the rounding in src/price.js so that price(0.1) returns 0.2');
+  assert.match(note(await say('Refactor src/price.js so the currency is a parameter')), /approval/);
+});
+
+test('hosts that count and deliver prompts in their own way', async t => {
+  // Copilot delivers the note with the first tool call; a second message before it does not lose it.
+  const root = await project(t, shop, conversation), copilot = on('github-copilot');
+  await copilot('user-prompt-submit', root, { prompt: 'Change price in src/price.js so it takes a currency' });
+  await copilot('user-prompt-submit', root, { prompt: 'Change price in src/price.js so it takes a currency and a rate' });
+  assert.match(JSON.stringify(await copilot('post-tool-use', root, { tool_name: 'Read', tool_input: { file_path: 'src/price.js' } })), /GraphWard/);
+  assert.deepEqual((await readActivity(root)).requests, { total: 2, withNote: 1, automatic: 0 });
+  // Antigravity's hook runs before every model call.
+  const second = await project(t, shop, conversation), antigravity = on('antigravity-cli');
+  for (let i = 0; i < 5; i++) await antigravity('user-prompt-submit', second, { prompt: 'Change price in src/price.js so it takes a currency' });
+  // A sub-agent's task and GraphWard's own message are nobody's request.
+  await on('cursor')('user-prompt-submit', second, { prompt: 'Look for callers', subagent: true });
+  assert.deepEqual((await readActivity(second)).requests, { total: 1, withNote: 1, automatic: 0 });
+  // Command Code has no prompt event: the request is read with a tool call.
+  const third = await project(t, shop, conversation), session = path.join(third, '.graphward/session.jsonl');
+  await writeFile(session, `${JSON.stringify({ message: { role: 'user', content: 'Change price in src/price.js so it takes a currency', meta: { source: 'user' } } })}\n`);
+  for (let i = 0; i < 2; i++) await on('commandcode')('post-tool-use', third, { tool_name: 'read_file', tool_input: {}, transcript_path: session });
+  assert.deepEqual((await readActivity(third)).requests, { total: 1, withNote: 1, automatic: 0 });
+});
+
+test('the event log holds no code, message or file name, and status words the reason', async t => {
+  const lint = 'node -e "console.log(\'src/pay.js: const KEY = sk_live_51HxQ\'); process.exit(1)"';
+  const root = await project(t, { ...shop, 'package.json': JSON.stringify({ name: 'demo', type: 'module', scripts: { test: 'node --test test/*.test.js', lint } }) }, { verifyCommands: ['npm run lint', 'npm test'] });
+  await put(root, { 'src/price.js': HARMLESS });
+  assert.match(said(await hook('stop', root)), /affected tests passed, but `npm run lint` failed/);
+  const activity = await readActivity(root);
+  assert.deepEqual([activity.tests.partly, activity.tests.notRun], [1, 0], 'the tests did run');
+  const second = await project(t, shop);
+  await put(second, { 'src/merger-acme.js': 'export const secret = 1;\n' });
+  await hook('stop', second);
+  for (const where of [root, second]) assert.doesNotMatch(await readFile(path.join(where, '.graphward/.hooks-state/events.jsonl'), 'utf8'), /sk_live|KEY|acme|npm run|price/);
+  assert.match(activityLines(await readActivity(second)).join('\n'), /1 not run[\s\S]*Tests mostly gave no result at the end of a turn\. Latest reason: no test reaches the changed files\./);
+});
+
+test('activity: files not edits, one count per state, the latest reason, only its own format', async t => {
+  const root = await project(t, shop);
+  const line = (event, facts = {}, extra = {}) => recordEvent(root, { host: 'claude-code', sessionId: 's', event, decision: 'allow', ...facts, ...extra });
+  const log = path.join(root, '.graphward/.hooks-state/events.jsonl');
+  await mkdir(path.dirname(log), { recursive: true });
+  await writeFile(log, `${JSON.stringify({ recordedAt: new Date(Date.now() - 86_400_000).toISOString(), host: 'claude-code', event: 'user-prompt-submit', decision: 'context' })}\n`);
+  assert.equal(await readActivity(root), undefined, 'lines of 1.7 say nothing about edits or tests');
+  for (const file of ['a', 'a', 'b']) await line('post-tool-use', { edited: [file], ...(file === 'b' ? { shell: true } : {}) });
+  for (const sessionId of ['one', 'two', 'three']) await line('stop', { tests: 'pass', on: 'x' }, { sessionId });
+  await line('stop', { tests: 'not-run', why: 'timed-out', on: 'y' }); await line('stop', { tests: 'not-run', why: 'no-tests', on: 'z' }); await line('stop', { tests: 'not-run', why: 'runner-missing', on: 'y' });
+  await line('stop', { tests: 'timed-out', why: 'timed-out', on: 'w' }); await line('stop', { tests: 'pass', on: 'w' });
+  await line('pre-tool-use', {}, { tool: 'AskUserQuestion', decision: 'deny' }); await line('pre-tool-use', { held: 'approval' }, { decision: 'deny' });
+  const activity = await readActivity(root);
+  assert.deepEqual(activity.edits, { files: 2, throughShell: 1 });
+  assert.deepEqual(activity.tests, { passed: 2, partly: 0, failed: 0, timedOut: 0, notRun: 2, lastReason: 'the test program is not installed, or not on the PATH the agent was started with' });
+  assert.deepEqual(activity.heldBack, { total: 1, approval: 1, questions: 0 });
+  assert.match(activityLines(activity, true).join('\n'), /Set `taskGate` to "off"/);
+  assert.doesNotMatch(activityLines(activity).join('\n'), /taskGate/, 'it is off already');
+});
+
+test('activity: two hooks at the moment the log is full keep the old one', async t => {
+  const root = await project(t, shop), log = path.join(root, '.graphward/.hooks-state/events.jsonl');
+  await mkdir(path.dirname(log), { recursive: true });
+  await appendFile(log, `${'x'.repeat(EVENT_LOG_MAX_BYTES + 1)}\n`);
+  await Promise.all(Array.from({ length: 6 }, () => recordEvent(root, { host: 'claude-code', event: 'stop', decision: 'allow' })));
+  assert.ok((await stat(`${log}.1`)).size > EVENT_LOG_MAX_BYTES);
+  assert.equal((await readFile(log, 'utf8')).trim().split('\n').length, 6);
+});
+
+test('requestSurface: ambiguous words need a project that fits them', async t => {
+  const root = await project(t, {
+    'web/package.json': '{"dependencies":{"react":"19"}}', 'web/src/Orders.tsx': 'export const Orders = () => null;\n', 'lib/pyproject.toml': '[project]\nname = "l"\n', 'lib/l.py': 'x = 1\n',
+    'tool/pyproject.toml': '[project]\ndependencies = []\n[project.scripts]\nt = "t:main"\n', 'tool/t.py': 'x = 1\n', 'click/pyproject.toml': '[project]\n', 'click/c.py': 'import click\n',
+    'api/requirements.txt': 'fastapi\n', 'api/main.py': '@app.get("/a")\ndef a(): ...\n',
+    'droid/app/build.gradle.kts': 'plugins { id("com.android.application") }\n', 'droid/app/src/main/java/shop/OrdersScreen.kt': '@Composable\nfun OrdersScreen() {}\n', 'droid/app/src/main/java/shop/Repo.kt': 'class Repo\n',
+  });
+  const web = ['web/src/Orders.tsx'];
+  for (const [request, files, expected] of [
+    ['Let staff flag suspicious orders', web, 'screen'], ['Open the search with Command+K', web, 'screen'], ['Support voice commands in the player', web, 'screen'], ['Show `order total` next to each row', web, 'screen'],
+    ['Use --accent for the selected row', web, 'screen'], ['Let staff flag suspicious orders', ['api/main.py'], 'service'],
+    ['Add an endpoint that returns the numbers for the dashboard', web, 'service'], ['GET /reports should feed the admin page', web, 'service'], ['Add a page that lists the webhooks', web, 'screen'],
+    ['Add support for parsing the rest of the header fields', ['lib/l.py'], 'library'], ['Add a REST interface for orders', ['lib/l.py'], 'service'],
+    ['Add a way to print the report as a page per customer', ['tool/t.py'], 'command'], ['Fill in the form letter from the template', ['click/c.py'], 'command'], ['Retry failed API calls', ['tool/t.py'], 'command'],
+    ['Let customers delete an order', ['droid/app/src/main/java/shop/OrdersScreen.kt'], 'screen'], ['Let customers delete an order', ['droid/app/src/main/java/shop/Repo.kt'], 'screen'],
+    ['Add a --json flag', web, 'command'], ['Add a `shop sync` command', web, 'command'], ['Add a verbose flag', ['lib/l.py'], 'command'],
+  ]) assert.equal(await requestSurface(root, request, files), expected, request);
+});
+
+test('questions about deleting, paging and repeating come only where the request is about them', async t => {
+  const root = await project(t, { 'package.json': '{"dependencies":{"react":"19"}}', 'src/App.tsx': 'export const App = () => null;\n' });
+  const ask = async request => (await contractQuestions(root, request, ['src/App.tsx'], { always: true })).map(({ question }) => question).join('\n');
+  assert.doesNotMatch(await ask('Let users reorder the cards with drag and drop'), /undone/);
+  assert.doesNotMatch(await ask('Add a drop-down for the country on the address page'), /undone/);
+  assert.doesNotMatch(await ask('Add a button to log out on the account page'), /In what order/);
+  assert.doesNotMatch(await ask('Show the total price on the cart page'), /In what order/);
+  assert.doesNotMatch(await ask('Add an endpoint that returns the latest order'), /arrives twice/);
+  assert.match(await ask('Let users delete a card on the board page'), /undone/);
+  assert.match(await ask('Show the recent invoices on the account page'), /In what order/);
+  assert.match(await ask('Add an endpoint to place an order'), /arrives twice/);
+});

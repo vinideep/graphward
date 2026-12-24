@@ -58,8 +58,10 @@ export async function groundRequest(root: string, request: string, candidatePath
 }
 
 const SURFACE = /\b(?:command|subcommand|cli|flag|option|endpoint|route|api)\b|`[a-z][\w-]*(?: [\w-]+){1,3}`|(?:^|\s)--[a-z][\w-]+/i;
-const REMOVAL = /\b(?:remove|delete|drop|purge|archive|prune|undo)\b/i;
-const LISTING = /\b(?:list|history|log|show|recent|report|audit)\b/i;
+const REMOVAL = /\b(?:remove|delete|purge|archive|prune|undo)\b|(?<!\bdrag(?:ging)?[\s-]*(?:and|&|'?n'?)?[\s-]*)\bdrop\b(?![\s-]?(?:down|zone|shadow|target|area|cap)s?\b)/i;
+const LISTING = /\b(?:list|history|show|recent|report|audit)\b|\blog\b(?![\s-]?(?:in|out|on|off|into)\b)/i;
+/** On a screen or in an endpoint, "show" and "log" say nothing about how many: only a noun for many does. */
+const MANY = /\b(?:lists?|listing|history|recent|feed|timeline|leaderboard|search results|(?:audit|activity|change|event|error|access) logs?)\b/i;
 
 /** First line in the candidate files that matches, as evidence for a convention the code already has. */
 async function firstMatch(root: string, files: string[], pattern: RegExp): Promise<Evidence | undefined> {
@@ -116,11 +118,11 @@ function surfaceQuestions(surface: "service" | "screen" | "library", request: st
       ask("failure", "What happens on bad input, or when nothing is found?", "Callers have to know which cases to handle.", ["It fails the way the neighbouring functions do", "It returns an empty value", "It throws or raises with a message that names the problem"]),
     );
   }
-  if (LISTING.test(request)) questions.push(ask("behaviour", "In what order, and how many at a time?", "Order and limits decide what a user sees first and what tests assert.", ["Newest first, a page at a time", "Newest first, everything", "Another order (please say which)"]));
+  if (MANY.test(request)) questions.push(ask("behaviour", "In what order, and how many at a time?", "Order and limits decide what a user sees first and what tests assert.", ["Newest first, a page at a time", "Newest first, everything", "Another order (please say which)"]));
   return questions;
 }
 const REMEMBERED = /\b(?:dark mode|theme|settings?|preferences?|toggle|switch|language|remember|filter|sort(?:ing)?|collapse)\b/i;
-const REPEATED = /\b(?:create|cancel|pay(?:ment)?|charge|refund|send|submit|order|book(?:ing)?|import)\b/i;
+const REPEATED = /\b(?:create|cancel|pay|charge|refund|send|submit|book|import|check ?out)\b|\b(?:place|repeat|re-?order) (?:an? |the |their |new )?orders?\b|\b(?:make|take|process|collect|accept) (?:an? |the )?(?:payments?|bookings?|reservations?)\b/i;
 
 async function commandQuestions(root: string, request: string, files: string[], options: { always?: boolean }): Promise<CandidateQuestion[]> {
   // Messages, settings and edits to existing records have their own triggers; a request about them

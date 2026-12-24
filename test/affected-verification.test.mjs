@@ -283,9 +283,10 @@ test('a timed-out in-hook run ends the turn as not verified, never as a failure,
   assert.match(first, /not verified in this turn.*did not finish within the 2 s Stop budget/s);
   assert.doesNotMatch(first, /"decision":\s*"block"|and they (timed out|failed)/, 'a timeout is not a failure');
   const runs = (await readRecords(root)).length;
-  const second = await stop(root);
-  assert.match(second, /not verified in this turn.*Unchanged since that run, so not re-run/s);
-  assert.doesNotMatch(second, /"decision":\s*"block"/, 'the reused timed-out record does not block either');
+  assert.equal(await stop(root), undefined, 'the same gap is said once per session');
+  const other = (await runHook('stop', root, { session_id: 'another' })).stdout;
+  assert.match(other, /not verified in this turn.*Unchanged since that run, so not re-run/s);
+  assert.doesNotMatch(other, /"decision":\s*"block"/, 'the reused timed-out record does not block either');
   assert.equal((await readRecords(root)).length, runs, 'no second execution');
 });
 

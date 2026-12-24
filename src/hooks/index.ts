@@ -13,11 +13,11 @@
  * managed mutation errors deny the operation. Host-specific coverage limits remain explicit.
  */
 
-import { mkdir, readFile, writeFile, rename, stat, lstat, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile, rename, stat, lstat, rm } from "node:fs/promises";
 import path from "node:path";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { recordEvent, type HookFacts } from "./activity.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { resolveRuntimeInvocation, quoteShellArgument } from "../runtime/invocation.js";
 import { autoScopeForEdit, checkTaskReadiness, observeUserPrompt, observeNativeQuestionResponse } from "../aidlc/task-contract.js";
 import { computeFreshness } from "../freshness/index.js";
@@ -353,12 +353,49 @@ function editedFiles(root: string, input: HookInput): string[] {
   if (!FILE_EDIT_TOOLS.test(tool) || tool === "Delete") return [];
   return [...new Set(editPaths(input).map(file => path.relative(toCanonicalPath(root), canonicalTarget(path.resolve(root, file))).replace(/\\/g, "/")))];
 }
+const commandMarker = (root: string, input: HookInput) => path.join(root, STATE_DIR, "commands",
+  digest(JSON.stringify([input.session_id, input.tool_use_id ?? input.tool_input?.command])).slice(0, 24));
+/** Before a shell command runs: a file whose time is the command's start, by the same clock that stamps what it writes. */
+async function noteCommandStart(root: string, input: HookInput): Promise<void> {
+  const marker = commandMarker(root, input);
+  await mkdir(path.dirname(marker), { recursive: true });
+  await ensureStateGitignored(root);
+  await writeFile(marker, "");
+}
+async function takeCommandStart(root: string, input: HookInput): Promise<number | undefined> {
+  const marker = commandMarker(root, input);
+  try { return (await lstat(marker)).mtimeMs; } catch { return undefined; } finally { await rm(marker, { force: true }).catch(() => {}); }
+}
+/** Commands that never came back (interrupted, refused) leave their marker. */
+async function clearOldCommandStarts(root: string): Promise<void> {
+  const directory = path.join(root, STATE_DIR, "commands");
+  for (const name of await readdir(directory).catch(() => [])) {
+    const file = path.join(directory, name);
+    try { if (Date.now() - (await lstat(file)).mtimeMs > 86_400_000) await rm(file, { force: true }); } catch { /* gone */ }
+  }
+}
+/** Files other sessions in this folder wrote at or after `since`. */
+async function editedElsewhere(root: string, input: HookInput, since: number): Promise<Set<string>> {
+  const directory = path.join(root, STATE_DIR), own = path.basename(statePath(root, input)), files = new Set<string>();
+  for (const name of await readdir(directory).catch(() => [])) {
+    if (!name.endsWith(".json") || name === own || name.startsWith("readonly-")) continue;
+    try {
+      if ((await lstat(path.join(directory, name))).mtimeMs < since) continue;
+      const { editedAt } = JSON.parse(await readFile(path.join(directory, name), "utf8")) as SessionState;
+      for (const [file, at] of Object.entries(editedAt ?? {})) if (Date.parse(at) >= since) files.add(file);
+    } catch { /* not a session's state */ }
+  }
+  return files;
+}
+
 /**
  * The source files a finished shell command wrote. Coding agents make many of their edits with sed,
- * heredocs and scripts, which no edit event reports. Claude Code names the files with the result;
- * otherwise they are the changed files in Git that are newer than the session's last look.
+ * heredocs and scripts, which no edit event reports. Claude Code may name the files with the result.
+ * Otherwise they are the changed files in Git written since the command started (or, on a host that
+ * reports only its end, since the user's message), and the files the command itself names.
  */
-async function shellEditedFiles(root: string, input: HookInput, lookedAt: string | undefined): Promise<string[]> {
+async function shellEditedFiles(root: string, input: HookInput, state: SessionState): Promise<string[]> {
+  const started = await takeCommandStart(root, input);
   const command = input.tool_input?.command;
   if (typeof command !== "string" || !command.trim() || isReadOnlyShellCommand(command)) return [];
   const canonicalRoot = toCanonicalPath(root);
@@ -366,14 +403,27 @@ async function shellEditedFiles(root: string, input: HookInput, lookedAt: string
     .filter(file => file && file !== ".." && !file.startsWith("../") && !path.isAbsolute(file) && !file.startsWith(".graphward/") && isSourceFile(file) && existsSync(path.join(root, file)));
   const listed = (input.tool_response as { bashEditDiff?: { files?: unknown } } | undefined)?.bashEditDiff?.files;
   if (Array.isArray(listed)) return inProject(listed.map(item => (item as { filePath?: unknown } | null)?.filePath).filter((file): file is string => typeof file === "string"));
+
+  const since = started ?? Date.parse(state.lookedAt ?? "");
+  // Moving a file into place keeps its old modification time, so the time of the move counts too.
+  // Without the command's start, a file this session wrote earlier in the turn is new only if it changed again.
+  const isNew = (file: string) => {
+    try { const { mtimeMs, ctimeMs } = lstatSync(path.join(root, file)), at = Math.max(mtimeMs, ctimeMs); return !(at < since) && (started !== undefined || !(at <= Date.parse(state.editedAt?.[file] ?? ""))); }
+    catch { return false; }
+  };
+  // Named by the command: relative to where it ran, which a leading `cd` may have changed.
+  const into = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*(?:&&|;|\n)/.exec(command)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
+  const folders = [input.tool_input?.Cwd, input.tool_input?.cwd, input.tool_input?.workdir, input.cwd, root].filter((folder): folder is string => typeof folder === "string" && path.isAbsolute(folder));
+  const bases = [...into ? folders.map(folder => path.resolve(folder, into)) : [], ...folders];
+  const named = likelyShellWriteTargets(command).flatMap(target => bases.flatMap(base => inProject([path.resolve(base, target)])).filter(isNew).slice(0, 1));
+  if (Number.isNaN(since)) return [...new Set(named)];
+
   const verify = await import("../verify/index.js");
-  const since = lookedAt ? Date.parse(lookedAt) : NaN;
-  if (Number.isNaN(since) || !await verify.isGitWorkTree(root)) return inProject(likelyShellWriteTargets(command));
-  const written: string[] = [];
-  for (const file of (await verify.changedFiles(root)).filter(isSourceFile)) {
-    try { if ((await lstat(path.join(root, file))).mtimeMs > since) written.push(file); } catch { /* deleted: nothing to look at */ }
-  }
-  return inProject(written);
+  const repositories = await verify.isGitWorkTree(root) ? [""] : (await verify.nestedRepositories(root)).slice(0, 12);
+  const changed = (await Promise.all(repositories.map(async repository => (await verify.changedFiles(path.join(root, repository))).map(file => path.posix.join(repository, file))))).flat();
+  const written = inProject(changed.filter(isSourceFile).filter(isNew));
+  const others = written.some(file => !named.includes(file)) ? await editedElsewhere(root, input, since) : new Set<string>();
+  return [...new Set([...named, ...written.filter(file => !others.has(file))])];
 }
 
 /** Resolve symlinks through the nearest existing ancestor, so a new file written via an
@@ -984,8 +1034,10 @@ interface SessionState {
   guided?: boolean;
   /** Digest of the last "not covered by tests" report, so the same gap is not repeated every turn. */
   reportedGap?: string;
-  /** When this session last looked at the files (ISO). What a shell command wrote is newer. */
+  /** When the user's latest message came (ISO). On hosts that do not report a command's start, what it wrote is newer than this. */
   lookedAt?: string;
+  /** Source files this session wrote, with the time (ISO), so another session's shell command is not taken for their writer. */
+  editedAt?: Record<string, string>;
   /** Hosts without a prompt-submit event: digest of the last prompt already observed from a tool event. */
   observedPrompt?: string;
   /** Copilot: the note its prompt hook could not deliver, waiting for the next tool call. */
@@ -1146,6 +1198,7 @@ async function readState(root: string, input: HookInput): Promise<SessionState> 
       guided: parsed.guided === true,
       reportedGap: typeof parsed.reportedGap === "string" ? parsed.reportedGap : undefined,
       lookedAt: typeof parsed.lookedAt === "string" ? parsed.lookedAt : undefined,
+      editedAt: parsed.editedAt && typeof parsed.editedAt === "object" ? parsed.editedAt : undefined,
       observedPrompt: typeof parsed.observedPrompt === "string" ? parsed.observedPrompt : undefined,
       pendingNote: typeof parsed.pendingNote === "string" ? parsed.pendingNote : undefined,
       sentBack: typeof parsed.sentBack === "string" ? parsed.sentBack : undefined,
@@ -1230,7 +1283,9 @@ async function specReply(root: string, input: HookInput, text: string): Promise<
   if (!turn || turn.edited) return undefined;
   const current = await specSessionState(root, turn.at);
   if (current && !current.open) return undefined;
-  const { triageRequest } = await import("../aidlc/triage.js");
+  const { triageRequest, newFeatureIn } = await import("../aidlc/triage.js");
+  // "Ok, next: add dark mode to the settings page" leaves the questions behind.
+  if (newFeatureIn(text, { gateOff: true }, true)) return undefined;
   const lane = triageRequest(text, [], { gateOff: true }).lane;
   const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const said = plain(text);
@@ -1242,7 +1297,7 @@ async function specReply(root: string, input: HookInput, text: string): Promise<
   const { requestIntent } = await import("../routing/catalog.js");
   const reply = lane === "answer" || lane === "clarify" && requestIntent(text) !== "mutate";
   if (!reply && !picksOption) return undefined;
-  await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, asked: true } });
+  await updateState(root, input, now => ({ ...now, specPending: undefined, specTurn: { ...turn, asked: true } }));
   const own = "If it is a separate request or a question, handle it on its own.";
   if (!current) {
     const request = turn.request ? ` ("${turn.request.replace(/\s+/g, " ").slice(0, 200)}")` : "";
@@ -1317,7 +1372,7 @@ async function askReminder(root: string, input: HookInput): Promise<string | und
   const state = await readState(root, input);
   const pending = state.specPending;
   if (!pending || pending.asked) return undefined;
-  await writeState(root, input, { ...state, specPending: { ...pending, asked: true } });
+  await updateState(root, input, now => ({ ...now, specPending: { ...pending, asked: true } }));
   if (await specSessionSince(root, pending.at)) return undefined;
   // A host still running an MCP server from before spec_session cannot follow the send-back: let it ask.
   const { specSessionAvailable } = await import("../mcp/presence.js");
@@ -1344,13 +1399,13 @@ async function specReminder(root: string, input: HookInput): Promise<{ message: 
   const pending = state.specPending;
   const turn = state.specTurn;
   if (turn && !turn.asked && !turn.sentBack) {
-    await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
+    await updateState(root, input, now => ({ ...now, specPending: undefined, specTurn: { ...turn, sentBack: true } }));
     const current = await specSessionState(root, turn.at);
     if (current && !current.waiting) return undefined;
     return { message: await sendBackText(root, turn, "edit", current?.session), sendBack: true };
   }
   if (!pending) return undefined;
-  await writeState(root, input, { ...state, specPending: undefined });
+  await updateState(root, input, now => ({ ...now, specPending: undefined }));
   if (await specSessionSince(root, pending.at)) return undefined;
   return { message: `GraphWard: this is the first edit for a request triaged as ${pending.lane === "spec" ? "a feature it does not fully specify" : "underspecified"}, and no spec_session has been started. Unless the user said to proceed without questions, stop editing and settle the open decisions with the user first (spec_session start → add → next → AskUserQuestion), then continue.`, sendBack: false };
 }
@@ -1381,7 +1436,7 @@ async function noteSpecTurn(root: string, input: HookInput, what: "edited" | "as
   if (!input.session_id) return;
   const state = await readState(root, input);
   if (!state.specTurn || state.specTurn[what]) return;
-  await writeState(root, input, { ...state, specTurn: { ...state.specTurn, [what]: true } });
+  await updateState(root, input, now => ({ ...now, specTurn: now.specTurn && { ...now.specTurn, [what]: true } }));
 }
 
 /**
@@ -1397,17 +1452,34 @@ async function specSendBack(root: string, input: HookInput): Promise<string | un
   const state = await readState(root, input);
   const turn = state.specTurn;
   if (!turn || turn.sentBack || !turn.edited || turn.asked) return undefined;
-  await writeState(root, input, { ...state, specPending: undefined, specTurn: { ...turn, sentBack: true } });
+  await updateState(root, input, now => ({ ...now, specPending: undefined, specTurn: { ...turn, sentBack: true } }));
   const current = await specSessionState(root, turn.at);
   if (current && !current.waiting) return undefined;
   return sendBackText(root, turn, "stop", current?.session);
 }
 
 async function writeState(root: string, input: HookInput, state: SessionState): Promise<void> {
-  const dir = path.join(root, STATE_DIR);
+  const dir = path.join(root, STATE_DIR), file = statePath(root, input);
   await mkdir(dir, { recursive: true });
   await ensureStateGitignored(root);
-  await writeFile(statePath(root, input), JSON.stringify(state), "utf8");
+  // Written aside and moved into place: a hook reading at this moment must not find half a file.
+  const aside = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
+  try { await writeFile(aside, JSON.stringify(state), "utf8"); await rename(aside, file); }
+  catch { await rm(aside, { force: true }).catch(() => {}); await writeFile(file, JSON.stringify(state), "utf8"); }
+}
+
+const stateWrites = new Map<string, Promise<void>>();
+/**
+ * Changes the session's state as it is now. Hooks of one session run at the same time (parallel tool
+ * calls, sub-agents, a Stop that waits minutes for tests), so what a hook read at its start is old by
+ * the time it writes. Calls in this process take turns.
+ */
+async function updateState(root: string, input: HookInput, change: (now: SessionState) => SessionState): Promise<void> {
+  const file = statePath(root, input);
+  const turn = (stateWrites.get(file) ?? Promise.resolve()).then(async () => writeState(root, input, change(await readState(root, input))));
+  const settled = turn.catch(() => {});
+  stateWrites.set(file, settled);
+  try { await turn; } finally { if (stateWrites.get(file) === settled) stateWrites.delete(file); }
 }
 
 async function unavailableIdentity(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<string | undefined> {
@@ -1522,6 +1594,7 @@ async function onSessionStart(root: string, input: HookInput, config: HookConfig
     return note ? context(note) : ALLOW;
   }
   await startReadOnlySession(root, input, host).catch(() => {});
+  await clearOldCommandStarts(root).catch(() => {});
   // Fresh session: clear any stale evidence from a previous session id collision. A resumed one keeps
   // the spec questions it left with the user: their next message is the reply. Its test evidence
   // still goes, since files may have changed in between.
@@ -1583,6 +1656,7 @@ async function onPreToolUse(root: string, input: HookInput, config: HookConfig, 
   // Persist before any allow/deny/foreign-workspace branch: a failed or restored edit
   // still makes session provenance uncertain. The host remains the permission owner.
   await notePotentialMutation(root, input, host, effect);
+  if (effect.kind === "shell" && !(effect.command !== undefined && isReadOnlyShellCommand(effect.command))) await noteCommandStart(root, input).catch(() => {});
   if (effect.kind === "none") return ALLOW;
   if (effect.kind === "shell" && effect.command !== undefined && isReadOnlyShellCommand(effect.command)) return ALLOW;
 
@@ -1686,29 +1760,23 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
   await notePotentialMutation(root, input, host, toolEffect(input));
   const tool = input.tool_name ?? "";
   const state = await readState(root, input);
-  let dirty = false;
+  // What this call adds to the session's state; applied at the end to the state as it is then.
+  const added: { callerNotes: Record<string, string>; auditNotes: Record<string, string>; validation?: string; observed?: import("../verify/observed-run.js").ObservedRun } = { callerNotes: {}, auditNotes: {} };
 
   // Edits are still recorded, but only as a hint for messaging. The Stop gate
   // derives the real change set from git, so edits this matcher never sees
   // (sed -i, patch, a subagent) are still covered.
-  const shell = tool === "Bash";
-  const edits = shell ? await shellEditedFiles(root, input, state.lookedAt).catch(() => []) : editedFiles(root, input);
-  for (const rel of edits) if (isSourceFile(rel) && !state.changedFiles.includes(rel)) {
-    state.changedFiles.push(rel);
-    dirty = true;
-  }
-  if (input.facts && edits.some(isSourceFile)) input.facts.edited = edits.filter(isSourceFile).length;
-  if (edits.length) { state.lookedAt = new Date().toISOString(); dirty = true; }
+  const shell = SHELL_TOOLS.test(baseToolName(tool));
+  const edits = shell ? await shellEditedFiles(root, input, state).catch(() => []) : editedFiles(root, input);
+  const sources = edits.filter(isSourceFile);
+  for (const rel of sources) if (!state.changedFiles.includes(rel)) state.changedFiles.push(rel);
+  if (input.facts && sources.length) Object.assign(input.facts, { edited: sources.map(file => digest(file).slice(0, 8)), ...(shell ? { shell: true } : {}) });
+  const editedAt = new Date().toISOString();
   if (shell) {
     const command = input.tool_input?.command ?? "";
     if (command && looksLikeValidationCommand(command)) {
-      const trimmed = command.slice(0, 200);
-      if (!state.validationCommands.includes(trimmed)) {
-        state.validationCommands.push(trimmed);
-        dirty = true;
-      }
-      const observed = await observePassingRun(root, command, input.tool_response, state).catch(() => undefined);
-      if (observed) { state.observedRuns = [...(state.observedRuns ?? []), observed].slice(-5); dirty = true; }
+      added.validation = command.slice(0, 200);
+      added.observed = await observePassingRun(root, command, input.tool_response, state).catch(() => undefined);
     }
   }
   // Start the affected tests once the edits go quiet, so Stop usually finds them done.
@@ -1727,8 +1795,7 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
       })().catch(() => undefined);
       const key = found ? digest(found) : "";
       if ((state.callerNotes?.[edited] ?? "") !== key) {
-        state.callerNotes = { ...(state.callerNotes ?? {}), [edited]: key };
-        dirty = true;
+        added.callerNotes[edited] = key;
         if (found) { notes.push(found); if (input.facts) input.facts.callers = true; }
       }
     }
@@ -1738,14 +1805,21 @@ async function onPostToolUse(root: string, input: HookInput, host: HookHost): Pr
       const found = await editAuditNote(root, edited).catch(() => undefined);
       const key = found ? digest(found) : "";
       if ((state.auditNotes?.[edited] ?? "") !== key) {
-        state.auditNotes = { ...(state.auditNotes ?? {}), [edited]: key };
-        dirty = true;
+        added.auditNotes[edited] = key;
         if (found) notes.push(found);
       }
     }
   }
 
-  if (dirty) await writeState(root, input, state).catch(() => {});
+  if (edits.length || added.validation || added.observed) await updateState(root, input, now => ({
+    ...now,
+    changedFiles: [...new Set([...now.changedFiles, ...sources])],
+    ...(edits.length ? { editedAt: Object.fromEntries([...Object.entries(now.editedAt ?? {}).filter(([file]) => !sources.includes(file)), ...sources.map(file => [file, editedAt] as const)].slice(-200)) } : {}),
+    ...(added.validation && !now.validationCommands.includes(added.validation) ? { validationCommands: [...now.validationCommands, added.validation] } : {}),
+    ...(added.observed ? { observedRuns: [...(now.observedRuns ?? []), added.observed].slice(-5) } : {}),
+    callerNotes: { ...now.callerNotes, ...added.callerNotes },
+    auditNotes: { ...now.auditNotes, ...added.auditNotes },
+  })).catch(() => {});
   return notes.length ? context(notes.join("\n")) : ALLOW; // tracking is otherwise invisible
 }
 
@@ -1757,7 +1831,8 @@ async function observePassingRun(root: string, command: string, response: unknow
   const observed = await import("../verify/observed-run.js");
   if (!observed.responseSucceeded(response) || !observed.testSummaryPassed(observed.responseText(response))) return undefined;
   const verify = await import("../verify/index.js");
-  const files = (await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : state.changedFiles).filter(isSourceFile);
+  // Configuration files too: a run of the whole suite before one of them changed says nothing about it.
+  const files = await verify.isGitWorkTree(root) ? await verify.changedFiles(root) : state.changedFiles;
   return { command: command.slice(0, 2000), hashes: await verify.hashFiles(root, files), at: new Date().toISOString() };
 }
 
@@ -1800,8 +1875,13 @@ async function observedRunCovers(root: string, state: SessionState, candidates: 
   const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
   if (!plan.ok) return none;
   const { commandCovers, testsAlreadyPassed } = await import("../verify/observed-run.js");
-  const covers = fresh.some(run => commandCovers(root, run.command, { commands: plan.commands, tests: plan.selection.tests, replacements: plan.selection.replacements }, required, verify.isLintCommand));
-  if (covers && (depth < stopRunSettings(config).fullDepth || plan.selection.focusedFrom)) await startWiderRun(root, required, changed, stopRunSettings(config).fullDepth, plan.selection.tests).catch(() => {});
+  // Where the plan leaves part of the change out, only the project's own whole test command says more
+  // than the plan, and only when nothing at all changed since.
+  const whole = plan.selection.uncovered ? await verify.hashFiles(root, [...new Set([...changed, ...fresh.flatMap(run => Object.keys(run.hashes))])]) : undefined;
+  const covers = whole
+    ? fresh.some(run => Object.entries(whole).every(([file, hash]) => run.hashes[file] === hash) && commandCovers(root, run.command, { commands: required, tests: [] }, required, verify.isLintCommand))
+    : fresh.some(run => commandCovers(root, run.command, { commands: plan.commands, tests: plan.selection.tests, replacements: plan.selection.replacements }, required, verify.isLintCommand));
+  if (covers && !whole && (depth < stopRunSettings(config).fullDepth || plan.selection.focusedFrom)) await startWiderRun(root, required, changed, stopRunSettings(config).fullDepth, plan.selection.tests).catch(() => {});
   return { covers, passed: covers ? [] : [...new Set(fresh.flatMap(run => testsAlreadyPassed(root, run.command, plan.ok ? { commands: plan.commands, tests: plan.selection.tests } : { commands: [], tests: [] })))] };
 }
 
@@ -1852,18 +1932,16 @@ export async function runEarlyVerify(root: string, quietMs = EARLY_QUIET_MS): Pr
     affected: true, affectedOnly: true, changedFiles: changed, provenance: "agent",
     timeoutMs: budget, budgetMs: budget, affectedDepth: depth, affectedFocus: focus, affectedPartial: !!plan.selection.uncovered, origin: "early",
   });
-  if (record.verdict === "pass" && (depth < fullDepth || record.affectedSelection?.focusedFrom)) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? []).catch(() => {});
+  if (record.verdict === "pass" && (depth < fullDepth || record.affectedSelection?.focusedFrom)) await startWiderRun(root, required, changed, fullDepth, record.affectedSelection?.tests ?? [], !!plan.selection.uncovered).catch(() => {});
   return "ran";
 }
 
 /** Remembers a sub-agent's task until its SubagentStart event, which carries only the agent type. */
 async function noteSubagentTask(root: string, input: HookInput): Promise<void> {
-  const state = await readState(root, input);
   const type = typeof input.tool_input?.subagent_type === "string" ? input.tool_input.subagent_type : undefined;
   const task = { ...(type ? { type } : {}), prompt: String(input.tool_input?.prompt).slice(0, 4000), at: new Date().toISOString() };
   // Ten minutes is far longer than the gap between a Task call and its sub-agent's start.
-  const recent = (state.subagentTasks ?? []).filter(item => Date.now() - Date.parse(item.at) < 10 * 60_000);
-  await writeState(root, input, { ...state, subagentTasks: [...recent, task].slice(-8) });
+  await updateState(root, input, now => ({ ...now, subagentTasks: [...(now.subagentTasks ?? []).filter(item => Date.now() - Date.parse(item.at) < 10 * 60_000), task].slice(-8) }));
 }
 
 /**
@@ -1880,7 +1958,7 @@ async function onSubagentStart(root: string, input: HookInput, config: HookConfi
   const type = typeof input.agent_type === "string" ? input.agent_type : undefined;
   const index = Math.max(0, pending.findIndex(task => type !== undefined && task.type === type));
   const [task] = pending.splice(index, 1);
-  await writeState(root, input, { ...state, subagentTasks: pending }).catch(() => {});
+  await updateState(root, input, now => ({ ...now, subagentTasks: (now.subagentTasks ?? []).filter(item => item.at !== task.at || item.prompt !== task.prompt) })).catch(() => {});
   const pack = await promptContextFor(root, task.prompt, config, host);
   return pack ? context(pack.text.replace(/^GraphWard context for this request/, "GraphWard context for your task")) : ALLOW;
 }
@@ -1912,12 +1990,12 @@ async function promptContextFor(root: string, prompt: string, config: HookConfig
  * After the direct tests pass, the wider selection (tests reaching a changed file through other
  * modules) runs in a detached `gw verify`, so the turn ends now. Its record is marked "background".
  */
-async function startWiderRun(root: string, required: string[], changed: string[], depth: number, ran: string[]): Promise<void> {
+async function startWiderRun(root: string, required: string[], changed: string[], depth: number, ran: string[], partial = false): Promise<void> {
   // Off on request, and inside a test runner unless a test opts in: a detached run would outlive
   // the test's temporary project.
   if (process.env.GRAPHWARD_NO_BACKGROUND_VERIFY === "1" || (process.env.NODE_TEST_CONTEXT && process.env.GRAPHWARD_BACKGROUND_VERIFY !== "1")) return;
   const verify = await import("../verify/index.js");
-  const wider = await verify.planAffectedRun(root, required, changed, depth);
+  const wider = await verify.planAffectedRun(root, required, changed, depth, false, [], partial);
   if (!wider.ok || wider.selection.tests.every(test => ran.includes(test))) return;
   if (await verify.runningVerification(root)) return;
   try {
@@ -1963,13 +2041,16 @@ async function unreportedBackgroundFailure(root: string, files: string[]): Promi
   ].filter(Boolean).join("\n");
 }
 
-async function verifyAtStop(root: string, candidates: string[], config: HookConfig, agentPassed: string[] = []): Promise<{ kind: "pass" | "partial" | "fail" | "unavailable"; message: string; missingRunner?: string }> {
+/** How the tests at the end of a turn came out. `gap` says what was not verified, however the message words it. */
+interface StopRun { kind: "pass" | "partial" | "fail" | "unavailable"; message: string; gap?: string; why?: HookFacts["why"]; missingRunner?: string }
+
+async function verifyAtStop(root: string, candidates: string[], config: HookConfig, agentPassed: string[] = []): Promise<StopRun> {
   const verify = await import("../verify/index.js");
   // Direct tests first: they catch a broken module in seconds. A file only tested through another
   // module has no direct test, so the whole selection runs at Stop as before.
   const { plan, depth, required, changed } = await stopPlan(root, candidates, config);
   const { fullDepth, budget, focus } = stopRunSettings(config);
-  if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.` };
+  if (!plan.ok) return { kind: "unavailable", message: `GraphWard could not verify this change with affected tests (${plan.reason}), so it needs the full checks.`, gap: plan.reason, why: /can affect every test/.test(plan.reason) ? "config-changed" : /mapped tests|needs tests/.test(plan.reason) ? "no-tests" : /test command/.test(plan.reason) ? "no-command" : "not-started" };
   const failure = (record: import("../verify/index.js").VerificationRecord, cached: boolean) => {
     const run = record.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
     const tail = (run?.outputTail ?? "").trim().split("\n").slice(-14).join("\n");
@@ -1983,28 +2064,25 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
   // A run that timed out or saw files change says nothing about the code: it is "not verified",
   // never a failure, whether it just ran or is reused below.
   const absent = (record: import("../verify/index.js").VerificationRecord) => record.commands.filter(run => !verify.isLintCommand(run.command)).map(run => verify.missingRunner(run)).find(Boolean);
-  const inconclusive = (record: import("../verify/index.js").VerificationRecord): string | undefined => {
+  const inconclusive = (record: import("../verify/index.js").VerificationRecord): Pick<StopRun, "message" | "gap" | "why"> | undefined => {
     const missing = absent(record);
-    if (missing) return `The tests could not start: \`${missing}\` is not installed here, or not on the PATH your coding agent was started with.`;
-    if (record.commands.some(run => run.timedOut)) return `The affected tests did not finish within the ${Math.round(budget / 1000)} s Stop budget.`;
-    if (record.changedDuringChecks?.length) return `Files changed while GraphWard verified them (${record.changedDuringChecks.slice(0, 3).join(", ")}); verification must see a stable tree.`;
+    if (missing) return { message: `The tests could not start: \`${missing}\` is not installed here, or not on the PATH your coding agent was started with.`, gap: missing, why: "runner-missing" };
+    if (record.commands.some(run => run.timedOut)) return { message: `The affected tests did not finish within the ${Math.round(budget / 1000)} s Stop budget.`, gap: [...candidates].sort().join("\n"), why: "timed-out" };
+    if (record.changedDuringChecks?.length) return { message: `Files changed while GraphWard verified them (${record.changedDuringChecks.slice(0, 3).join(", ")}); verification must see a stable tree.`, gap: [...record.changedDuringChecks].sort().join("\n"), why: "files-changed" };
     // The affected tests passed and only a whole-project lint failed. Lint runs over every file,
     // so a failure often predates the change; blocking on it stalled agents on unrelated lint debt.
     const failed = record.commands.filter(run => run.exitCode !== 0 || run.error);
     if (failed.length === 1 && verify.isLintCommand(failed[0].command) && record.commands.some(run => !verify.isLintCommand(run.command) && run.exitCode === 0)) {
       const tail = (failed[0].outputTail ?? "").trim().split("\n").slice(-6).join("\n");
-      return `The affected tests passed, but \`${failed[0].command}\` failed. It checks the whole project, so this may predate your change:\n${tail}`;
+      return { message: `The affected tests passed, but \`${failed[0].command}\` failed. It checks the whole project, so this may predate your change:\n${tail}`, gap: failed[0].command, why: "lint-failed" };
     }
     return undefined;
   };
-  const partial = (record: import("../verify/index.js").VerificationRecord): { kind: "partial"; message: string } => {
-    const { tests, agentPassed = [], uncovered } = record.affectedSelection!;
-    const list = (files: string[]) => `${files.slice(0, 4).join(", ")}${files.length > 4 ? ` (+${files.length - 4} more)` : ""}`;
+  const partial = (record: import("../verify/index.js").VerificationRecord): StopRun => {
+    const { tests, agentPassed = [], uncovered, focusedFrom } = record.affectedSelection!;
     const count = tests.length + agentPassed.length;
-    return { kind: "partial", message: [
-      `${count} affected test file${count === 1 ? "" : "s"} passed. Not covered by them:`,
-      [uncovered!.untested.length ? `${list(uncovered!.untested)} (no test reaches ${uncovered!.untested.length === 1 ? "it" : "them"})` : "", uncovered!.global.length ? `${list(uncovered!.global)} (can affect every test)` : ""].filter(Boolean).join("; "),
-    ].join(" ") + "." };
+    const passed = focusedFrom && focusedFrom > count ? `${count} of ${focusedFrom} affected test files passed, the ones closest to the change.` : `${count} affected test file${count === 1 ? "" : "s"} passed.`;
+    return { kind: "partial", message: `${passed} Not covered by them: ${verify.describeUncovered(uncovered!)}.`, gap: JSON.stringify(uncovered) };
   };
   if (plan.selection.uncovered) {
     const earlier = await verify.currentPartialPass(root, changed);
@@ -2013,18 +2091,9 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
   // Stopping again without changing anything must not pay for the same failing run twice.
   const last = (await verify.readRecords(root))[0];
   // A program that was missing may be there now, and changed checks may give another answer.
-  if (last?.verdict === "fail" && last.mode === "impact" && last.affectedSelection && !absent(last) && last.checkSpecificationHash === await verify.checkSpecificationHash(root)) {
-    let same = true;
-    for (const file of candidates) {
-      let hash = "missing";
-      try { hash = verify.hashContent(await readFile(path.join(root, file))); } catch { /* deleted */ }
-      const value = last.files[file];
-      if ((typeof value === "string" ? value : value?.hash) !== hash) { same = false; break; }
-    }
-    if (same) {
-      const reason = inconclusive(last);
-      return reason ? { kind: "unavailable", message: `${reason} (Unchanged since that run, so not re-run.)` } : { kind: "fail", message: failure(last, true) };
-    }
+  if (last?.verdict === "fail" && last.mode === "impact" && last.affectedSelection && !absent(last) && !last.changedDuringChecks?.length && await verify.sameInputs(root, last, changed)) {
+    const reason = inconclusive(last);
+    return reason ? { ...reason, kind: "unavailable", message: `${reason.message} (Unchanged since that run, so not re-run.)` } : { kind: "fail", message: failure(last, true) };
   }
   let record: import("../verify/index.js").VerificationRecord;
   try {
@@ -2034,15 +2103,18 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
       timeoutMs: budget, budgetMs: budget, affectedDepth: depth, affectedFocus: focus, affectedSkip: agentPassed, affectedPartial: !!plan.selection.uncovered,
     }));
   } catch (error) {
-    return { kind: "unavailable", message: `GraphWard could not run the affected tests itself (${error instanceof Error ? error.message : String(error)}).` };
+    return { kind: "unavailable", message: `GraphWard could not run the affected tests itself (${error instanceof Error ? error.message : String(error)}).`, gap: "error", why: "not-started" };
   }
   if (record.verdict === "pass" && record.requiredChecksSatisfied && (await verify.coverageFor(root, candidates)).covered) {
     if (depth < fullDepth || record.affectedSelection?.focusedFrom) await startWiderRun(root, required, changed, fullDepth, [...record.affectedSelection?.tests ?? [], ...record.affectedSelection?.agentPassed ?? []]);
     return { kind: "pass", message: "" };
   }
-  if (record.verdict === "pass" && record.affectedSelection?.uncovered) return partial(record);
+  if (record.verdict === "pass" && record.affectedSelection?.uncovered) {
+    if (depth < fullDepth || record.affectedSelection.focusedFrom) await startWiderRun(root, required, changed, fullDepth, [...record.affectedSelection.tests, ...record.affectedSelection.agentPassed ?? []], true);
+    return partial(record);
+  }
   const reason = inconclusive(record);
-  if (reason) return { kind: "unavailable", message: reason, missingRunner: absent(record) };
+  if (reason) return { ...reason, kind: "unavailable", missingRunner: absent(record) };
   return { kind: "fail", message: failure(record, false) };
 }
 
@@ -2087,14 +2159,14 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
     }
   }
 
+  const hashes = await (await import("../verify/index.js")).hashFiles(root, candidates).catch(() => ({}));
+  const ended = (tests: HookFacts["tests"], why?: HookFacts["why"]) => { if (input.facts) Object.assign(input.facts, { tests, on: digest(JSON.stringify(hashes)).slice(0, 12), ...(why ? { why } : {}) }); };
   // A wider background run failed on these exact bytes: report it once, even though the direct
   // tests' pass record still covers them.
   const backgroundFailure = await unreportedBackgroundFailure(root, candidates);
-  if (backgroundFailure) return block(backgroundFailure);
+  if (backgroundFailure) { ended("fail"); return block(backgroundFailure); }
 
   const coverage = await coverageFor(root, candidates);
-  const hashes = await (await import("../verify/index.js")).hashFiles(root, candidates).catch(() => ({}));
-  const ended = (tests: HookFacts["tests"], why?: string) => { if (input.facts) Object.assign(input.facts, { tests, on: digest(JSON.stringify(hashes)).slice(0, 12), ...(why ? { why: why.slice(0, 200) } : {}) }); };
   if (coverage.covered) {
     ended("pass");
     return ALLOW; // a passing record vouches for these exact bytes
@@ -2128,12 +2200,14 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
   // Blocking twice on an unchanged state only loops: the agent was told, and nothing it did
   // changed the files or produced a new record. End the turn with the truth instead. This is
   // never evidence: no record is written and the next turn's Stop blocks again.
-  const stateKey = async () => digest(JSON.stringify([await verify.hashFiles(root, candidates), (await verify.readRecords(root))[0]?.createdAt ?? null]));
+  // Configuration files count: correcting only tsconfig.json can be the whole fix.
+  const stateKey = async () => digest(JSON.stringify([await verify.hashFiles(root, inGit ? await changedFiles(root) : candidates), (await verify.readRecords(root))[0]?.createdAt ?? null]));
   if (input.stop_hook_active && state.stopBlock && state.stopBlock === await stateKey()) {
     return notice(`GraphWard: NOT VERIFIED. This turn ended with ${candidates.length} changed source file(s) that have no passing verification (${coverage.uncovered.slice(0, 3).join(", ") || candidates.slice(0, 3).join(", ")}${Math.max(coverage.uncovered.length, 0) > 3 ? ", …" : ""}). Run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\` before relying on this change.`);
   }
   const blockOnce = async (message: string) => {
-    await writeState(root, input, { ...state, stopBlock: await stateKey() }).catch(() => {});
+    const stopBlock = await stateKey();
+    await updateState(root, input, now => ({ ...now, stopBlock })).catch(() => {});
     return block(message);
   };
   let autoNote: string | undefined;
@@ -2144,22 +2218,23 @@ async function onStop(root: string, input: HookInput, config: HookConfig, host: 
     const own = await observedRunCovers(root, state, candidates, config).catch(() => ({ covers: false, passed: [] as string[] }));
     if (own.covers) { ended("pass"); return ALLOW; }
     const auto = await verifyAtStop(root, candidates, config, own.passed);
-    ended(auto.kind === "unavailable" ? "not-run" : auto.kind, auto.kind === "unavailable" ? auto.message : undefined);
+    // Tests that ran out of time or passed before a lint error did run.
+    ended(auto.kind !== "unavailable" ? auto.kind : auto.why === "lint-failed" ? "partial" : auto.why === "timed-out" ? "timed-out" : "not-run", auto.why);
     if (auto.kind === "pass") return ALLOW;
     if (auto.kind === "fail") return blockOnce(auto.message);
     // Nothing in the project can fix a program this machine lacks, so say it once, not every turn.
     if (auto.missingRunner && !config.stopBlockUnverified) {
       if (state.missingRunner === auto.missingRunner) return ALLOW;
-      await writeState(root, input, { ...state, missingRunner: auto.missingRunner }).catch(() => {});
+      await updateState(root, input, now => ({ ...now, missingRunner: auto.missingRunner })).catch(() => {});
       return notice(`GraphWard: your changes are not tested. ${auto.message} Start the agent from the environment that has it, or set \`verifyCommands\` under \`hooks\` in .graphward/gw.config.json. Shown once per session.`);
     }
     // A change the affected tests could not cover in time is reported, not blocked: blocking sent
     // agents into multi-minute full-suite runs on every turn. CI or `gw verify` covers it. The same
     // gap is reported once per session.
     if (!config.stopBlockUnverified) {
-      const gap = digest(auto.message.replace(/^\d+ affected test files? passed/, ""));
+      const gap = digest(JSON.stringify([auto.kind, auto.why, auto.gap ?? auto.message]));
       if (state.reportedGap === gap) return ALLOW;
-      await writeState(root, input, { ...state, reportedGap: gap }).catch(() => {});
+      await updateState(root, input, now => ({ ...now, reportedGap: gap })).catch(() => {});
       return notice(`GraphWard: ${auto.kind === "partial" ? "" : "not verified in this turn. "}${auto.message} Run \`${runtimeCommand()} verify ${quoteShellArgument(root)}\` or rely on CI before shipping.`);
     }
     autoNote = auto.message;
@@ -2340,11 +2415,8 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
   // Later in a conversation the agent knows more about the task than a note can tell it: few of the
   // files named there were used, and "make the change directly" was often beside the point.
   const later = featureRequest === undefined && !reply && (await readState(root, input)).guided === true;
-  const newFeature = async () => {
-    const { triageRequest, FOLLOW_UP } = await import("../aidlc/triage.js");
-    return !FOLLOW_UP.test(rawPrompt.trim()) && triageRequest(rawPrompt, [], await gateOptions(root)).lane === "spec";
-  };
-  const quiet = later && !await newFeature();
+  const newFeature = later ? (await import("../aidlc/triage.js")).newFeatureIn(rawPrompt, await gateOptions(root)) : undefined;
+  const quiet = later && !newFeature;
   // An answer needs no code search; a question the user asks back ("which files import it?") does.
   const pack = config.promptContext === "auto" && promptText && !trivialRequest && !quiet && (!reply || /\?\s*$/.test(rawPrompt)) ? await promptContextFor(root, promptText, config, host) : undefined;
   let guidance: string | undefined = reply;
@@ -2354,9 +2426,9 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
     const { wantsPromptContext } = await import("../context/prompt-context.js");
     if (featureRequest !== undefined || wantsPromptContext(promptText)) {
       const options = await gateOptions(root);
-      const triage = triageRequest(rawPrompt, pack?.pointers ?? [], options);
-      // The approval gate, where a project still uses it, needs its line every time.
-      const speaks = !later || !options.autoApproveConcrete || !quiet && (triage.lane === "spec" || triage.lane === "clarify");
+      const triage = triageRequest(newFeature ?? rawPrompt, pack?.pointers ?? [], options);
+      // The approval gate, where a project still uses it, needs its line whenever it will hold an edit.
+      const speaks = !later || !options.autoApproveConcrete || triage.lane === "confirm" || triage.lane === "clarify" && !options.autoApproveAll || !quiet && (triage.lane === "spec" || triage.lane === "clarify");
       guidance = speaks ? triageInstruction(triage, { host, sessionId: input.session_id ?? "" }) : undefined;
       // The contract questions travel with the note too, so they reach the user even when the
       // agent asks without a session (7 of 12 benchmark runs did).
@@ -2374,7 +2446,8 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
       if (input.session_id) {
         const state = await readState(root, input);
         const pending = guidance && (triage.lane === "spec" || triage.lane === "clarify") ? { at: new Date().toISOString(), lane: triage.lane, request: promptText.slice(0, 4000) } : undefined;
-        if (pending || state.specPending || state.specTurn) await writeState(root, input, { ...state, specPending: pending, specTurn: pending });
+        // A vague message GraphWard says nothing about does not answer what is still open.
+        if (!(quiet && !guidance && triage.lane === "clarify") && (pending || state.specPending || state.specTurn)) await updateState(root, input, now => ({ ...now, specPending: pending, specTurn: pending }));
       }
       if (triage.trivial) packText = undefined; // the request already names its target
     }
@@ -2392,7 +2465,8 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
   const backgroundFailure = await unreportedBackgroundFailure(root, []).catch(() => undefined);
   const note = [backgroundFailure, confirmedNote, guidance, packText].filter(Boolean).join("\n\n");
   // "Concrete chore, make the change directly" told the agent nothing about the code: the next request still may.
-  if ((packText || guidance && !trivialRequest) && !later && input.session_id) await writeState(root, input, { ...await readState(root, input), guided: true }).catch(() => {});
+  // Copilot drops what comes with the prompt; there the note counts once `lateNote` handed it over.
+  if ((packText || guidance && !trivialRequest) && !later && input.session_id && host !== "github-copilot") await updateState(root, input, now => ({ ...now, guided: true })).catch(() => {});
   if (packText && pack?.covered) await import("./edit-context.js").then(module => module.skipEditContext(root, pack.covered!, sessionId(input))).catch(() => {});
   return note ? context(note) : ALLOW;
 }
@@ -2407,25 +2481,25 @@ async function onUserPrompt(root: string, input: HookInput, config: HookConfig, 
  * sub-agent's task is not the user's request. Neither gets a note.
  */
 async function promptNote(root: string, input: HookInput, config: HookConfig, host: HookHost): Promise<HookDecision> {
+  // Not a message of the user's, or one that was counted before.
+  const skipped = () => { if (input.facts) input.facts.repeat = true; return ALLOW; };
+  const antigravity = host === "antigravity" || host === "antigravity-cli";
   if (typeof input.prompt === "string") {
-    // Files written from here on are this turn's; what was there before is not the next command's.
-    if (input.subagent !== true) await writeState(root, input, { ...await readState(root, input), lookedAt: new Date().toISOString() }).catch(() => {});
+    if (input.subagent === true) return skipped();
+    const before = await readState(root, input), seen = digest(input.prompt);
+    if (antigravity && before.observedPrompt === seen || host !== "claude-code" && host !== "codex" && before.sentBack === digest(input.prompt.trim())) return skipped();
+    if (antigravity) await updateState(root, input, now => ({ ...now, observedPrompt: seen }));
     const typed = typedPrompt(input.prompt);
     if (typed === undefined) { if (input.facts) input.facts.automatic = true; return ALLOW; }
+    // Files written from here on are this turn's; what was there before is not the next command's.
+    await updateState(root, input, now => ({ ...now, lookedAt: new Date().toISOString() })).catch(() => {});
     if (typed !== input.prompt) input = { ...input, prompt: typed };
   }
   if (host === "claude-code" || host === "codex") return onUserPrompt(root, input, config, host);
-  const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
-  if (!prompt || input.subagent === true) return ALLOW;
-  const before = await readState(root, input);
-  if (before.sentBack === digest(prompt)) return ALLOW;
-  if (host === "antigravity" || host === "antigravity-cli") {
-    if (before.observedPrompt === digest(input.prompt as string)) return ALLOW;
-    await writeState(root, input, { ...before, observedPrompt: digest(input.prompt as string) });
-  }
+  if (typeof input.prompt !== "string" || !input.prompt.trim()) return skipped();
   const decision = await onUserPrompt(root, input, config, host);
   if (host !== "github-copilot") return decision;
-  await writeState(root, input, { ...await readState(root, input), pendingNote: decision.kind === "context" ? decision.message : undefined });
+  await updateState(root, input, now => ({ ...now, pendingNote: decision.kind === "context" ? decision.message : undefined }));
   return ALLOW;
 }
 
@@ -2434,14 +2508,17 @@ async function lateNote(root: string, input: HookInput, config: HookConfig, host
   const state = await readState(root, input);
   if (host === "github-copilot") {
     if (!state.pendingNote) return undefined;
-    await writeState(root, input, { ...state, pendingNote: undefined });
+    await updateState(root, input, now => ({ ...now, pendingNote: undefined, guided: true }));
+    if (input.facts) input.facts.note = true;
     return state.pendingNote;
   }
   if (host !== "commandcode" || !input.transcript_path) return undefined;
   const prompt = await lastUserPrompt(input.transcript_path);
   if (!prompt || state.observedPrompt === digest(prompt)) return undefined;
-  await writeState(root, input, { ...state, observedPrompt: digest(prompt) });
-  const decision = await promptNote(root, { ...input, prompt }, config, host);
+  await updateState(root, input, now => ({ ...now, observedPrompt: digest(prompt) }));
+  const asked: HookFacts = {};
+  const decision = await promptNote(root, { ...input, prompt, facts: asked }, config, host);
+  if (input.facts && !asked.repeat) Object.assign(input.facts, asked.automatic ? { automatic: true } : { request: true }, decision.kind === "context" ? { note: true } : {});
   return decision.kind === "context" ? decision.message : undefined;
 }
 
@@ -2479,6 +2556,12 @@ async function buildMissingGraph(root: string): Promise<void> {
   await startBackgroundGraphBuild(root);
 }
 
+/** An error's class and code for the log; its message can name the project's files. */
+function errorName(error: unknown): string {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+  return [name, code].filter((part): part is string => typeof part === "string" && /^[\w.-]{1,60}$/.test(part)).join(" ") || "Error";
+}
+
 /**
  * Run a hook event. Managed mutation failures deny; advisory event failures
  * remain unavailable rather than certifying readiness.
@@ -2503,7 +2586,7 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
           const promptDigest = digest(input.prompt);
           if (state.observedPrompt !== promptDigest) {
             await observeUserPrompt(root, host, input.session_id, input.prompt);
-            await writeState(root, input, { ...state, observedPrompt: promptDigest });
+            await updateState(root, input, now => ({ ...now, observedPrompt: promptDigest }));
           }
         }
         if ((input.tool_name === "Task" || input.tool_name === "Agent") && typeof input.tool_input?.prompt === "string") await noteSubagentTask(root, input).catch(() => {});
@@ -2528,17 +2611,19 @@ export async function runHook(event: HookEvent, root: string, input: HookInput, 
       }
       case "stop":
         decision = await onStop(root, input, config, host);
-        if (decision.kind === "block" && host !== "claude-code" && host !== "codex") await writeState(root, input, { ...await readState(root, input), sentBack: digest((decision.message ?? "").trim()) }).catch(() => {});
+        if (decision.kind === "block" && host !== "claude-code" && host !== "codex") await updateState(root, input, now => ({ ...now, sentBack: digest((decision.message ?? "").trim()) })).catch(() => {});
         break;
       default:              decision = ALLOW;
     }
     if (event === 'session-start' && decision.kind === 'context' && isGated(config)) decision.message += `\nGraphWard native host: ${host}; parent session ID: ${input.session_id ?? 'unavailable'}. Bind propose_task_contract to this host/session. Task APIs are documented in .graphward/providers/tool-contracts.json.`;
     if (existsSync(path.join(root, '.graphward/install-manifest.json'))) {
+      // A round of questions that is replaced holds back no edit.
+      if (event === "pre-tool-use" && decision.kind === "deny" && input.tool_name !== "AskUserQuestion") facts.held ??= "other";
       await recordEvent(root, { host, sessionId: input.session_id, event, tool: input.tool_name, decision: decision.kind, ...facts, processId: process.pid, parentProcessId: process.ppid });
     }
     return formatDecision(host, event, decision, input);
   } catch (error) {
-    if (existsSync(path.join(root, '.graphward/install-manifest.json'))) await recordEvent(root, { host, sessionId: input.session_id, event, tool: input.tool_name, decision: "error", ...facts, error: String(error).slice(0, 200) }).catch(() => {});
+    if (existsSync(path.join(root, '.graphward/install-manifest.json'))) await recordEvent(root, { host, sessionId: input.session_id, event, tool: input.tool_name, decision: "error", ...facts, error: errorName(error) }).catch(() => {});
     // Without a task gate, a GraphWard error must never stop the agent's tool call.
     if (event === 'pre-tool-use' && existsSync(path.join(root, '.graphward/install-manifest.json')) && isGated(await loadHookConfig(root))) return formatDecision(host, event, deny(`GraphWard readiness failed: ${String(error)}`));
     if (event === "stop" && input.stop_hook_active && (await loadHookConfig(root)).requireValidationOnStop) return formatDecision(host, event, notice(`GraphWard: NOT VERIFIED. Verification is unavailable: ${String(error)}`));

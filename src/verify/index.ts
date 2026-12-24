@@ -397,14 +397,24 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
 }
 
 /**
- * The latest run, when it passed for part of the change (`affectedSelection.uncovered`) and `files`
- * and the checks are still what it saw. It vouches for nothing; it only saves running it again.
+ * Whether running `record`'s checks again would see exactly what they saw: the same commit, checks and
+ * GraphWard build, every file it recorded unchanged (one put back since then is a change too), and
+ * `files`, today's changed files, all among them.
+ */
+export async function sameInputs(root: string, record: VerificationRecord, files: string[]): Promise<boolean> {
+  if (record.schemaVersion !== RECEIPT_SCHEMA_VERSION || record.projectRoot !== await realpath(root) || record.head !== ((await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null)
+    || record.checkSpecificationHash !== await checkSpecificationHash(root) || record.runtimeGeneration !== resolveRuntimeInvocation().generation) return false;
+  const hashes = Object.fromEntries(Object.entries(record.files).map(([file, value]) => [file, typeof value === "string" ? value : value.hash]));
+  return !(await differingFiles(root, [...new Set([...files, ...Object.keys(hashes)])], hashes)).length;
+}
+
+/**
+ * The latest run, when it passed for part of the change (`affectedSelection.uncovered`) and would see
+ * the same again. It vouches for nothing; it only saves running it again.
  */
 export async function currentPartialPass(root: string, files: string[]): Promise<VerificationRecord | undefined> {
   const record = (await readRecords(root))[0];
-  if (record?.verdict !== "pass" || !record.affectedSelection?.uncovered || record.checkSpecificationHash !== await checkSpecificationHash(root)) return undefined;
-  const hashes = Object.fromEntries(Object.entries(record.files).map(([file, value]) => [file, typeof value === "string" ? value : value.hash]));
-  return (await differingFiles(root, files, hashes)).length ? undefined : record;
+  return record?.verdict === "pass" && record.affectedSelection?.uncovered && await sameInputs(root, record, files) ? record : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -549,6 +559,18 @@ async function hasOwnGit(dir: string): Promise<boolean> {
   try { await lstat(path.join(dir, ".git")); return true; } catch { return false; }
 }
 
+/** The Git repositories up to two folders below `root`, for a project folder that holds several. */
+export async function nestedRepositories(root: string, relative = "", depth = 2): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(path.join(root, relative), { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || NON_GIT_IGNORED_DIRS.has(entry.name)) continue;
+    const rel = relative ? `${relative}/${entry.name}` : entry.name;
+    if (await hasOwnGit(path.join(root, rel))) found.push(rel);
+    else if (depth > 1) found.push(...await nestedRepositories(root, rel, depth - 1));
+  }
+  return found;
+}
+
 /**
  * Files Git considers part of a nested repository: tracked (including deleted
  * from the worktree) plus untracked-but-not-ignored, so that repo's own
@@ -610,7 +632,18 @@ export async function withinNonGitScope(root: string, files: string[]): Promise<
 }
 
 /** Changed files the affected tests cannot vouch for: `global` ones can affect every test, `untested` ones no test reaches. */
-export interface UncoveredChange { global: string[]; untested: string[] }
+export interface UncoveredChange { global: string[]; untested: string[]; /** Tests reach these only through more imports than the selection follows. */ distant?: string[]; deleted?: string[] }
+
+/** What a partial run says nothing about, for a person: "src/a.js (no test reaches it); package.json (can affect every test)". */
+export function describeUncovered(uncovered: UncoveredChange): string {
+  const part = (files: string[] | undefined, why: (one: boolean) => string) => files?.length ? `${files.slice(0, 4).join(", ")}${files.length > 4 ? ` (+${files.length - 4} more)` : ""} (${why(files.length === 1)})` : "";
+  return [
+    part(uncovered.untested, one => `no test reaches ${one ? "it" : "them"}`),
+    part(uncovered.distant, one => `only tests several imports away reach ${one ? "it" : "them"}`),
+    part(uncovered.deleted, () => "deleted"),
+    part(uncovered.global, () => "can affect every test"),
+  ].filter(Boolean).join("; ");
+}
 
 export type AffectedRunPlan =
   | { ok: true; commands: string[]; selection: NonNullable<VerificationRecord["affectedSelection"]>; reason: string }
@@ -713,6 +746,13 @@ export function isLintCommand(command: string): boolean {
   return /(?:^|[\s:/])(?:lint|eslint|prettier|stylelint|biome|format(?::check)?)(?:$|[\s:])/.test(command);
 }
 
+async function sortUncovered(root: string, selection: { global: string[]; unmapped: string[] }, unreached: (files: string[]) => string[]): Promise<UncoveredChange> {
+  const present: string[] = [], deleted: string[] = [];
+  for (const file of selection.unmapped) (await hashFile(root, file) ? present : deleted).push(file);
+  const untested = present.length ? unreached(present) : [], distant = present.filter(file => !untested.includes(file));
+  return { global: selection.global, untested, ...(distant.length ? { distant } : {}), ...(deleted.length ? { deleted } : {}) };
+}
+
 export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number, focus = false, skip: string[] = [], partial = false): Promise<AffectedRunPlan> {
   try {
     const { loadGwConfig } = await import("../config/index.js");
@@ -741,7 +781,7 @@ export async function planAffectedRun(root: string, commands: string[], changed:
       graph = JSON.parse(await readFile(graphPath, "utf8"));
       selection = select();
     }
-    const uncovered: UncoveredChange | undefined = partial && selection.tests.length && (selection.global.length || selection.unmapped.length) ? { global: selection.global, untested: selection.unmapped } : undefined;
+    const uncovered: UncoveredChange | undefined = partial && selection.tests.length && (selection.global.length || selection.unmapped.length) ? await sortUncovered(root, selection, files => selectAffectedTests(files, graph, { maxDepth: 1000 }).unmapped) : undefined;
     if (!uncovered && selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
     if (!uncovered && selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
     if (!selection.tests.length) throw new Error("no changed source file needs tests");

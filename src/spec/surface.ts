@@ -7,51 +7,73 @@ import path from "node:path";
 
 export type Surface = "command" | "service" | "screen" | "library";
 
-const COMMAND = /\b(?:subcommand|cli|command[- ]line|terminal|stdout|stderr|exit (?:codes?|status)|commands?\b(?! palette)|(?<!feature )flags?)\b|(?:^|[\s`])--[a-z][\w-]+|`[a-z][\w-]*(?: [a-z][\w-]*){1,3}`/i;
-const SCREEN = /\b(?:button|page|screen|form|modal|dialog|sidebar|navbar|tooltip|spinner|theme|dark mode|layout|icon|toast|dropdown|checkbox|widget|dashboard|banner|animation|ui|ux)\b/i;
-const SERVICE = /\b(?:endpoint|rest|graphql|webhook|http|api|route|status codes?)\b|\b(?:GET|POST|PUT|PATCH|DELETE) \//i;
+/** Words that can only be about a command-line tool. */
+const COMMAND = /\b(?:subcommands?|cli|command[- ]line|stdout|stderr|exit (?:codes?|status(?:es)?))\b|`[a-z][\w-]*(?: [\w-]+){1,3}` (?:command|prints|exits)\b|(?:^|[\s`(])--[a-z][\w-]+[`)]* (?:flag|option|switch|argument)\b|\b(?:flag|option|switch|argument) `?--[a-z]/i;
+/** `--json`. In a web project it can be a CSS variable. */
+const OPTION = /(?:^|[\s`(])--[a-z][\w-]+/i;
+/** Also said of voice commands, Command+K, "flag this order", or any words in backticks: the project decides. */
+const MAYBE_COMMAND = /(?<!\b(?:voice|slash|chat|bot|menu|keyboard|editor|sql) )\bcommands?\b(?!\s*(?:\+|-\w\b|palette|pattern|bus|handler|queue|key))|\bterminal\b|\b(?:an?|the|this|that|new|optional|extra|boolean|no|with)(?: (?!feature|red|country|national)[\w`-]+)? flags?\b|`[a-z][\w-]*(?: [a-z][\w-]*){1,3}`/i;
 
-const SCREEN_FILE = /\.(?:tsx|jsx|vue|svelte|astro|html|css|scss|swift|dart|storyboard|xib)$/i;
+const SERVICE = /\b(?:endpoints?|graphql|webhooks?|status codes?|rest(?:ful)? (?:api|interface|service))\b/i;
+const SERVICE_EXACT = /\bREST(?:ful)?\b|\b(?:GET|POST|PUT|PATCH|DELETE)\s+`?\//;
+const MAYBE_SERVICE = /\b(?:http|(?<!public )api|routes?)\b/i;
+const SCREEN = /\b(?:buttons?|pages?(?! (?:of|size|numbers?|per|breaks?|counts?|ranges?|faults?)\b)|screens?|forms?(?! (?:of|data|feeds?|factors?|letters?)\b)|modals?|dialogs?|sidebar|navbar|tooltips?|spinners?|themes?|dark mode|layouts?|icons?|toasts?|dropdowns?|checkbox(?:es)?|widgets?|dashboards?|banners?|animations?|ui|ux)\b/i;
+
+const SCREEN_FILE = /\.(?:tsx|jsx|vue|svelte|astro|html|css|scss|swift|dart|storyboard|xib)$|(?:Activity|Fragment|Screen|Dialog|Composable)\.(?:kt|java)$|(?:^|\/)res\/(?:layout|menu|navigation)[\w-]*\/[^/]+\.xml$/;
 const COMMAND_CODE = /\bprocess\.argv\b|\bsys\.argv\b|\bargparse\b|\b(?:import|from) (?:click|typer)\b|["'](?:commander|yargs|cac)["']|\bclap::|spf13\/cobra|\bflag\.Parse\(/;
 const SERVICE_CODE = /@(?:app|router|api|bp|blueprint)\.(?:get|post|put|patch|delete|route)\b|\bAPIRouter\b|@(?:RestController|Controller|GetMapping|PostMapping)\b|\b(?:app|router|server|fastify)\.(?:get|post|put|patch|delete)\(\s*["'`]\/|\bNextRequest\b|\burlpatterns\b/;
 
+const UI_PACKAGE = /^(?:react|react-dom|react-native|vue|svelte|next|nuxt|expo|astro|solid-js|preact|@angular\/core)$/;
+const SERVICE_PACKAGE = /^(?:express|fastify|koa|hono|@nestjs\/core|@hapi\/hapi)$/;
+
 async function text(file: string): Promise<string> { return readFile(file, "utf8").catch(() => ""); }
 
-/** The manifest closest to `file`, looking up to the project folder (which may hold several projects). */
-async function nearestManifest(root: string, file: string): Promise<{ npm?: { bin?: unknown; dependencies?: object; devDependencies?: object }; python?: string } | undefined> {
+/** What the manifest closest to `file` says the project is, looking up to the project folder (which may hold several projects). */
+async function projectKind(root: string, file: string): Promise<{ command: boolean; screen: boolean; service: boolean }> {
+  const none = { command: false, screen: false, service: false };
   for (let directory = path.posix.dirname(file); ; directory = path.posix.dirname(directory)) {
-    const npm = await text(path.join(root, directory, "package.json"));
-    if (npm) { try { return { npm: JSON.parse(npm) }; } catch { return undefined; } }
-    const python = await text(path.join(root, directory, "pyproject.toml")) || await text(path.join(root, directory, "requirements.txt"));
-    if (python) return { python };
-    if (directory === "." || directory === "/" || directory === "") return undefined;
+    const read = (name: string) => text(path.join(root, directory, name));
+    const npm = await read("package.json");
+    if (npm) {
+      try {
+        const { bin, dependencies, devDependencies } = JSON.parse(npm) as { bin?: unknown; dependencies?: object; devDependencies?: object };
+        const names = Object.keys({ ...dependencies, ...devDependencies });
+        return { command: !!bin, screen: names.some(name => UI_PACKAGE.test(name)), service: names.some(name => SERVICE_PACKAGE.test(name)) };
+      } catch { return none; }
+    }
+    const python = await read("pyproject.toml") || await read("requirements.txt");
+    if (python) return {
+      command: /^\s*\[(?:project\.scripts|tool\.poetry\.scripts)\]/m.test(python) || /^\s*["']?(?:click|typer)\b/im.test(python),
+      screen: false, service: /\b(?:fastapi|flask|django|starlette|aiohttp|sanic)\b/i.test(python),
+    };
+    const gradle = await read("build.gradle.kts") || await read("build.gradle");
+    // The top build file of an Android project only names the plugin; its app module is a screen too.
+    if (/\bcom\.android\.|\bandroid[.-](?:application|library)\b|^\s*android\s*\{/m.test(gradle)) return { ...none, screen: true };
+    if (directory === "." || directory === "/" || directory === "") return none;
   }
 }
-
-const UI_PACKAGE = /^(?:react|react-dom|react-native|vue|svelte|next|nuxt|expo|astro|solid-js|preact|@angular\/core)$/;
-const packages = (npm: { dependencies?: object; devDependencies?: object }) => Object.keys({ ...npm.dependencies, ...npm.devDependencies });
 
 /** The request's own words decide; then the files it is about; then their project. */
 export async function requestSurface(root: string, request: string, files: string[] = []): Promise<Surface> {
   if (COMMAND.test(request)) return "command";
-  const near = files.filter(file => !/(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\.|(?:^|\/)test_/.test(file)).slice(0, 5);
-  const manifest = await nearestManifest(root, near[0] ?? "package.json");
+  const near = files.filter(file => !/(?:^|\/)(?:tests?|__tests__|androidTest)\/|\.(?:test|spec)\.|(?:^|\/)test_/.test(file)).slice(0, 5);
+  const project = await projectKind(root, near[0] ?? "package.json");
+  const code = await Promise.all(near.map(file => text(path.join(root, file))));
+  const isScreen = (index: number) => index < near.length && (SCREEN_FILE.test(near[index]) || /@Composable\b/.test(code[index]));
+  const screens = project.screen || near.some((_, index) => isScreen(index));
+  const service = project.service || code.some(source => SERVICE_CODE.test(source));
   // "Page" and "form" are also words in a command-line tool that has no screens.
-  const commandOnly = !!manifest?.npm?.bin && !packages(manifest.npm).some(name => UI_PACKAGE.test(name)) && !near.some(file => SCREEN_FILE.test(file));
-  if (SCREEN.test(request) && !commandOnly) return "screen";
-  if (SERVICE.test(request)) return "service";
-  if (near.length && SCREEN_FILE.test(near[0])) return "screen";
-  const code = (await Promise.all(near.map(file => text(path.join(root, file))))).join("\n");
-  if (SERVICE_CODE.test(code)) return "service";
-  if (COMMAND_CODE.test(code)) return "command";
-  if (manifest?.npm) {
-    if (manifest.npm.bin) return "command";
-    const names = packages(manifest.npm);
-    if (names.some(name => UI_PACKAGE.test(name))) return "screen";
-    if (names.some(name => /^(?:express|fastify|koa|hono|@nestjs\/core|@hapi\/hapi)$/.test(name))) return "service";
-  } else if (manifest?.python) {
-    if (/^\s*\[(?:project\.scripts|tool\.poetry\.scripts)\]/m.test(manifest.python)) return "command";
-    if (/\b(?:fastapi|flask|django|starlette|aiohttp|sanic)\b/i.test(manifest.python)) return "service";
-  }
-  return "library";
+  const commandOnly = !screens && !service && (project.command || code.some(source => COMMAND_CODE.test(source)));
+
+  if (OPTION.test(request) && !screens) return "command";
+  // "An endpoint for the dashboard", "a page that lists webhooks": what is named first is asked for.
+  const named = [SERVICE, SERVICE_EXACT].map(pattern => request.search(pattern)).filter(index => index >= 0), shown = commandOnly ? -1 : request.search(SCREEN);
+  if (named.length && (shown < 0 || Math.min(...named) < shown)) return "service";
+  if (shown >= 0) return "screen";
+  if (commandOnly) return "command";
+  if (isScreen(0)) return "screen";
+  if (MAYBE_COMMAND.test(request) && (project.command || !screens && !service)) return "command";
+  if (MAYBE_SERVICE.test(request) || code.some(source => SERVICE_CODE.test(source))) return "service";
+  if (code.some(source => COMMAND_CODE.test(source)) || project.command) return "command";
+  return project.screen ? "screen" : project.service ? "service" : "library";
 }

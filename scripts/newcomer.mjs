@@ -19,7 +19,10 @@ import { fileURLToPath } from "node:url";
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "graphward-newcomer-")));
 const windows = process.platform === "win32";
-const npmCache = spawnSync("npm", ["config", "get", "cache"], { encoding: "utf8", shell: windows }).stdout.trim();
+// npm is a script: started through Node itself, no shell reads the arguments, and a path may hold spaces.
+const npmScript = [process.env.npm_execpath, path.join(path.dirname(process.execPath), "node_modules/npm/bin/npm-cli.js"), path.join(path.dirname(process.execPath), "../lib/node_modules/npm/bin/npm-cli.js")]
+  .find(file => file && /npm-cli\.js$/.test(file) && existsSync(file));
+const npm = (args, options) => npmScript ? spawnSync(process.execPath, [npmScript, ...args], { encoding: "utf8", ...options }) : spawnSync("npm", args, { encoding: "utf8", ...options });
 
 const checks = [];
 const check = (name, passed, detail = "") => { checks.push(passed); console.log(`${passed ? "ok  " : "FAIL"} ${name}${passed || !detail ? "" : `\n     ${String(detail).trim().slice(0, 1500).replace(/\n/g, "\n     ")}`}`); };
@@ -27,8 +30,10 @@ const check = (name, passed, detail = "") => { checks.push(passed); console.log(
 function machine(name) {
   const home = path.join(base, name, "home"), app = path.join(base, name, "app");
   for (const directory of [home, app]) mkdirSync(directory, { recursive: true });
-  const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "n", GIT_AUTHOR_EMAIL: "n@example.invalid", GIT_COMMITTER_NAME: "n", GIT_COMMITTER_EMAIL: "n@example.invalid" };
-  for (const key of Object.keys(env)) if (/^(?:GRAPHWARD_|GW_|CLAUDE|NODE_TEST_CONTEXT|XDG_)/.test(key)) delete env[key];
+  // Nothing of the person running this counts: not their Git settings, and not the repository of a Git hook that started it.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:GRAPHWARD_|GW_|CLAUDE|NODE_TEST_CONTEXT|XDG_|GIT_)/i.test(key)));
+  writeFileSync(path.join(home, ".gitconfig"), "");
+  Object.assign(env, { HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"), GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "n", GIT_AUTHOR_EMAIL: "n@example.invalid", GIT_COMMITTER_NAME: "n", GIT_COMMITTER_EMAIL: "n@example.invalid" });
   const run = (command, args, cwd, options = {}) => spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 180_000, ...options });
   const cli = path.join(app, "node_modules", "graphward", "dist", "cli", "index.js");
   return {
@@ -69,9 +74,9 @@ function session(at, root, label) {
   const asked = at.hook(root, "UserPromptSubmit", { prompt: "Change price in src/price.js so it takes a currency as well" });
   check(`${label}: the first request gets a note about the right file`, /src\/price\.js/.test(asked.note), asked.raw);
   pause(30);
-  put(root, { "src/price.js": "export function price(amount, currency) {\n  return currency + amount * 2;\n}\n" });
-  const command = { tool_name: "Bash", tool_input: { command: "python3 change.py" } };
+  const command = { tool_name: "Bash", tool_use_id: `${label}-1`, tool_input: { command: "python3 change.py" } };
   check(`${label}: a shell command is let through`, !/deny/.test(at.hook(root, "PreToolUse", command).raw));
+  put(root, { "src/price.js": "export function price(amount, currency) {\n  return currency + amount * 2;\n}\n" });
   const edited = at.hook(root, "PostToolUse", { ...command, tool_response: { stdout: "", stderr: "" } });
   check(`${label}: a shell edit gets the caller note, without the comment`, /src\/Cart\.jsx:3 \(1 argument\)/.test(edited.note) && !/Cart\.jsx:2/.test(edited.note), edited.raw);
   const failed = at.hook(root, "Stop", {});
@@ -83,12 +88,13 @@ function session(at, root, label) {
 
 let failure;
 try {
-  const packed = spawnSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", base], { cwd: repository, encoding: "utf8", shell: windows });
-  const archive = path.join(base, readdirSync(base).find(file => file.endsWith(".tgz")) ?? `missing: ${packed.stderr}`);
+  const npmCache = npm(["config", "get", "cache"], { cwd: repository }).stdout?.trim();
+  const packed = npm(["pack", "--json", "--ignore-scripts", "--pack-destination", base], { cwd: repository });
+  const archive = path.join(base, readdirSync(base).find(file => file.endsWith(".tgz")) ?? `missing: ${packed.error ?? packed.stderr}`);
   const first = machine("first"), second = machine("second");
   writeFileSync(path.join(first.app, "package.json"), "{}");
-  const installed = first.run("npm", ["install", archive, "--omit=dev", "--prefer-offline", "--no-audit", "--no-fund", "--cache", npmCache], first.app, { shell: windows });
-  check("the package installs", installed.status === 0, installed.stderr);
+  const installed = npm(["install", archive, "--omit=dev", "--prefer-offline", "--no-audit", "--no-fund", ...(npmCache ? ["--cache", npmCache] : [])], { cwd: first.app, env: first.env, timeout: 180_000 });
+  check("the package installs", installed.status === 0, installed.error ?? installed.stderr);
   cpSync(first.app, second.app, { recursive: true });
 
   const original = path.join(base, "first", "web");
@@ -144,19 +150,23 @@ try {
   }
 } catch (error) { failure = error; }
 
-// The warm hook process outlives a session by 15 minutes and, on Windows, keeps its folder from being removed.
-for (const project of ["first/web", "second/web", "second/worktree", "second/python"]) {
+/** The command line of a process: from `ps`, or from /proc where a small container has no `ps`. */
+const commandLine = pid => spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout || (() => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { return ""; } })();
+
+// The warm hook process outlives a session by 15 minutes. Windows has none, and a process number from
+// the log could belong to any other program by now, so only one started from this folder is ended.
+if (!windows) for (const project of ["first/web", "second/web", "second/worktree", "second/python"]) {
   let log = "";
   try { log = readFileSync(path.join(base, project, ".graphward/.hooks-state/events.jsonl"), "utf8"); } catch { continue; }
   for (const pid of new Set([...log.matchAll(/"processId":(\d+)/g)].map(match => Number(match[1])))) {
-    if (!windows && !spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes(path.basename(base))) continue;
-    try { process.kill(pid); } catch { /* it was a one-off process */ }
+    if (!commandLine(pid).includes(path.basename(base))) continue;
+    try { process.kill(pid); } catch { /* it has ended */ }
   }
 }
 
 if (process.argv.includes("--keep")) console.log(`Kept: ${base}`);
 else { try { rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 }); } catch (error) { console.log(`Could not remove ${base}: ${error.message}`); } }
-if (failure) console.error(failure);
 const failed = checks.filter(passed => !passed).length;
-console.log(`${checks.length - failed} of ${checks.length} checks passed`);
+if (failure) console.error(failure);
+console.log(failure ? `Stopped early: ${checks.length - failed} of the ${checks.length} checks before the error passed, the rest did not run` : `${checks.length - failed} of ${checks.length} checks passed`);
 process.exit(failure || failed ? 1 : 0);

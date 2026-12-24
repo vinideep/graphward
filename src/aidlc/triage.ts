@@ -323,6 +323,27 @@ const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts 
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
 export const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
+/** "Great.", "Ok," — said about the work before; what follows is a message of its own. */
+const ACKNOWLEDGES = /^(?:(?:ok(?:ay)?|great|perfect|alright|nice|cool|awesome|excellent|good(?: job| work)?|sounds good|looks good|that works|it works|works|lgtm|thanks|thank you)\b[\s,.!;:–—-]*)+/i;
+/** "Yes, …" agrees to what was offered, unless a new sentence starts something else. */
+const AGREES = /^(?:yes|yeah|yep|yup|sure|agreed|please do|do it|go ahead|goahead)\b(?![\s,.!;:–—-]*(?:now|next|then|also|but|after that)\b)/i;
+const AGREES_AND = /^(?:yes|yeah|yep|yup|sure|agreed|please do|do it|go ahead|goahead)\b[\s,.!;:–—-]*/i;
+const POINTS_BACK = /\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:discussed|suggested|mentioned) (?:above|earlier|before)|(?:do|make|apply|implement|add|fix|finish|start|complete|continue|include|address|handle|build|with|on) (?:all (?:of )?)?(?:those|these) (?:things|changes|steps|fixes|items))\b/i;
+
+const TURNS_TO = /^(?:(?:and|but|first|now|next|then|also|so|after that)\b[\s,:]*)+/i;
+
+/**
+ * The new feature a message in the middle of a conversation asks for, without its "Great." in front;
+ * undefined for anything else. While questions are open ("Ok, one page is enough"), only a message
+ * that says it turns to something else counts.
+ */
+export function newFeatureIn(message: string, options: TriageOptions = {}, whileAsking = false): string | undefined {
+  const text = message.trim().replace(ACKNOWLEDGES, "");
+  if (AGREES.test(text) || POINTS_BACK.test(text)) return undefined;
+  const rest = text.replace(AGREES_AND, ""), request = rest.replace(TURNS_TO, "");
+  if (whileAsking && request === rest) return undefined;
+  return request && triageRequest(request, [], options).lane === "spec" ? request : undefined;
+}
 const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i;
 
 export interface TriageOptions {

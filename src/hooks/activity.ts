@@ -15,78 +15,124 @@ export const EVENT_LOG_MAX_BYTES = 1024 * 1024;
 export interface HookFacts {
   /** The message came from the host ("background task finished"), not from the user. */
   automatic?: true;
-  /** Source files this tool call edited. */
-  edited?: number;
+  /** Source files this tool call edited, as short hashes of their paths. */
+  edited?: string[];
+  /** It did so through a shell command. */
+  shell?: true;
   /** The result listed callers that no longer fit. */
   callers?: true;
   /** Why an edit was sent back. */
   held?: "approval" | "questions" | "other";
   /** How the end of a turn with changed source came out. */
-  tests?: "pass" | "partial" | "fail" | "not-run";
+  tests?: "pass" | "partial" | "fail" | "timed-out" | "not-run";
   /** Which bytes `tests` is about, so stopping twice on them counts once. */
   on?: string;
-  /** Why the tests did not run. */
-  why?: string;
+  /** Why the tests did not run or say less than a pass. A fixed word: messages hold code and file names. */
+  why?: keyof typeof REASONS;
+  /** Not a message of the user's, or one already counted: Antigravity's hook runs before every model call. */
+  repeat?: true;
+  /** The user's request was read with this tool call, on a host without a prompt event. */
+  request?: true;
+  /** The note for a request came with this tool call. */
+  note?: true;
+  /** Class and code of the error, never its message. */
   error?: string;
 }
 
-interface HookEventLine extends HookFacts { recordedAt: string; host: string; sessionId?: string; event: string; tool?: string; decision: string; processId?: number; parentProcessId?: number }
+const REASONS = {
+  "no-tests": "no test reaches the changed files",
+  "config-changed": "a changed build or test configuration file can affect every test",
+  "no-command": "GraphWard knows no command that runs single test files here (`affectedTestCommand` under `hooks`)",
+  "timed-out": "they did not finish in the time allowed (`stopVerifyTimeoutMs` under `hooks`)",
+  "runner-missing": "the test program is not installed, or not on the PATH the agent was started with",
+  "lint-failed": "the tests passed and a lint of the whole project failed",
+  "files-changed": "files changed while the tests ran",
+  "not-started": "GraphWard could not start them",
+};
 
-/** One line per hook call; the current log plus one rotated generation is kept. */
-export async function recordEvent(root: string, line: Omit<HookEventLine, "recordedAt">): Promise<void> {
+/** Lines of another format are not counted: 1.7 wrote no edits or tests, which would read as "none". */
+const FORMAT = 2;
+interface HookEventLine extends HookFacts { v?: number; recordedAt: string; host: string; sessionId?: string; event: string; tool?: string; decision: string; processId?: number; parentProcessId?: number }
+
+const writes = new Map<string, Promise<void>>();
+/** One line per hook call; the current log plus one rotated generation is kept. Calls in this process take turns. */
+export async function recordEvent(root: string, line: Omit<HookEventLine, "recordedAt" | "v">): Promise<void> {
   const directory = path.join(root, STATE), file = path.join(directory, LOG);
-  await mkdir(directory, { recursive: true });
-  try { if ((await stat(file)).size > EVENT_LOG_MAX_BYTES) await rename(file, `${file}.1`); } catch { /* absent or raced */ }
-  await appendFile(file, JSON.stringify({ recordedAt: new Date().toISOString(), ...line }) + "\n");
+  const text = JSON.stringify({ v: FORMAT, recordedAt: new Date().toISOString(), ...line }) + "\n";
+  const turn = (writes.get(file) ?? Promise.resolve()).then(async () => {
+    await mkdir(directory, { recursive: true });
+    try {
+      const full = await stat(file);
+      if (full.size > EVENT_LOG_MAX_BYTES) {
+        // Another process may have moved it meanwhile; moving the new, short log too would drop the old one.
+        const now = await stat(file);
+        if (now.ino === full.ino && now.size >= full.size) await rename(file, `${file}.1`);
+      }
+    } catch { /* absent or raced */ }
+    await appendFile(file, text);
+  });
+  const settled = turn.catch(() => {});
+  writes.set(file, settled);
+  try { await turn; } finally { if (writes.get(file) === settled) writes.delete(file); }
 }
 
 export interface Activity {
   /** First event counted (ISO): the log is bounded, so it can be later than the start of the window. */
   since: string;
   requests: { total: number; withNote: number; automatic: number };
+  /** Different files, not edits. */
   edits: { files: number; throughShell: number };
   callerNotes: number;
   heldBack: { total: number; approval: number; questions: number };
-  tests: { passed: number; partly: number; failed: number; notRun: number; lastReason?: string };
+  /** Once per state of the changed files. */
+  tests: { passed: number; partly: number; failed: number; timedOut: number; notRun: number; lastReason?: string };
   errors: { total: number; last?: string };
 }
 
 export async function readActivity(root: string, days = 7, now = Date.now()): Promise<Activity | undefined> {
   const read = (name: string) => readFile(path.join(root, STATE, name), "utf8").catch(() => "");
   const from = now - days * 86_400_000;
-  const result: Activity = { since: "", requests: { total: 0, withNote: 0, automatic: 0 }, edits: { files: 0, throughShell: 0 }, callerNotes: 0, heldBack: { total: 0, approval: 0, questions: 0 }, tests: { passed: 0, partly: 0, failed: 0, notRun: 0 }, errors: { total: 0 } };
-  const ends = new Map<string, HookEventLine>();
+  const result: Activity = { since: "", requests: { total: 0, withNote: 0, automatic: 0 }, edits: { files: 0, throughShell: 0 }, callerNotes: 0, heldBack: { total: 0, approval: 0, questions: 0 }, tests: { passed: 0, partly: 0, failed: 0, timedOut: 0, notRun: 0 }, errors: { total: 0 } };
+  const ends = new Map<string, HookEventLine>(), ran = new Set<string | undefined>(), files = new Set<string>(), shellFiles = new Set<string>();
   for (const text of (await read(`${LOG}.1`) + await read(LOG)).split("\n")) {
     if (!text.startsWith("{")) continue;
     let line: HookEventLine;
     try { line = JSON.parse(text); } catch { continue; }
-    if (!(Date.parse(line.recordedAt) >= from)) continue;
+    if (line.v !== FORMAT || !(Date.parse(line.recordedAt) >= from)) continue;
     result.since ||= line.recordedAt;
-    if (line.decision === "error") { result.errors.total++; result.errors.last = line.error; }
-    if (line.event === "user-prompt-submit") {
-      if (line.automatic) result.requests.automatic++;
-      else { result.requests.total++; if (line.decision === "context") result.requests.withNote++; }
-    } else if (line.event === "pre-tool-use" && line.decision === "deny") {
+    if (line.decision === "error") { result.errors.total++; result.errors.last = `${line.error ?? "Error"} in ${line.event}`; }
+    if (line.automatic) result.requests.automatic++;
+    else if (line.request || line.event === "user-prompt-submit" && !line.repeat) result.requests.total++;
+    if (line.note || line.event === "user-prompt-submit" && line.decision === "context") result.requests.withNote++;
+    if (line.event === "pre-tool-use" && line.held) {
       result.heldBack.total++;
       if (line.held === "approval") result.heldBack.approval++;
       if (line.held === "questions") result.heldBack.questions++;
     } else if (line.event === "post-tool-use") {
-      result.edits.files += line.edited ?? 0;
-      if (line.tool === "Bash") result.edits.throughShell += line.edited ?? 0;
+      for (const file of line.edited ?? []) { files.add(file); if (line.shell) shellFiles.add(file); }
       if (line.callers) result.callerNotes++;
-    } else if (line.event === "stop" && line.tests) ends.set(`${line.sessionId}\0${line.on}\0${line.tests}`, line);
+    } else if (line.event === "stop" && line.tests) {
+      const key = `${line.on}\0${line.tests}`;
+      ends.delete(key); // the latest line is the last entry
+      ends.set(key, line);
+      if (line.tests !== "not-run" && line.tests !== "timed-out") ran.add(line.on);
+    }
   }
-  for (const { tests, why } of ends.values()) {
+  result.edits = { files: files.size, throughShell: shellFiles.size };
+  for (const { tests, why, on } of ends.values()) {
     if (tests === "pass") result.tests.passed++;
     else if (tests === "partial") result.tests.partly++;
     else if (tests === "fail") result.tests.failed++;
-    else { result.tests.notRun++; result.tests.lastReason = why ?? result.tests.lastReason; }
+    else if (!ran.has(on)) { // a later run on the same files settled it
+      if (tests === "timed-out") result.tests.timedOut++; else result.tests.notRun++;
+      if (why && why in REASONS) result.tests.lastReason = REASONS[why];
+    }
   }
   return result.since ? result : undefined;
 }
 
 /** The six numbers of `graphward status`, with what to do about the ones that look wrong. */
-export function activityLines(activity: Activity): string[] {
+export function activityLines(activity: Activity, gateOn = false): string[] {
   const { requests, edits, heldBack, tests, errors } = activity;
   const more = (parts: Array<string | false>) => { const kept = parts.filter(Boolean); return kept.length ? ` (${kept.join(", ")})` : ""; };
   const lines = [
@@ -95,11 +141,11 @@ export function activityLines(activity: Activity): string[] {
     `    Source files edited: ${edits.files}${more([edits.throughShell > 0 && `${edits.throughShell} through the shell`])}`,
     `    Notes about callers left behind: ${activity.callerNotes}`,
     `    Edits held back: ${heldBack.total}${more([heldBack.questions > 0 && `${heldBack.questions} until the user was asked`, heldBack.approval > 0 && `${heldBack.approval} by the approval gate`])}`,
-    `    End-of-turn tests: ${tests.passed} passed, ${tests.partly} passed for part of the change, ${tests.failed} failed and sent back, ${tests.notRun} not run`,
+    `    End-of-turn tests: ${tests.passed} passed, ${tests.partly} passed for part of the change, ${tests.failed} failed and sent back, ${tests.timedOut} ran out of time, ${tests.notRun} not run`,
     `    Hook errors: ${errors.total}`,
   ];
-  if (heldBack.approval) lines.push("• The approval gate is on in this project. Set `taskGate` to \"off\" under `hooks` in .graphward/gw.config.json to turn it off.");
-  if (tests.notRun > tests.passed + tests.partly + tests.failed) lines.push(`• Tests mostly did not run at the end of a turn.${tests.lastReason ? ` Latest reason: ${tests.lastReason}` : ""}`);
+  if (heldBack.approval && gateOn) lines.push("• The approval gate is on in this project. Set `taskGate` to \"off\" under `hooks` in .graphward/gw.config.json to turn it off.");
+  if (tests.notRun + tests.timedOut > tests.passed + tests.partly + tests.failed) lines.push(`• Tests mostly gave no result at the end of a turn.${tests.lastReason ? ` Latest reason: ${tests.lastReason}.` : ""}`);
   if (errors.total) lines.push(`• Latest hook error: ${errors.last ?? "unknown"}`);
   return lines;
 }

@@ -216,13 +216,13 @@ test('graphward status shows what the hooks did lately, as counts', async t => {
   for (let i = 0; i < 3; i++) assert.deepEqual(await hook('stop', root, {}), {}, 'stopping again on the same files counts once');
   const activity = await readActivity(root);
   assert.deepEqual(activity.requests, { total: 1, withNote: 1, automatic: 1 });
-  assert.deepEqual(activity.edits, { files: 2, throughShell: 1 });
+  assert.deepEqual(activity.edits, { files: 1, throughShell: 1 }, 'one file, edited twice');
   assert.equal(activity.callerNotes, 1);
-  assert.deepEqual(activity.tests, { passed: 1, partly: 0, failed: 1, notRun: 0 });
+  assert.deepEqual(activity.tests, { passed: 1, partly: 0, failed: 1, timedOut: 0, notRun: 0 });
   assert.equal(activity.errors.total, 0);
   const text = activityLines(activity).join('\n');
-  assert.match(text, /Source files edited: 2 \(1 through the shell\)/);
-  assert.match(text, /End-of-turn tests: 1 passed, 0 passed for part of the change, 1 failed and sent back, 0 not run/);
+  assert.match(text, /Source files edited: 1 \(1 through the shell\)/);
+  assert.match(text, /End-of-turn tests: 1 passed, 0 passed for part of the change, 1 failed and sent back, 0 ran out of time, 0 not run/);
   // The log holds no prompt and no code.
   const log = await readFile(path.join(root, '.graphward/.hooks-state/events.jsonl'), 'utf8');
   assert.doesNotMatch(log, /currency|amount|fix\.py|src\/price/);
@@ -230,11 +230,3 @@ test('graphward status shows what the hooks did lately, as counts', async t => {
   assert.equal(await readActivity(root, 7, Date.now() + 8 * 86_400_000), undefined);
 });
 
-test('status says what to do when tests never run or the approval gate is on', async () => {
-  const { activityLines } = await import('../dist/hooks/activity.js');
-  const text = activityLines({ since: '2026-12-20T00:00:00Z', requests: { total: 3, withNote: 1, automatic: 0 }, edits: { files: 4, throughShell: 0 }, callerNotes: 0, heldBack: { total: 5, approval: 4, questions: 1 }, tests: { passed: 0, partly: 0, failed: 0, notRun: 3, lastReason: 'pytest is not installed.' }, errors: { total: 1, last: 'TypeError: x' } }).join('\n');
-  assert.match(text, /held back: 5 \(1 until the user was asked, 4 by the approval gate\)/);
-  assert.match(text, /Set `taskGate` to "off"/);
-  assert.match(text, /mostly did not run at the end of a turn\. Latest reason: pytest is not installed\./);
-  assert.match(text, /Latest hook error: TypeError: x/);
-});

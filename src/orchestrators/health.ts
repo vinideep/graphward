@@ -197,7 +197,7 @@ export async function runHealth(root: string): Promise<HealthResult> {
   const { readActivity, activityLines } = await import("../hooks/activity.js");
   const activity = await readActivity(root).catch(() => undefined);
   json.activity = activity ?? null;
-  if (activity) lines.push(...activityLines(activity));
+  if (activity) lines.push(...activityLines(activity, await (await import("../aidlc/task-contract.js")).taskGateMode(root).catch(() => "off") !== "off"));
 
   lines.push("");
   lines.push(ok ? "Overall: ✓ healthy" : "Overall: ✗ needs attention");
