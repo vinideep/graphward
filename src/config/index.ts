@@ -76,14 +76,15 @@ function strings(value: unknown): string[] | undefined {
 }
 
 /**
- * True for a project whose approval gate was written by GraphWard's own installer (before schema 3)
- * and not chosen since. Such a config keeps its old schema version through every other write, so the
+ * True for a project whose approval gate was written by GraphWard's own installer: 1.3.6 to 1.4.3
+ * wrote "auto-low-risk", before schema 3. "confirm" and "auto" were only ever set by hand, and stay.
+ * Such a config keeps its old schema version through every other write, so the
  * next `graphward update` still sees it.
  */
 function hasRetiredGate(raw: Record<string, unknown>): boolean {
   if (typeof raw.schemaVersion === "number" && raw.schemaVersion >= 3) return false;
   const gate = raw.hooks && typeof raw.hooks === "object" && !Array.isArray(raw.hooks) ? (raw.hooks as Record<string, unknown>).taskGate : undefined;
-  return gate === "auto-low-risk" || gate === "confirm";
+  return gate === "auto-low-risk";
 }
 
 /** What the user reads when `migrateGwConfig` switched the old gate off. */

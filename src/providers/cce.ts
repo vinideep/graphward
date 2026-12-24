@@ -7,7 +7,7 @@ import path from "node:path";
 import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { hostEnv } from "../process/host-env.js";
-import { backgroundCwd } from "../process/background.js";
+import { backgroundCwd, backgroundEnv } from "../process/background.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
 import { defaultProviderHome, providerStatus } from "./manager.js";
 import { computeProviderSourceSnapshot, PROVIDER_DIR, pruneProviderWorkspace, syncProviderWorkspace, toCanonicalPath } from "./workspace.js";
@@ -81,6 +81,11 @@ export interface CceIndexResult {
   workspaceHash?: string;
   manifestPath?: string;
   message: string;
+  /** Why the index was not built, for the user; `retry` is false when trying again cannot help. */
+  reason?: string;
+  retry?: boolean;
+  /** Another process is building it. */
+  background?: boolean;
 }
 
 export interface RetrievedCodeChunk {
@@ -137,7 +142,12 @@ async function sourceHashes(manifestPath: string): Promise<Record<string, string
  * intentionally never run in the user's repository because upstream may add
  * hooks, MCP configuration, or agent instructions.
  */
-/** Whether a finished download of the embedding model is in the cache (an interrupted one has no snapshot model file). */
+/** Everything the embedder opens besides the model itself; an interrupted download can miss any of them. */
+const MODEL_FILES = ["config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"];
+/** Output of an index that failed because the model could not be fetched. */
+const NETWORK_ERROR = /ConnectionError|ConnectTimeout|ReadTimeout|LocalEntryNotFound|ProxyError|SSLError|CERTIFICATE_VERIFY|Max retries exceeded|getaddrinfo|Name or service not known|nodename nor servname|Temporary failure in name resolution|Network is unreachable|offline mode|Cannot reach|HfHubHTTPError/i;
+
+/** Whether a finished download of the embedding model is in the cache. */
 async function embeddingModelReady(modelCache: string): Promise<boolean> {
   try {
     for (const model of await readdir(modelCache)) {
@@ -145,8 +155,9 @@ async function embeddingModelReady(modelCache: string): Promise<boolean> {
       const snapshots = path.join(modelCache, model, "snapshots");
       for (const revision of await readdir(snapshots).catch(() => [] as string[])) {
         const files = await readdir(path.join(snapshots, revision)).catch(() => [] as string[]);
-        // existsSync follows the link: a snapshot entry whose blob is missing is not a model.
-        if (files.some(file => file.endsWith(".onnx") && existsSync(path.join(snapshots, revision, file)))) return true;
+        // existsSync follows the link: a snapshot entry whose blob is missing is not there.
+        const present = (file: string) => existsSync(path.join(snapshots, revision, file));
+        if (files.some(file => file.endsWith(".onnx") && present(file)) && MODEL_FILES.every(present)) return true;
       }
     }
   } catch { /* no cache yet */ }
@@ -163,6 +174,9 @@ export async function runCceIndex(
     return { ok: false, degraded: true, status, message: `${status.message} GraphWard native scoped retrieval remains active.` };
   }
   const canonicalRoot = toCanonicalPath(root);
+  // Two indexers share one workspace, and the first to finish empties it under the other.
+  const job = await activeCceBackgroundJob(canonicalRoot);
+  if (job && job.pid !== process.pid) return { ok: false, degraded: false, background: true, status, message: `CCE index is being built in the background (pid ${job.pid}); native scoped retrieval is active until it completes.` };
   if (!options.force) {
     // Re-indexing an unchanged source universe cost ~4 s per sync for an identical index.
     const { cceState } = await import("./project-status.js");
@@ -192,7 +206,7 @@ export async function runCceIndex(
   ].join("\n"));
   const modelReady = await embeddingModelReady(modelCache);
   const offline = (await loadGwConfig(root)).providers.offline;
-  if (!modelReady && offline) return { ok: false, degraded: true, status, message: "The search model (about 65 MB) is not on this machine and providers.offline is on, so it was not downloaded; GraphWard native scoped retrieval remains active." };
+  if (!modelReady && offline) return { ok: false, degraded: true, status, retry: false, reason: "The search model (about 65 MB) is not on this machine, and providers.offline is on, so it was not downloaded. To get it, set providers.offline to false in .graphward/gw.config.json and run graphward update once.", message: "The search model is not on this machine and providers.offline is on; GraphWard native scoped retrieval remains active." };
   if (!modelReady) options.onProgress?.("Code Context Engine: downloading the search model (about 65 MB, one time)...");
   const cceEnv = {
     ...hostEnv(),
@@ -252,11 +266,14 @@ export async function runCceIndex(
     // `**/*.ts` tsconfig. The manifest stays, so the next sync recopies only what it needs.
     await pruneProviderWorkspace(workspace.path).catch(() => undefined);
   }
-  if (index.exitCode !== 0 && !modelReady && !(await embeddingModelReady(modelCache))) {
-    return { ok: false, degraded: true, status: { ...status, health: "error" }, workspaceHash: workspace.workspaceHash, message: "The search model (about 65 MB) could not be downloaded from huggingface.co, so check the network or proxy; GraphWard native scoped retrieval remains active." };
-  }
   if (index.exitCode !== 0) {
-    return { ok: false, degraded: true, status: { ...status, health: "error", message: `CCE indexing failed: ${(index.stderr || index.error || "unknown error").trim().slice(-1000)}` }, workspaceHash: workspace.workspaceHash, message: "CCE index was not refreshed; GraphWard native scoped retrieval remains active." };
+    const output = (index.stderr || index.error || "unknown error").trim();
+    const last = (output.split("\n").map(line => line.trim()).filter(Boolean).pop() ?? "unknown error").slice(0, 200);
+    const noModel = !modelReady && !(await embeddingModelReady(modelCache));
+    const reason = noModel && NETWORK_ERROR.test(output) ? "The search model (about 65 MB) could not be downloaded from huggingface.co; check the network or proxy."
+      : noModel && /embedding model|load model/i.test(output) ? `The search model (about 65 MB, from huggingface.co) could not be loaded; it may not have been downloaded. ${last}`
+      : `Indexing failed: ${last}`;
+    return { ok: false, degraded: true, reason, status: { ...status, health: "error", message: `CCE indexing failed: ${(index.stderr || index.error || "unknown error").trim().slice(-1000)}` }, workspaceHash: workspace.workspaceHash, message: "CCE index was not refreshed; GraphWard native scoped retrieval remains active." };
   }
   if ((await computeProviderSourceSnapshot(root)).workspaceHash !== workspace.workspaceHash) {
     return { ok: false, degraded: true, status: { ...status, health: "error" }, message: "Source changed during CCE indexing; no current receipt was activated." };
@@ -316,7 +333,7 @@ export async function startBackgroundCceIndex(root: string, invocation: { comman
   const logPath = path.join(canonicalRoot, CCE_BACKGROUND_LOG);
   const fd = openSync(logPath, "w");
   try {
-    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: ["ignore", fd, fd], env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "providers", "index", "cce", canonicalRoot], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: ["ignore", fd, fd], env: backgroundEnv(canonicalRoot, { GRAPHWARD_BACKGROUND_INDEX: "1" }) });
     if (!child.pid) return { started: false, message: "CCE background indexing could not be started; native scoped retrieval remains active." };
     const job: CceBackgroundJob = { pid: child.pid, startedAt: new Date().toISOString(), logPath: CCE_BACKGROUND_LOG };
     await writeAtomic(path.join(canonicalRoot, CCE_BACKGROUND_PATH), job);

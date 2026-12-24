@@ -1083,7 +1083,7 @@ export async function main(): Promise<void> {
       });
     } finally {
       // Started by the hook fast path: clear its marker so the next deferral can start a new job.
-      if (process.env.GRAPHWARD_BACKGROUND_INDEX === "1") await (await import("node:fs/promises")).rm(path.join(options.root, ".graphward/.graph-rebuild.json"), { force: true });
+      if (process.env.GRAPHWARD_BACKGROUND_INDEX === "1") await (await import("node:fs/promises")).rm(path.join(options.root, ".graphward/.hooks-state/graph-rebuild.json"), { force: true });
     }
     output.write(`Graph built: ${result.graphPath}\n`);
     output.write(`  ${result.nodeCount} nodes, ${result.edgeCount} edges (${result.fileCount} source files scanned)\n`);

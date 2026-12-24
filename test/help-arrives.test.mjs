@@ -16,12 +16,14 @@ import { typedPrompt } from '../dist/hooks/machine-messages.js';
 import { GW_CONFIG_SCHEMA_VERSION, defaultGwConfig, loadGwConfig, migrateGwConfig, setProviderExpertMode } from '../dist/config/index.js';
 import { buildGraph } from '../dist/graph/index.js';
 import { syncEngineeringKnowledge } from '../dist/orchestrators/change.js';
-import { backgroundCwd } from '../dist/process/background.js';
+import { backgroundCwd, backgroundEnv } from '../dist/process/background.js';
 import { withHostEnv } from '../dist/process/host-env.js';
 import { runCceIndex } from '../dist/providers/cce.js';
 import { readUserWords } from '../dist/spec/answers.js';
 import { detectCheckCommands, missingRunner, runVerification } from '../dist/verify/index.js';
 import { commandCovers } from '../dist/verify/observed-run.js';
+import { narrowableCommand } from '../dist/verify/test-commands.js';
+import { GRAPH_REBUILD_MARKER, startBackgroundGraphBuild } from '../dist/context/preparation.js';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli', 'index.js');
 const posix = { skip: process.platform === 'win32' ? 'POSIX check commands' : false };
@@ -53,20 +55,20 @@ test('a hook that cannot start never blocks the agent', () => {
 
 test('update switches off the gate an old installer wrote, once', async t => {
   const root = await project(t, { 'src/a.ts': 'export const a = 1;\n' });
-  for (const gate of ['auto-low-risk', 'confirm']) {
-    await save(root, { schemaVersion: 2, custom: 'kept', hooks: { taskGate: gate, stopVerify: 'auto' } });
-    const migration = await migrateGwConfig(root);
-    assert.equal(migration.gateRemoved, true);
-    const config = await saved(root);
-    assert.deepEqual([config.schemaVersion, config.hooks.taskGate, config.hooks.stopVerify, config.custom], [GW_CONFIG_SCHEMA_VERSION, 'off', 'auto', 'kept']);
-    // A gate the user sets again is their own choice and stays.
-    await save(root, { ...config, hooks: { ...config.hooks, taskGate: gate } });
+  await save(root, { schemaVersion: 2, custom: 'kept', hooks: { taskGate: 'auto-low-risk', stopVerify: 'auto' } });
+  assert.equal((await migrateGwConfig(root)).gateRemoved, true);
+  const config = await saved(root);
+  assert.deepEqual([config.schemaVersion, config.hooks.taskGate, config.hooks.stopVerify, config.custom], [GW_CONFIG_SCHEMA_VERSION, 'off', 'auto', 'kept']);
+  // A gate the user sets again is their own choice and stays.
+  await save(root, { ...config, hooks: { ...config.hooks, taskGate: 'auto-low-risk' } });
+  assert.equal((await migrateGwConfig(root)).gateRemoved, undefined);
+  assert.equal((await saved(root)).hooks.taskGate, 'auto-low-risk');
+  // No installer ever wrote these: they were chosen by hand.
+  for (const chosen of ['confirm', 'auto']) {
+    await save(root, { schemaVersion: 2, hooks: { taskGate: chosen } });
     assert.equal((await migrateGwConfig(root)).gateRemoved, undefined);
-    assert.equal((await saved(root)).hooks.taskGate, gate);
+    assert.deepEqual([(await saved(root)).schemaVersion, (await saved(root)).hooks.taskGate], [GW_CONFIG_SCHEMA_VERSION, chosen]);
   }
-  await save(root, { schemaVersion: 2, hooks: { taskGate: 'auto' } });
-  assert.equal((await migrateGwConfig(root)).gateRemoved, undefined, '"auto" was only ever chosen by hand');
-  assert.equal((await saved(root)).hooks.taskGate, 'auto');
 });
 
 test('another settings write before the update does not make the old gate look chosen', async t => {
@@ -92,6 +94,10 @@ test('graphward update tells the user the old gate is gone', async t => {
   assert.match(update.stdout, /approval gate an earlier GraphWard version set up here is now off/);
   assert.equal((await saved(root)).hooks.taskGate, 'off');
   assert.doesNotMatch(run('update', '--yes').stdout, /approval gate/);
+  // Only the settings were committed: setup runs instead of update, and says it too.
+  await save(root, { ...config, schemaVersion: 2, hooks: { ...config.hooks, taskGate: 'auto-low-risk' } });
+  await rm(path.join(root, '.graphward/install-manifest.json'));
+  assert.match(run('--yes', '--lightweight', '--ide', 'claude-code').stdout, /approval gate an earlier GraphWard version set up here is now off/);
 });
 
 test('typedPrompt keeps what a person wrote and drops what the host wrote', () => {
@@ -158,13 +164,24 @@ test('the first session in a clone builds the missing graph in the background', 
   const end = Date.now() + 30_000;
   while (!existsSync(graphFile(root)) && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(await modules(root), 2);
-  const job = JSON.parse(await readFile(path.join(root, '.graphward/.graph-rebuild.json'), 'utf8').catch(() => '{}'));
+  const job = JSON.parse(await readFile(path.join(root, GRAPH_REBUILD_MARKER), 'utf8').catch(() => '{}'));
   while (job.pid && Date.now() < end) { try { process.kill(job.pid, 0); } catch { break; } await new Promise(resolve => setTimeout(resolve, 100)); }
 });
 
 test('background jobs do not hold the project folder', () => {
   assert.ok(existsSync(backgroundCwd()));
   assert.equal(backgroundCwd(), homedir());
+  const env = withHostEnv({ GW_PROVIDER_HOME: '.cache/tools' }, () => backgroundEnv(path.resolve('/work/app'), { EXTRA: '1' }));
+  assert.deepEqual(env, { GW_PROVIDER_HOME: path.resolve('/work/app/.cache/tools'), EXTRA: '1' });
+});
+
+test('a background graph build that failed is not started again by every prompt', async t => {
+  const root = await project(t, { 'src/a.ts': 'export const a = 1;\n' });
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  await mkdir(path.dirname(path.join(root, GRAPH_REBUILD_MARKER)), { recursive: true });
+  await writeFile(path.join(root, GRAPH_REBUILD_MARKER), JSON.stringify({ pid: gone }));
+  assert.match(await startBackgroundGraphBuild(root), /did not finish/);
+  assert.equal(JSON.parse(await readFile(path.join(root, GRAPH_REBUILD_MARKER), 'utf8')).pid, gone, 'no new job');
 });
 
 test('missingRunner names a check\'s own missing program and nothing else', () => {
@@ -182,6 +199,18 @@ test('missingRunner names a check\'s own missing program and nothing else', () =
   assert.equal(run('npm test', '\n> demo@1.0.0 test\n> ./run.sh\n\n./run.sh: line 3: ffmpeg: command not found\n'), undefined);
   assert.equal(run('npm test', '\n> demo@1.0.0 test\n> ./run.sh\n\nsh: 1: ./run.sh: not found\n'), undefined);
   assert.equal(run('pytest', '', 1), undefined);
+  // A tool that a test calls is missing: that test failed, whatever the output looks like.
+  assert.equal(run('.venv/bin/pytest tests/test_a.py', '>       subprocess.check_call("ffmpeg -i a b", shell=True)\n/bin/sh: ffmpeg: command not found\n1 failed in 0.1s\n', 1), undefined);
+  assert.equal(run('.venv/bin/pytest tests/test_a.py', '>       subprocess.check_call("ffmpeg -i a b", shell=True)\n/bin/sh: ffmpeg: command not found\n'), undefined);
+  assert.equal(run('npm test', '\n> demo@1.0.0 test\n> node --test\n\nsh: node: command not found\nnot ok 1 - starts\n# fail 1\n', 1), undefined);
+  assert.equal(run('npm test', '\n> demo@1.0.0 test\n> node run.js\n\nsh: node: command not found\n', 1), undefined, 'the shell reports its own missing program with 127');
+  assert.equal(run('npm test', '\n> demo@1.0.0 test\n> vitest run --reporter ffmpeg\n\nsh: ffmpeg: command not found\n'), undefined, 'an argument is not the program');
+  // The words other tools use.
+  assert.equal(run('yarn test', 'yarn run v1.22.22\n$ mocha test\n/bin/sh: mocha: command not found\nerror Command failed with exit code 127.\n'), 'mocha');
+  assert.equal(run('poetry run pytest', 'Command not found: pytest\n', 1), 'pytest');
+  assert.equal(run('bundle exec rspec', 'bundler: command not found: rspec\nInstall missing gem executables with `bundle install`\n'), 'rspec');
+  assert.equal(run('.venv/bin/pytest', '/bin/sh: line 1: .venv/bin/pytest: cannot execute: required file not found\n'), '.venv/bin/pytest');
+  assert.equal(run('npx vitest run a.test.ts', 'npm error npx canceled due to missing packages and no YES option: ["vitest@5.1.2"]\n', 1), 'vitest');
   assert.equal(run('pytest', 'pytest: command not found', 0), undefined);
 });
 
@@ -207,6 +236,25 @@ test('a test program this machine lacks is reported once, not as failing tests',
   assert.match(first.systemMessage, /`pytest` is not installed here/);
   assert.deepEqual(await turn('s', 'def add(a, b):\n    return (a + b)\n'), {}, 'once per session');
   assert.match((await turn('other', 'def add(a, b):\n    return (b + a)\n')).systemMessage, /not installed here/);
+  // Once the program is there, the same files are tested: the earlier result is not repeated.
+  await writeFile(path.join(bin, 'pytest'), '#!/bin/sh\necho "FAILED tests/test_calc.py::test_add"; echo "1 failed in 0.01s"; exit 1\n');
+  await chmod(path.join(bin, 'pytest'), 0o755);
+  const again = await turn('third', 'def add(a, b):\n    return (b + a)\n');
+  assert.equal(again.decision, 'block', JSON.stringify(again));
+  assert.match(again.reason, /test_add/);
+});
+
+test('a missing linter does not turn passed tests into "not tested"', posix, async t => {
+  const root = await project(t, {
+    'package.json': JSON.stringify({ name: 'demo', type: 'module', scripts: { lint: 'gw-absent-linter src', test: 'node --test test/*.test.js' } }),
+    'src/calc.js': 'export const add = (a, b) => a + b;\n',
+    'test/calc.test.js': 'import test from "node:test";\nimport assert from "node:assert";\nimport { add } from "../src/calc.js";\ntest("adds", () => assert.equal(add(1, 2), 3));\n',
+  }, { stopVerify: 'auto', verifyScope: 'affected', requireValidationOnStop: true });
+  await buildGraph(root, { write: true });
+  await writeFile(path.join(root, 'src/calc.js'), 'export const add = (a, b) => b + a;\n');
+  await runHook('post-tool-use', root, { session_id: 's', tool_name: 'Edit', tool_input: { file_path: path.join(root, 'src/calc.js') } }, 'claude-code');
+  const { stdout } = await runHook('stop', root, { session_id: 's' }, 'claude-code');
+  assert.match(JSON.parse(stdout).systemMessage, /The affected tests passed, but `npm run lint` failed/);
 });
 
 test('pytest comes from the project\'s own virtual environment', async t => {
@@ -215,9 +263,22 @@ test('pytest comes from the project\'s own virtual environment', async t => {
   assert.deepEqual(await detectCheckCommands(root), ['pytest']);
   const file = path.join(root, windows ? '.venv/Scripts/pytest.exe' : '.venv/bin/pytest');
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, '#!/bin/sh\nexit 0\n'); await chmod(file, 0o755);
+  const python = path.join(path.dirname(file), windows ? 'python.exe' : 'python');
+  await writeFile(file, `#!${python}\n`); await chmod(file, 0o755);
+  assert.deepEqual(await detectCheckCommands(root), ['pytest'], 'an environment without its Python is not used');
+  await writeFile(python, '');
   const command = windows ? '.venv\\Scripts\\pytest' : '.venv/bin/pytest';
   assert.deepEqual(await detectCheckCommands(root), [command]);
+  assert.match((await narrowableCommand(root, command)).narrow(['tests/test_a.py']), /pytest ["']?tests\/test_a\.py/);
+  assert.ok(await narrowableCommand(root, '.venv\\Scripts\\pytest'), 'the Windows form runs selected files too');
+  if (!windows) {
+    await writeFile(file, '#!/moved/away/.venv/bin/python\n');
+    assert.deepEqual(await detectCheckCommands(root), ['pytest'], 'a copied environment names a Python that is gone');
+    await writeFile(file, `#!/bin/sh\n${"'".repeat(3)}exec' "/moved away/.venv/bin/python" "$0" "$@"\n`);
+    assert.deepEqual(await detectCheckCommands(root), ['pytest']);
+    await writeFile(file, `#!/bin/sh\n${"'".repeat(3)}exec' "${python}" "$0" "$@"\n`);
+    assert.deepEqual(await detectCheckCommands(root), [command]);
+  }
   // An agent that activated the environment ran the same program.
   const plan = { commands: [`${command} tests/test_a.py`], tests: ['tests/test_a.py'], replacements: { [command]: `${command} tests/test_a.py` } };
   assert.equal(commandCovers(root, 'pytest tests/test_a.py', plan, [command], () => false), true);
@@ -235,11 +296,11 @@ test('the first index on a machine may download the search model; later ones sta
   await save(root, { schemaVersion: 3, providers: { policy: 'auto' } });
   const providerHome = path.join(root, '.graphward/provider-home');
   const environments = [], progress = [];
-  let exitCode = 0;
+  let exitCode = 0, failure = '';
   const runner = async request => {
     if (request.args?.[0] === '--version') return { command: request.command, args: request.args, exitCode: 0, stdout: 'cce 0.4.25', stderr: '', timedOut: false };
     environments.push(request.env);
-    return { command: request.command, args: request.args ?? [], exitCode, stdout: 'ok', stderr: exitCode ? 'Failed to load embedding model' : '', timedOut: false };
+    return { command: request.command, args: request.args ?? [], exitCode, stdout: 'ok', stderr: failure, timedOut: false };
   };
   const clean = { ...process.env }; delete clean.HF_HUB_OFFLINE; delete clean.TRANSFORMERS_OFFLINE;
   const index = () => withHostEnv(clean, () => runCceIndex(root, { runner, providerHome, force: true, onProgress: message => progress.push(message) }));
@@ -248,13 +309,23 @@ test('the first index on a machine may download the search model; later ones sta
   assert.ok(progress.some(message => /downloading the search model/.test(message)));
 
   exitCode = 1;
-  assert.match((await index()).message, /could not be downloaded from huggingface\.co/);
-  exitCode = 0; environments.length = 1;
+  for (const [stderr, reason] of [
+    ['requests.exceptions.ConnectionError: Max retries exceeded\nRuntimeError: Failed to load embedding model', /could not be downloaded from huggingface\.co/],
+    ["RuntimeError: Failed to load embedding model 'x'.", /could not be loaded; it may not have been downloaded\. RuntimeError/],
+    ['ImportError: DLL load failed while importing onnxruntime', /^Indexing failed: ImportError: DLL load failed/],
+  ]) {
+    failure = stderr;
+    const result = await index();
+    assert.match(result.reason, reason);
+    assert.ok(result.status.message.includes(stderr.split('\n').pop()), 'the real error is kept');
+  }
+  exitCode = 0; failure = ''; environments.length = 1;
 
   await save(root, { schemaVersion: 3, providers: { policy: 'auto', offline: true } });
   const refused = await index();
   assert.equal(refused.ok, false);
-  assert.match(refused.message, /providers\.offline is on/);
+  assert.match(refused.reason, /providers\.offline is on/);
+  assert.equal(refused.retry, false);
   assert.equal(environments.length, 1, 'nothing started');
 
   await save(root, { schemaVersion: 3, providers: { policy: 'auto' } });
@@ -262,5 +333,14 @@ test('the first index on a machine may download the search model; later ones sta
   await mkdir(snapshot, { recursive: true });
   await writeFile(path.join(snapshot, 'model.onnx'), 'x');
   assert.equal((await index()).ok, true);
-  assert.equal(environments[1].HF_HUB_OFFLINE, '1');
+  assert.equal(environments[1].HF_HUB_OFFLINE, undefined, 'an interrupted download is completed');
+  for (const file of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'special_tokens_map.json']) await writeFile(path.join(snapshot, file), '{}');
+  assert.equal((await index()).ok, true);
+  assert.equal(environments[2].HF_HUB_OFFLINE, '1');
+
+  // Another process is indexing: a second one would empty the shared workspace under it.
+  await writeFile(path.join(root, '.graphward/providers/cce/background.json'), JSON.stringify({ pid: process.ppid, startedAt: new Date().toISOString(), logPath: 'x' }));
+  const second = await index();
+  assert.deepEqual([second.ok, second.background], [false, true]);
+  assert.equal(environments.length, 3);
 });

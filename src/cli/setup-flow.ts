@@ -106,21 +106,19 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
     `${ui.dim("Code graph")} ${result.setup.graph ? `${plural(result.setup.graph.fileCount, "file")}, ${plural(result.setup.graph.edgeCount, "link")}` : "not built"}`,
     `${ui.dim("Search")}     ${profile === "lightweight" ? "built-in" : providers.join(" · ") || "built-in"}`,
     ...(indexing ? [`${ui.dim("           ")}semantic index is building in the background; built-in search is used until it is ready`] : []),
-    ...result.providers.statuses.filter(status => failed.includes(status) || (status.health !== "healthy" && status.health !== "disabled")).map(status => {
-      const reason = failed.includes(status) ? failureReason(status.name === "cce" ? result.cce : result.graphify) : failureReason(status);
-      return `${ui.yellow("▲")} ${status.displayName}: ${reason} Built-in search is used; ${ui.cyan(failed.includes(status) ? "graphward update" : "graphward providers install")} tries again.`;
-    }),
+    ...result.providers.statuses.flatMap(status => failed.includes(status) ? [searchProblem(ui, status.displayName, status.name === "cce" ? result.cce : result.graphify)]
+      : status.health !== "healthy" && status.health !== "disabled" ? [searchProblem(ui, status.displayName, status, "graphward providers install")] : []),
     ...(conflicts ? [`${ui.yellow("▲")} ${conflicts} file(s) you edited were left as they are; run ${ui.cyan("graphward update --force")} to replace them.`] : []),
   ]);
+  if (result.setup.gateRemoved) ui.note([(await import("../config/index.js")).GATE_REMOVED_NOTE]);
   ui.outro(nextSteps(ui, result.setup.ides, options.root));
   return result.ok ? 0 : 1;
 }
 
-/** Why a search tool did not work here, in one line: the last line a failed program wrote is its reason. */
-function failureReason(result: { message: string; status?: { message?: string } }): string {
-  const detail = (result.status?.message ?? "").split("\n").map(line => line.trim()).filter(Boolean).pop();
-  const text = (detail && /failed/i.test(result.status?.message ?? "") ? detail : result.message.split(";")[0]).slice(0, 200);
-  return /[.!?]$/.test(text) ? text : `${text}.`;
+/** One line on a search tool that did not work here: why, and what to do about it. */
+function searchProblem(ui: Ui, name: string, result: { message: string; reason?: string; retry?: boolean }, command = "graphward update"): string {
+  const reason = result.reason ?? result.message.split(";")[0].slice(0, 200);
+  return `${ui.yellow("▲")} ${name}: ${reason}${/[.!?]$/.test(reason) ? "" : "."} Built-in search is used.${result.retry === false ? "" : ` ${ui.cyan(command)} tries again.`}`;
 }
 
 /** What the user does next, in their agent's words. */
@@ -164,9 +162,14 @@ export async function runUpdate(ui: Ui, options: FlowOptions & { force?: boolean
     ...(installed.conflicts ? [`${installed.conflicts} file(s) you edited were left as they are; ${ui.cyan("graphward update --force")} replaces them.`] : []),
     ...(sync.knowledge.drift + sync.evidence.stale ? [`${sync.knowledge.drift + sync.evidence.stale} knowledge note(s) no longer match the code; ask your agent to "sync GraphWard".`] : []),
   ];
+  // A search tool that is installed but failed again is not "up to date".
+  const building = "background" in sync.cce && sync.cce.background === true;
+  const problems = sync.providers.statuses.filter(status => status.health === "healthy" && !(status.name === "cce" ? sync.cce.ok || building : sync.graphify.ok))
+    .map(status => searchProblem(ui, status.displayName, status.name === "cce" ? sync.cce : sync.graphify));
+  if (building) ui.note([ui.dim("The semantic index is still being built in the background; built-in search is used until it is ready.")]);
   // The summary line keeps the wording scripts already match ("Update complete", "N conflict(s)").
   const summary = `Update complete: ${installed.changed} file(s) refreshed, ${installed.conflicts} conflict(s).`;
-  ui.outro([...suggestions, ...issues.map(issue => `${ui.yellow("▲")} ${issue}`), issues.length ? summary : `${summary} Everything is up to date.`]);
+  ui.outro([...suggestions, ...problems, ...issues.map(issue => `${ui.yellow("▲")} ${issue}`), issues.length + problems.length ? summary : `${summary} Everything is up to date.`]);
   return installed.conflicts ? 1 : 0;
 }
 
@@ -186,12 +189,13 @@ export async function runStatus(ui: Ui, root: string, display: { framed?: boolea
   // A stale index is normal after an edit; a tool that is missing or broken is not "all good".
   type Tools = { policy?: string; statuses?: Array<{ name: string; displayName: string; health: string }>; projectRuns?: Array<{ name: string; health: string }> };
   const tools = (health.json as { providers?: Tools }).providers;
-  const missing = tools?.policy === "native" ? [] : (tools?.statuses ?? []).filter(status => status.health !== "disabled"
+  const building = await (await import("../providers/cce.js")).activeCceBackgroundJob(root);
+  const missing = tools?.policy === "native" ? [] : (tools?.statuses ?? []).filter(status => status.health !== "disabled" && !(building && status.name === "cce")
     && (status.health !== "healthy" || (tools?.projectRuns ?? []).some(run => run.name === status.name && (run.health === "missing" || run.health === "invalid"))));
   const retry = missing.some(status => status.health !== "healthy") ? "graphward providers install" : "graphward update";
   const healthy = missing.length
     ? `${ui.green("Working")} with built-in search. Not ready: ${missing.map(status => status.displayName).join(", ")}; ${ui.cyan(retry)} sets ${missing.length === 1 ? "it" : "them"} up.`
-    : ui.green("All good.");
+    : building ? `${ui.green("Working")}. The semantic index is still being built in the background; built-in search is used until it is ready.` : ui.green("All good.");
   ui.outro([health.ok ? healthy : versionDrift ? `Needs attention: run ${ui.cyan("graphward update")}.` : `Needs attention: see the ${ui.red("✖")} lines above; ${ui.cyan("graphward update")} fixes most of them.`]);
   return health.ok ? 0 : 1;
 }

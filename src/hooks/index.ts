@@ -24,7 +24,7 @@ import { defaultGwConfig, loadGwConfig } from "../config/index.js";
 import { toCanonicalPath } from "../providers/workspace.js";
 import { execFile, spawn } from "node:child_process";
 import { hostEnv } from "../process/host-env.js";
-import { backgroundCwd } from "../process/background.js";
+import { backgroundCwd, backgroundEnv } from "../process/background.js";
 import { typedPrompt } from "./machine-messages.js";
 import { withLock } from "../manifest/lock.js";
 import type ts from "typescript";
@@ -1777,7 +1777,7 @@ async function startEarlyVerify(root: string): Promise<void> {
   if (config.stopVerify !== "auto" || config.verifyScope !== "affected" || config.earlyVerify === "off" || !config.requireValidationOnStop) return;
   const verify = await import("../verify/index.js");
   const invocation = resolveRuntimeInvocation();
-  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore", env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "early" } });
+  const child = spawn(invocation.command, [...invocation.args, "verify", root], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore", env: backgroundEnv(root, { [verify.VERIFY_ORIGIN_ENV]: "early" }) });
   child.on("error", () => {});
   child.unref();
 }
@@ -1883,7 +1883,7 @@ async function startWiderRun(root: string, required: string[], changed: string[]
     const invocation = resolveRuntimeInvocation();
     const child = spawn(invocation.command, [...invocation.args, "verify", root], {
       cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore",
-      env: { ...hostEnv(), [verify.VERIFY_ORIGIN_ENV]: "background" },
+      env: backgroundEnv(root, { [verify.VERIFY_ORIGIN_ENV]: "background" }),
     });
     child.on("error", () => {});
     child.unref();
@@ -1941,7 +1941,7 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
   };
   // A run that timed out or saw files change says nothing about the code: it is "not verified",
   // never a failure, whether it just ran or is reused below.
-  const absent = (record: import("../verify/index.js").VerificationRecord) => record.commands.map(run => verify.missingRunner(run)).find(Boolean);
+  const absent = (record: import("../verify/index.js").VerificationRecord) => record.commands.filter(run => !verify.isLintCommand(run.command)).map(run => verify.missingRunner(run)).find(Boolean);
   const inconclusive = (record: import("../verify/index.js").VerificationRecord): string | undefined => {
     const missing = absent(record);
     if (missing) return `The tests could not start: \`${missing}\` is not installed here, or not on the PATH your coding agent was started with.`;
@@ -1958,7 +1958,8 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
   };
   // Stopping again without changing anything must not pay for the same failing run twice.
   const last = (await verify.readRecords(root))[0];
-  if (last?.verdict === "fail" && last.mode === "impact" && last.affectedSelection) {
+  // A program that was missing may be there now, and changed checks may give another answer.
+  if (last?.verdict === "fail" && last.mode === "impact" && last.affectedSelection && !absent(last) && last.checkSpecificationHash === await verify.checkSpecificationHash(root)) {
     let same = true;
     for (const file of candidates) {
       let hash = "missing";
@@ -1968,7 +1969,7 @@ async function verifyAtStop(root: string, candidates: string[], config: HookConf
     }
     if (same) {
       const reason = inconclusive(last);
-      return reason ? { kind: "unavailable", message: `${reason} (Unchanged since that run, so not re-run.)`, missingRunner: absent(last) } : { kind: "fail", message: failure(last, true) };
+      return reason ? { kind: "unavailable", message: `${reason} (Unchanged since that run, so not re-run.)` } : { kind: "fail", message: failure(last, true) };
     }
   }
   let record: import("../verify/index.js").VerificationRecord;

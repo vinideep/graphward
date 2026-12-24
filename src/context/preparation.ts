@@ -6,7 +6,7 @@ import { acquireLock } from "../manifest/lock.js";
 import { buildGraph, ensureFreshGraph } from "../graph/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { hostEnv } from "../process/host-env.js";
-import { backgroundCwd } from "../process/background.js";
+import { backgroundCwd, backgroundEnv } from "../process/background.js";
 import { computeProviderSourceSnapshot, toCanonicalPath } from "../providers/workspace.js";
 import { inspectProjectProviderRuns, type ProjectProviderRunStatus } from "../providers/project-status.js";
 import { providerStatus } from "../providers/manager.js";
@@ -21,7 +21,8 @@ const isProviderUnknown = (message: string) => /^(?:graphify|cce): /.test(messag
 const DEADLINE_NOTE = "Preparation deadline reached during provider refresh";
 /** Non-blocking: the hook fast path keeps the current graph while a background job rebuilds it. */
 export const GRAPH_DEFERRED_NOTE = "graph: full rebuild deferred to a background job";
-const GRAPH_REBUILD_MARKER = ".graphward/.graph-rebuild.json";
+/** Under the ignored state folder: a clone would otherwise show it as a new file. */
+export const GRAPH_REBUILD_MARKER = ".graphward/.hooks-state/graph-rebuild.json";
 /** A rebuild marker older than this is treated as abandoned. */
 const GRAPH_REBUILD_STALE_MS = 15 * 60_000;
 
@@ -35,12 +36,18 @@ export async function startBackgroundGraphBuild(root: string): Promise<string> {
   try {
     const job = JSON.parse(await readFile(marker, "utf8")) as { pid?: number };
     const age = Date.now() - (await stat(marker)).mtimeMs;
-    if (typeof job.pid === "number" && age < GRAPH_REBUILD_STALE_MS) { process.kill(job.pid, 0); return `${GRAPH_DEFERRED_NOTE} (pid ${job.pid}, already running); the current graph is used.`; }
-  } catch { /* no marker, or its process is gone */ }
+    if (typeof job.pid === "number" && age < GRAPH_REBUILD_STALE_MS) {
+      // A finished build removes the marker. One whose process is gone failed: every prompt and edit
+      // would start it again, so it waits until the marker is stale.
+      let running = true;
+      try { process.kill(job.pid, 0); } catch (error) { running = (error as NodeJS.ErrnoException).code === "EPERM"; }
+      return running ? `${GRAPH_DEFERRED_NOTE} (pid ${job.pid}, already running); the current graph is used.` : `${GRAPH_DEFERRED_NOTE} did not finish; it is tried again later, or now with \`graphward update\`. The current graph is used.`;
+    }
+  } catch { /* no marker */ }
   try {
     const { spawn } = await import("node:child_process");
     const invocation = resolveRuntimeInvocation();
-    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore", env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore", env: backgroundEnv(root, { GRAPHWARD_BACKGROUND_INDEX: "1" }) });
     if (!child.pid) return `${GRAPH_DEFERRED_NOTE} could not start; the current graph is used.`;
     child.unref();
     await mkdir(path.dirname(marker), { recursive: true });

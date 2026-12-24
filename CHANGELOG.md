@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.7.2 - Unreleased
+
+Run `graphward update` in every existing project, in your own terminal. The first two fixes below only arrive that way.
+
+### Fixed
+- **A moved Node or GraphWard no longer blocks your agent.** The Claude Code hooks hold absolute paths and were set to refuse the action when they could not start. After a Node upgrade, a cleared npx cache or on another machine, Claude Code would then refuse every edit and shell command, including the repair.
+- **The approval gate from older versions is switched off.** `graphward update` kept the `auto-low-risk` gate that setup wrote in 1.3.6 to 1.4.3, so edits were still refused. The update turns it off once and says so. A gate you set yourself (`confirm` or `auto`) stays.
+- **Messages nobody typed get no note.** A finished background task, a scheduled run or the output of a `!` command got files, tests and orders such as "make the change directly". They were also stored as your own words, and could count as your answer to a question.
+- **Clones and worktrees get a code graph.** The graph is not committed, and `graphward update` mapped only the changed files there while it reported that everything was up to date. It now maps all files, and the first session in a clone builds the graph in the background.
+- **A missing test program is not a failed test.** When pytest or another runner was not installed, the agent was sent back to fix code that was not broken. You are now told once per session, and the tests run as soon as it is there. pytest is taken from the project's own `.venv` or `venv` when there is a working one. In a project without `node_modules`, vitest and jest are no longer downloaded unasked.
+- **The model for semantic search can be downloaded again.** Since 1.3.0, a new machine never got it, and setup still said "ready". Setup and `graphward update` now name each search tool that does not work, and why, and `graphward status` no longer says "All good" then. With `--offline`, nothing is downloaded.
+- **Two index builds no longer run at once.** `graphward update` during the first background index started a second one in the same folder.
+- **Tests run with the environment of the session that asked.** With several sessions open, the end-of-turn tests could use the PATH of the first one.
+- **Background work no longer locks the project folder on Windows.**
+
 ## 1.7.1 - 2026-12-24
 
 Run `graphward update` in existing projects to get the changes for Codex, Cursor, Copilot, Gemini CLI, Command Code and Cline. Codex asks you to review its hooks again, because their definition changed.

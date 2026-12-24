@@ -44,7 +44,7 @@ function splitDirectory(command: string): { dir: string; prefix: string; rest: s
 /** True when every argument after `pytest` is an option, so appended paths are the only selection. */
 function pytestTakesPaths(rest: string): boolean {
   if (/[;&|`<>()]|\$\(/.test(rest)) return false;
-  const match = rest.match(/(?:^|[\s/"'])pytest["']?(?=\s|$)(.*)$/s);
+  const match = rest.match(/(?:^|[\s/\\"'])pytest["']?(?=\s|$)(.*)$/s);
   if (!match) return false;
   // Only environment assignments and an interpreter (`python -m`) or runner may precede pytest.
   const head = rest.slice(0, rest.length - match[1].length).trim();
