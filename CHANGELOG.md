@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0 - Unreleased
+## 1.8.0 - 2026-12-25
 
 - **Edits made through the shell are seen.** Agents make many edits with `sed`, scripts and heredocs. These now get the caller note, the edit audit and the early test run, like any other edit. This works in a folder that holds several repositories too. A file another session wrote in the meantime is not taken for this one's, and what a command wrote before it failed is found with the next step.
 - **One config file or untested file no longer stops the end-of-turn tests.** The tests that can be found run, a failure goes back to the agent, and what they do not cover is said once per session. A command-line tool that a test starts as a program counts as tested by it. Such a run is never recorded or passed on as a full pass, not by `graphward verify` and not in a handoff.
