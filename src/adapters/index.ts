@@ -25,10 +25,13 @@ interface InstallSurface {
   agents: readonly (typeof AGENT_NAMES)[number][];
   /** The 48 internal engines as files, with their two overviews. Otherwise `graphward skill <name>` prints one. */
   engines: boolean;
+  /** `"claudeCode": "plugin"`: the Claude Code plugin brings the hooks, skills and MCP server. */
+  claudePlugin?: boolean;
 }
 const surfaceStore = new AsyncLocalStorage<InstallSurface>();
 const activeWorkflows = () => surfaceStore.getStore()?.workflows ?? WORKFLOW_NAMES;
 const activeAgents = () => surfaceStore.getStore()?.agents ?? AGENT_NAMES;
+const claudePlugin = () => surfaceStore.getStore()?.claudePlugin === true;
 const enginesAsFiles = () => surfaceStore.getStore()?.engines ?? true;
 
 /**
@@ -37,8 +40,9 @@ const enginesAsFiles = () => surfaceStore.getStore()?.engines ?? true;
  */
 export function installSurface(config: { readonly [key: string]: unknown }): InstallSurface {
   const full = config.aidlc === true || config.aidlc === "on";
-  return full ? { workflows: WORKFLOW_NAMES, agents: AGENT_NAMES, engines: true }
-    : { workflows: CORE_WORKFLOW_NAMES, agents: [], engines: config.instructions === "full" };
+  const claudePlugin = config.claudeCode === "plugin";
+  return full ? { workflows: WORKFLOW_NAMES, agents: AGENT_NAMES, engines: true, claudePlugin }
+    : { claudePlugin, workflows: CORE_WORKFLOW_NAMES, agents: [], engines: config.instructions === "full" };
 }
 
 async function readModeTemplate(category: Parameters<typeof readTemplate>[0], name: string, workflowMode: WorkflowMode): Promise<string> {
@@ -720,11 +724,13 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
         enginesAsFiles() ? claudeCommandsAt(".claude/commands", ide, workflowMode) : [],
       ]);
       return [
-        ...bundle,
-        ...agents,
-        ...commands,
-        jsonMerge(".claude/settings.json", claudeCodeHookSettings(), ide),
-        jsonMerge(".mcp.json", mcpServerRegistration(projectRoot), ide),
+        ...(claudePlugin() ? [] : [
+          ...bundle,
+          ...agents,
+          ...commands,
+          jsonMerge(".claude/settings.json", claudeCodeHookSettings(), ide),
+          jsonMerge(".mcp.json", mcpServerRegistration(projectRoot), ide),
+        ]),
         seed(".graphward/gw.config.json", defaultConfigFile(), ide),
         block("CLAUDE.md", lean ? leanInstructions(HOST_REACH[ide]) : providerInstructions({ agentsPath: ".claude/agents/", routingPath: ".claude/WORKFLOW-ROUTING.md", indexPath: ".claude/skills/SKILLS-INDEX.md", nativeHooks: true, workflowMode }) + (workflowMode === "concise" ? claudeCodeInstructions
           .replace("a validation command actually ran", "a passing verification receipt covers changed source")
@@ -893,7 +899,7 @@ async function hostIntegration(ide: IdeId, projectRoot: string, workflowMode: Wo
   const profile = HOST_PROFILES[ide];
   const outputs: RenderedFile[] = [file(`.graphward/providers/hosts/${ide}.json`, JSON.stringify(profile, null, 2) + "\n", ide)];
   const directory = ide === "claude-code" ? ".claude/skills" : ide === "cursor" ? ".cursor/skills" : ide === "cline" ? ".cline/skills" : ide === "roo-code" ? ".roo/skills" : ide === "github-copilot" ? ".github/skills" : ide === "commandcode" ? ".commandcode/skills" : ".agents/skills";
-  for (const name of activeWorkflows()) {
+  for (const name of ide === "claude-code" && claudePlugin() ? [] : activeWorkflows()) {
     const workflow = await readModeTemplate("workflows", name, workflowMode);
     const entry = ide === "claude-code" && !enginesAsFiles() ? claudeArguments(name, prepareRendered(workflow)) : prepareRendered(workflow);
     outputs.push(file(`${directory}/${name}/SKILL.md`, entry + `\n\nRead the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. ${enginesAsFiles() ? `Internal engines live in ${ide === "claude-code" ? ".claude/skills" : ".graphward/engines"}.` : ENGINE_COMMAND_NOTE} Preserve configured model and reasoning settings.\n`, ide));
@@ -994,10 +1000,11 @@ export async function renderAdapters(ides: IdeId[], projectRoot = process.cwd())
 }
 
 /** The commands a text names, as they run on this machine. */
-function withRuntimeCommand(): (content: string) => string {
-  const invocation = resolveRuntimeInvocation();
-  const command = [invocation.command, ...invocation.args].map(value => quoteShellArgument(value)).join(' ');
-  return content => content.replace(/npx gw\b/g, command).replace(/npx graphward\b/g, command).replace(/(?<![\w/])graphward (?=verify|aidlc|providers|map|health|context|gate)/g, command + " ");
+function withRuntimeCommand(chosen?: string): (content: string) => string {
+  const invocation = chosen ? undefined : resolveRuntimeInvocation();
+  const command = chosen ?? [invocation!.command, ...invocation!.args].map(value => quoteShellArgument(value)).join(' ');
+  // As functions: a "$" in the command is not a replacement pattern.
+  return content => content.replace(/npx gw\b/g, () => command).replace(/npx graphward\b/g, () => command).replace(/(?<![\w/])graphward (?=verify|aidlc|providers|map|health|context|gate)/g, () => command + " ");
 }
 
 /** What `graphward skill` lists: each internal engine and when a workflow uses it. */
@@ -1014,4 +1021,14 @@ export async function engineText(projectRoot: string, name: string): Promise<str
   if (!engine && !workflow) return undefined;
   const text = engine ? await engineTemplate(engine, mode) : await readModeTemplate("workflows", workflow!, mode);
   return withRuntimeCommand()(prepareRendered(text)).replace(/^---\n[\s\S]*?\n---\n+/, "").trimEnd() + "\n";
+}
+
+/** The workflows of a default install as the Claude Code plugin's skills, starting GraphWard with `command`. */
+export async function pluginSkills(command: string): Promise<Array<{ name: string; content: string }>> {
+  const runnable = withRuntimeCommand(command);
+  const files = await surfaceStore.run(installSurface({}), () => hostIntegration("claude-code", process.cwd(), "strict"));
+  return files.flatMap(item => {
+    const name = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(item.path)?.[1];
+    return name ? [{ name, content: runnable(item.content) }] : [];
+  });
 }

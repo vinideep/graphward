@@ -13,6 +13,7 @@
  * managed mutation errors deny the operation. Host-specific coverage limits remain explicit.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, readdir, writeFile, stat, lstat, rm } from "node:fs/promises";
 import path from "node:path";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
@@ -203,7 +204,13 @@ export async function loadHookConfig(root: string): Promise<HookConfig> {
   }
 }
 
+const hookCommandStore = new AsyncLocalStorage<string>();
+/** Render hook settings that start GraphWard with this command: the plugin's path is known only to Claude Code. */
+export const withHookCommand = <T>(command: string, render: () => T): T => hookCommandStore.run(command, render);
+
 function runtimeCommand(): string {
+  const chosen = hookCommandStore.getStore();
+  if (chosen) return chosen;
   const invocation = resolveRuntimeInvocation();
   return [invocation.command, ...invocation.args].map(value => quoteShellArgument(value)).join(' ');
 }
@@ -561,7 +568,8 @@ const PATH_KEY = /^(path|paths|file|files|file_?path|filepath|target_?file|targe
 
 function mcpTool(name: string): { server?: string; tool: string } | undefined {
   const qualified = /^mcp__(.+?)__(.+)$/.exec(name);
-  if (qualified) return { server: qualified[1], tool: qualified[2] };
+  // Claude Code names a plugin's server plugin_<plugin>_<server>.
+  if (qualified) return { server: qualified[1] === "plugin_graphward_graphward" ? "graphward" : qualified[1], tool: qualified[2] };
   const cursor = /^MCP:(.+)$/.exec(name);
   if (cursor) return { tool: cursor[1] };
   // Antigravity may flatten to mcp_<server>_<tool>; server names can contain underscores,
@@ -970,38 +978,7 @@ export function isReadOnlyShellCommand(command: string): boolean {
   return !!segments && segments.every(isReadOnlySegment);
 }
 
-/**
- * The GraphWard project a hook event belongs to. Hosts report the shell's current directory,
- * which moves when the agent `cd`s into a subfolder; treating that subfolder as the project
- * made every check (verification records, task contracts, readiness) miss and Stop block
- * after a passing `gw verify`. An installed project (install manifest) always wins over a folder
- * that only holds a leftover `.graphward/gw.config.json`, otherwise a child repository with an
- * abandoned config captures the session of the project that contains it. Order: the nearest
- * installed ancestor of cwd, the host's project directory, the nearest configured-only ancestor,
- * then cwd unchanged.
- */
-export function resolveHookProjectRoot(cwd: string, hostProjectDir?: string): string {
-  const isInstalled = (dir: string) => existsSync(path.join(dir, ".graphward", "install-manifest.json"));
-  const isConfigured = (dir: string) => existsSync(path.join(dir, ".graphward", "gw.config.json"));
-  // A cwd inside GraphWard's own state directory (an agent that ran `cd .graphward`) belongs to the
-  // project that owns it: never treat `.graphward/` itself as a root, or telemetry and hook state
-  // land in a nested `.graphward/.graphward/`.
-  const resolved = path.resolve(cwd);
-  const segments = resolved.split(path.sep);
-  const stateIndex = segments.indexOf(".graphward");
-  const start = stateIndex > 0 ? segments.slice(0, stateIndex).join(path.sep) || path.sep : resolved;
-  let configured: string | undefined;
-  for (let dir = start; ; dir = path.dirname(dir)) {
-    if (isInstalled(dir)) return dir;
-    if (!configured && isConfigured(dir)) configured = dir;
-    if (path.dirname(dir) === dir) break;
-  }
-  const host = hostProjectDir ? path.resolve(hostProjectDir) : undefined;
-  if (host && isInstalled(host)) return host;
-  if (configured) return configured;
-  if (host && isConfigured(host)) return host;
-  return start;
-}
+export { resolveHookProjectRoot } from "./project-root.js";
 
 /** The default config file the installer seeds. Exported so the adapter renders it. */
 export function defaultConfigFile(): string {

@@ -38,6 +38,8 @@ export interface FlowOptions {
   /** Chosen on the command line (`--full`, `--lightweight`); also switches a project that is already set up. */
   profile?: Profile;
   offline?: boolean;
+  /** The Claude Code plugin brings the hooks, skills and MCP server; the project gets no copy. */
+  plugin?: boolean;
 }
 
 export const isInstalled = (root: string) => existsSync(path.join(root, ".graphward", "install-manifest.json"));
@@ -46,9 +48,13 @@ export const isInstalled = (root: string) => existsSync(path.join(root, ".graphw
 export async function runStart(ui: Ui, options: FlowOptions): Promise<number> {
   ui.intro(`GraphWard ${options.version}`, displayPath(options.root));
   try {
+    if (options.plugin) {
+      const { defaultConfigFile } = await import("../hooks/index.js");
+      await (await import("../config/index.js")).useClaudePlugin(options.root, defaultConfigFile());
+    }
     if (isInstalled(options.root)) {
       if (options.profile) return await runSwitchSearch(ui, options, options.profile);
-      const action = options.yes || !ui.interactive ? "update" : await ui.select("GraphWard is already set up here. What do you want to do?", [
+      const action = options.plugin || options.yes || !ui.interactive ? "update" : await ui.select("GraphWard is already set up here. What do you want to do?", [
         { value: "update", label: "Update", hint: "refresh the agent integration and code graph" },
         { value: "status", label: "Show status" },
         { value: "uninstall", label: "Uninstall", hint: "remove GraphWard's files from this project" },
@@ -70,7 +76,7 @@ export async function runStart(ui: Ui, options: FlowOptions): Promise<number> {
 async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
   const { detectAllIdes } = await import("../orchestrators/setup.js");
   const detected = detectAllIdes(options.root);
-  let ides = options.ides?.length ? options.ides : undefined;
+  let ides = options.plugin ? [...new Set<IdeId>(["claude-code", ...options.ides ?? []])] : options.ides?.length ? options.ides : undefined;
   if (!ides) {
     const initial = detected.length ? detected : (["claude-code"] as IdeId[]);
     const order = [...new Set<IdeId>([...detected, "claude-code", "codex", "cursor", "github-copilot", "gemini-cli", ...IDE_IDS])]
@@ -113,7 +119,7 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
     ...(conflicts ? [`${ui.yellow("▲")} ${conflicts} file(s) you edited were left as they are; run ${ui.cyan("graphward update --force")} to replace them.`] : []),
   ]);
   if (result.setup.gateRemoved) ui.note([(await import("../config/index.js")).GATE_REMOVED_NOTE]);
-  ui.outro(nextSteps(ui, result.setup.ides, options.root));
+  ui.outro(nextSteps(ui, result.setup.ides, options.root, options.plugin));
   return result.ok ? 0 : 1;
 }
 
@@ -124,9 +130,10 @@ function searchProblem(ui: Ui, name: string, result: { message: string; reason?:
 }
 
 /** What the user does next, in their agent's words. */
-export function nextSteps(ui: Ui, ides: IdeId[], root?: string): string[] {
+export function nextSteps(ui: Ui, ides: IdeId[], root?: string, plugin = false): string[] {
   const lines: string[] = [ui.bold("Next:")];
-  if (ides.includes("claude-code")) lines.push(`Open ${ui.cyan("Claude Code")} in this folder (restart it if it is running), accept the folder-trust prompt, then just ask.`);
+  if (plugin) lines.push(`In ${ui.cyan("Claude Code")}, run ${ui.cyan("/reload-plugins")} (or restart it), then just ask.`);
+  else if (ides.includes("claude-code")) lines.push(`Open ${ui.cyan("Claude Code")} in this folder (restart it if it is running), accept the folder-trust prompt, then just ask.`);
   if (ides.includes("codex")) lines.push(`Open ${ui.cyan("Codex")} in this folder and approve the project hooks when asked.`);
   const others = ides.filter(id => id !== "claude-code" && id !== "codex");
   if (others.length) lines.push(`Open ${others.map(id => IDE_LABELS[id] ?? id).join(", ")} in this folder; GraphWard's instructions are installed.`);

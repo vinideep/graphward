@@ -83,7 +83,8 @@ export async function validateRender(ides: IdeId[]): Promise<string[]> {
     errors.push(...validateClaudeCodeSurface(rendered));
   }
   const allContent = rendered.map((item) => item.content).join("\n");
-  for (const requiredPath of [
+  // With the Claude Code plugin the workflows, which describe these paths, are not in the project.
+  if (rendered.some(item => item.path.endsWith("/SKILL.md"))) for (const requiredPath of [
     ".graphward/aidlc/",
     ".graphward/graph/",
     ".graphward/reports/",

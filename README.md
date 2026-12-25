@@ -16,6 +16,14 @@ npx graphward@latest
 
 That's the whole setup. GraphWard detects your coding agents (Claude Code, Codex, Cursor, …), asks how to search your code (the **built-in** search is recommended: ready in seconds, nothing downloaded), shows each step as it runs, and tells you what to do next. Then open your agent in the project and just ask.
 
+**As a Claude Code plugin.** In Claude Code 2.1.275 or later:
+
+```
+/plugin install graphward --marketplace vinideep/graphward
+```
+
+Then run `/graphward:setup` in a project and `/reload-plugins`. The hooks, workflows and MCP server stay in the plugin, so the project gets 4 files. The plugin does nothing in projects that are not set up. Each teammate needs it; for a team that should get GraphWard with a clone, use `npx graphward@latest`. The workflows are named `/graphward:graphward`, `/graphward:analyze-impact` and so on.
+
 To set up without prompts (CI, scripts), run `npx graphward@latest --yes`.
 
 Needs Node.js 20.11+.

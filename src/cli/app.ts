@@ -95,6 +95,7 @@ Options:
   --ide <id>                Choose agents yourself (repeatable): ${IDE_IDS.join(", ")}
   --full                    Add the semantic search: downloads tools once, takes minutes to index
   --lightweight             Built-in search only (the default); download nothing
+  --plugin                  For the Claude Code plugin: keep its hooks, skills and MCP server out of the project
   --json                    Machine-readable output (status, verify)
   --version, --help         Show the version or this help
 
@@ -551,7 +552,7 @@ async function readStdin(): Promise<string> {
 }
 
 /** Flags `graphward` accepts without a command (the setup flow). */
-function startInvocation(args: string[]): { yes: boolean; ides: IdeId[]; profile?: "full" | "lightweight"; offline: boolean } | undefined {
+function startInvocation(args: string[]): { yes: boolean; ides: IdeId[]; profile?: "full" | "lightweight"; offline: boolean; plugin?: boolean } | undefined {
   const parsed: ReturnType<typeof startInvocation> & object = { yes: false, ides: [], offline: false };
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -562,6 +563,7 @@ function startInvocation(args: string[]): { yes: boolean; ides: IdeId[]; profile
       parsed.profile = profile;
     }
     else if (arg === "--offline") parsed.offline = true;
+    else if (arg === "--plugin") parsed.plugin = true;
     else if (arg === "--ide" || arg.startsWith("--ide=")) {
       const value = arg === "--ide" ? args[++index] : arg.slice("--ide=".length);
       if (!value) throw new Error("--ide requires a value.");
@@ -595,7 +597,7 @@ export async function main(): Promise<void> {
     if (!args.length && !ui.interactive) { output.write(usage()); return; }
     if (!ui.interactive && !start.yes) throw new Error("No terminal to ask in: run `graphward --yes` to set up with the detected agents, or see `graphward --help`.");
     const { runStart } = await import("./setup-flow.js");
-    process.exitCode = await runStart(ui, { root: process.cwd(), version: await packageVersion(), yes: start.yes, ides: start.ides, profile: start.profile, offline: start.offline });
+    process.exitCode = await runStart(ui, { root: process.cwd(), version: await packageVersion(), yes: start.yes, ides: start.ides, profile: start.profile, offline: start.offline, plugin: start.plugin });
     return;
   }
   if (args[0] === "status") {
