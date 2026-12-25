@@ -1,7 +1,8 @@
+import { replaceFile } from "../process/replace-file.js";
 import { hostEnv } from "../process/host-env.js";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Category, RouteEntry, RuleFinding, Severity } from "./rules.js";
 import { lockIsHeld } from "../manifest/lock.js";
@@ -73,7 +74,7 @@ async function load(root: string): Promise<Store> {
 async function writeAtomic(file: string, text: string): Promise<void> {
   const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   await writeFile(temp, text);
-  await rename(temp, file);
+  await replaceFile(temp, file);
 }
 
 async function save(root: string, store: Store): Promise<void> {

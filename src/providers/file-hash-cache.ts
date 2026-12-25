@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, stat, writeFile, rm } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile, rm } from "node:fs/promises";
+import { replaceFile } from "../process/replace-file.js";
 import path from "node:path";
 
 /**
@@ -74,7 +75,7 @@ export class FileHashCache {
     try {
       await mkdir(path.dirname(location), { recursive: true });
       await writeFile(temporary, JSON.stringify({ schemaVersion: CACHE_SCHEMA, entries: this.entries } satisfies CacheFile));
-      await rename(temporary, location);
+      await replaceFile(temporary, location);
       this.dirty = false;
     } catch { await rm(temporary, { force: true }).catch(() => {}); /* the cache is an optimisation only */ }
   }

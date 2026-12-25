@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, writeFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { readSharedFile } from "../process/replace-file.js";
 import { runProcess } from "../process/index.js";
 import { hostEnv } from "../process/host-env.js";
 import { parseGitStatusPaths } from "./git-paths.js";
@@ -315,7 +316,7 @@ function validRecord(value: unknown): value is VerificationRecord {
 
 export async function readRecords(root: string): Promise<VerificationRecord[]> {
   try {
-    const parsed = JSON.parse(await readFile(recordPath(root), "utf8")) as unknown;
+    const parsed = JSON.parse(await readSharedFile(recordPath(root))) as unknown;
     return Array.isArray(parsed) ? parsed.filter(validRecord) : [];
   } catch {
     try {

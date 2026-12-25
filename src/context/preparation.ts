@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import { loadGwConfig } from "../config/index.js";
 import { acquireLock } from "../manifest/lock.js";
 import { buildGraph, ensureFreshGraph, GRAPH_REBUILD_MARKER } from "../graph/index.js";
@@ -176,7 +177,7 @@ export async function prepareTaskContext(root: string, options: {
     const location = path.join(root, CONTEXT_PREPARATION_PATH);
     await mkdir(path.dirname(location), { recursive: true });
     const temporary = `${location}.tmp-${randomUUID()}`;
-    await writeFile(temporary, JSON.stringify(receipt, null, 2) + "\n"); await rename(temporary, location);
+    await writeFile(temporary, JSON.stringify(receipt, null, 2) + "\n"); await replaceFile(temporary, location);
     return receipt;
   } finally { await release(); }
 }

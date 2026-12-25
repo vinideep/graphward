@@ -3,10 +3,11 @@
  * process and the bytes it is checking, and the checks that already passed on those bytes.
  * Neither is a verdict. Only a completed run writes a verification record.
  */
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { readSharedFile, removeFile, replaceFile } from "../process/replace-file.js";
 import type { CommandRun } from "./index.js";
 
 const DIR = ".graphward/.verify";
@@ -34,12 +35,12 @@ async function writeJson(root: string, file: string, value: unknown): Promise<vo
   const target = path.join(root, DIR, file);
   await mkdir(path.dirname(target), { recursive: true });
   const temporary = `${target}.tmp-${randomUUID()}`;
-  try { await writeFile(temporary, JSON.stringify(value), "utf8"); await rename(temporary, target); }
+  try { await writeFile(temporary, JSON.stringify(value), "utf8"); await replaceFile(temporary, target); }
   finally { await rm(temporary, { force: true }); }
 }
 
 async function readJson<T>(root: string, file: string): Promise<T | undefined> {
-  try { return JSON.parse(await readFile(path.join(root, DIR, file), "utf8")) as T; } catch { return undefined; }
+  try { return JSON.parse(await readSharedFile(path.join(root, DIR, file))) as T; } catch { return undefined; }
 }
 
 /** The verification another process is running for this project right now, if any. */
@@ -58,7 +59,7 @@ export async function markRunning(root: string, plannedCommands: string[], files
   await writeJson(root, RUNNING_FILE, marker).catch(() => {});
   return {
     update: async command => { try { if (await mine()) await writeJson(root, RUNNING_FILE, { ...marker, currentCommand: command }); } catch { /* advisory */ } },
-    clear: async () => { try { if (await mine()) await rm(path.join(root, DIR, RUNNING_FILE), { force: true }); } catch { /* advisory */ } },
+    clear: async () => { try { if (await mine()) await removeFile(path.join(root, DIR, RUNNING_FILE)); } catch { /* advisory */ } },
   };
 }
 
@@ -81,5 +82,5 @@ export async function savePassedCheck(root: string, key: string, run: CommandRun
 }
 
 export async function clearProgress(root: string): Promise<void> {
-  await rm(path.join(root, DIR, PROGRESS_FILE), { force: true }).catch(() => {});
+  await removeFile(path.join(root, DIR, PROGRESS_FILE)).catch(() => {});
 }

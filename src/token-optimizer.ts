@@ -71,8 +71,10 @@ export function selectWorkflowMode(content: string, mode: WorkflowMode = "strict
   return rendered;
 }
 
-export function generateWorkflowRouting(skillsDir = ".claude/skills", briefsAvailable = true, mode: WorkflowMode = "strict"): string {
+/** `installed` limits the table to the workflows this project has; a row for any other one leads nowhere. */
+export function generateWorkflowRouting(skillsDir = ".claude/skills", briefsAvailable = true, mode: WorkflowMode = "strict", installed?: readonly string[]): string {
   const rows = (Object.entries(WORKFLOW_SKILL_ROUTING) as [string, { primary: string[]; optional: string[] }][])
+    .filter(([cmd]) => !installed || installed.includes(cmd))
     .map(([cmd, r]) => {
       const concise = mode === "concise" && cmd === "graphward";
       const primarySkills = concise ? ["graphward-skill"] : r.primary;

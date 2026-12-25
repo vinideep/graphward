@@ -1,3 +1,4 @@
+import { replaceFile } from "../process/replace-file.js";
 import { ensureWorker, queryWorker, workerSocket } from "./cce-worker.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, writeFile, cp, mkdtemp, rm } from "node:fs/promises";
@@ -118,14 +119,14 @@ async function writeAtomic(location: string, value: unknown): Promise<void> {
   const temporary = `${location}.tmp-${randomUUID()}`;
   await mkdir(path.dirname(location), { recursive: true });
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  await rename(temporary, location);
+  await replaceFile(temporary, location);
 }
 
 async function writeTextAtomic(location: string, value: string): Promise<void> {
   const temporary = `${location}.tmp-${randomUUID()}`;
   await mkdir(path.dirname(location), { recursive: true });
   await writeFile(temporary, value, "utf8");
-  await rename(temporary, location);
+  await replaceFile(temporary, location);
 }
 
 async function readJson<T>(location: string): Promise<T | undefined> {

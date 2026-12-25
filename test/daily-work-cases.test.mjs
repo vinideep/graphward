@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildGraph } from '../dist/graph/index.js';
@@ -358,8 +358,8 @@ test('what a request asks for decides the questions, also in a web project', asy
 });
 
 test('a test that starts the changed file as a program runs at Stop', async t => {
-  const starts = body => `import test from "node:test";\nimport assert from "node:assert";\nimport path from "node:path";\nimport { execFileSync } from "node:child_process";\n${body}\n`;
-  for (const cli of ['const cli = "src/cli.js";', 'const cli = path.join(process.cwd(), "src", "cli.js");', 'const cli = new URL("../src/cli.js", import.meta.url).pathname;']) {
+  const starts = body => `import test from "node:test";\nimport assert from "node:assert";\nimport path from "node:path";\nimport { fileURLToPath } from "node:url";\nimport { execFileSync } from "node:child_process";\n${body}\n`;
+  for (const cli of ['const cli = "src/cli.js";', 'const cli = path.join(process.cwd(), "src", "cli.js");', 'const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));']) {
     const root = await project(t, { ...shop, 'src/cli.js': 'console.log("a");\n', 'test/cli.test.js': starts(`${cli}\ntest("prints a", () => assert.equal(execFileSync(process.execPath, [cli], { encoding: "utf8" }), "a\\n"));`) });
     await hook('user-prompt-submit', root, { prompt: 'go on' });
     await put(root, { 'src/cli.js': 'console.log("b");\n' });
@@ -377,7 +377,7 @@ test('which program a test starts: the file it runs, not a path it mentions', as
   const child = 'import { exec, execFile, execFileSync, execSync, fork, spawn } from "node:child_process";\nimport path from "node:path";\nimport { promisify } from "node:util";\n';
   const starts = (body, test = 'test/cli.test.js') => programsStarted(test, `${child}${body}\n`).map(item => item.path);
   for (const body of ['execFileSync(process.execPath, ["src/cli.js", "--help"]);', 'execFileSync("node", ["--no-warnings", "-r", "./setup.js", "src/cli.js"]);', 'const args = ["src/cli.js"]; spawn("node", args);', 'execSync("node src/cli.js --help | head -1");', 'fork(new URL("../src/cli.js", import.meta.url));', 'const run = promisify(execFile); await run("node", [path.join(__dirname, "..", "src", "cli.js")]);',
-    'const root = path.resolve(__dirname, ".."); exec(`node ${path.join(root, "src/cli.js")} list`);', 'spawn("node", ["src/cli.js"], { cwd: path.join(__dirname, "..") });', 'spawn("npx", ["tsx", "src/cli.js"]);', 'new Worker(new URL("../src/cli.js", import.meta.url));'])
+    'const root = path.resolve(__dirname, ".."); exec(`node ${path.join(root, "src/cli.js")} list`);', 'spawn("node", ["src/cli.js"], { cwd: path.join(__dirname, "..") });', 'spawn("npx", ["tsx", "src/cli.js"]);', 'new Worker(new URL("../src/cli.js", import.meta.url));', 'execFileSync("node", [new URL("../src/cli.js", import.meta.url).pathname]);'])
     assert.deepEqual(starts(body), ['src/cli.js'], body);
   for (const body of ['/^src/.exec("src/cli.js");', 'execFileSync("git", ["add", "x"]); check("src/cli.js");', 'execFileSync("node", ["scripts/lint.js", "src/cli.js"]);', 'execFileSync("cat", ["src/cli.js"]);', 'spawn("node", ["src/cli.js"], { cwd: temporary });', 'const files = { "src/cli.js": "x" }; execSync("node build.js");', 'spawn("node", [name], {});', 'execFileSync("node", ["-e", "1", "src/cli.js"]);'])
     assert.ok(!starts(body).includes('src/cli.js'), body);
@@ -462,7 +462,9 @@ test('a wider failure is said once, and not after the configuration file behind 
   delete process.env.GRAPHWARD_NO_BACKGROUND_VERIFY; process.env.GRAPHWARD_BACKGROUND_VERIFY = '1';
   t.after(() => { for (const [name, value] of Object.entries(env)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
   const cartTest = body => `import test from "node:test";\nimport assert from "node:assert";\nimport { readFileSync } from "node:fs";\nimport { cart } from "../src/cart.js";\n${body}\n`;
-  const failedInBackground = async root => { for (let i = 0; i < 150; i++) { const [record] = await readRecords(root); if (record?.origin === 'background' && !(await runningVerification(root))) return record.verdict === 'fail'; await sleep(100); } return false; };
+  const failedInBackground = async root => { for (let i = 0; i < 150; i++) { const [record] = await readRecords(root); if (record?.origin === 'background' && !(await runningVerification(root))) return record.verdict === 'fail'; await sleep(100); }
+    // What there is to see when a background run never reports.
+    throw new Error(`no background result: ${JSON.stringify({ running: await runningVerification(root), records: (await readRecords(root)).map(record => [record.origin, record.verdict, record.createdAt]), files: await readdir(path.join(root, '.graphward/.verify')) })}`); };
   await Promise.all([
     ...[{ 'site.css': 'a{}\n' }, { 'README.md': '# x\n' }, undefined].map(async other => { // still said after a commit or an unrelated file
       const root = await project(t, { ...shop, 'test/cart.test.js': cartTest('test("far", () => assert.equal(cart([1])[0], 99));') }, { earlyVerify: 'off' });

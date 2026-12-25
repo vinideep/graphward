@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
+import { readSharedFile, removeFile, replaceFile } from '../process/replace-file.js';
 
 /**
  * Someone else holds the lock. While a released lock is still being deleted, Windows answers
@@ -38,7 +39,7 @@ export async function acquireLock(root: string, options?: LockOptions): Promise<
       try { await handle.writeFile(owner); } finally { await handle.close(); }
       return async () => {
         // A delayed release must never remove a replacement owner's lock.
-        try { if (await fs.readFile(lockFile, 'utf8') === owner) await fs.unlink(lockFile); }
+        try { if (await readSharedFile(lockFile) === owner) await removeFile(lockFile); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       };
     } catch (error) {
@@ -93,7 +94,7 @@ export async function writeProtectedFile(
   await withLock(root, async () => {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     const temporary = `${filePath}.tmp-${randomUUID()}`;
-    try { await fs.writeFile(temporary, content, 'utf8'); await fs.rename(temporary, filePath); }
+    try { await fs.writeFile(temporary, content, 'utf8'); await replaceFile(temporary, filePath); }
     finally { await fs.rm(temporary, { force: true }); }
   }, options);
 }

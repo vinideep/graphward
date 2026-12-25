@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { providerStatus } from "./manager.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
@@ -55,7 +56,7 @@ async function writeAtomic(location: string, value: unknown): Promise<void> {
   const temporary = `${location}.tmp-${randomUUID()}`;
   await mkdir(path.dirname(location), { recursive: true });
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  await rename(temporary, location);
+  await replaceFile(temporary, location);
 }
 
 /** Run Graphify only against GraphWard's policy-filtered mirror in deterministic code-only mode. */

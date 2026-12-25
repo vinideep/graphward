@@ -1,5 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import type { DependencyGraph } from "../graph/schema.js";
 import { parseRequirements } from "./check.js";
 import { SPEC_DIR, loadSession } from "./session.js";
@@ -89,7 +90,7 @@ export async function writeTickets(root: string, slug: string, inputs: TicketInp
   await mkdir(dir, { recursive: true });
   const target = path.join(dir, "tickets.json");
   await writeFile(`${target}.tmp-${process.pid}`, `${JSON.stringify({ schemaVersion: 1, slug, writtenAt: new Date().toISOString(), tickets }, null, 2)}\n`, "utf8");
-  await rename(`${target}.tmp-${process.pid}`, target);
+  await replaceFile(`${target}.tmp-${process.pid}`, target);
   await writeFile(path.join(dir, "tickets.md"), renderTickets(slug, tickets, [...known]), "utf8");
   return { tickets, warnings };
 }

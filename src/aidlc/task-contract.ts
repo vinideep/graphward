@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { replaceFile } from "../process/replace-file.js";
 import { toCanonicalPath, computeProviderSourceSnapshot, type ProviderSourceSnapshot } from "../providers/workspace.js";
 import { withLock } from "../manifest/lock.js";
 import { classifyRequest, getEngineeringContext } from "../context/orchestrator.js";
@@ -223,7 +224,7 @@ export function validateTaskContract(input: unknown): TaskContract {
 }
 async function atomic(location: string, value: unknown) {
   await mkdir(path.dirname(location), { recursive: true }); const temporary = `${location}.tmp-${randomUUID()}`;
-  try { await writeFile(temporary, JSON.stringify(value, null, 2) + "\n"); await rename(temporary, location); }
+  try { await writeFile(temporary, JSON.stringify(value, null, 2) + "\n"); await replaceFile(temporary, location); }
   finally { const { rm } = await import("node:fs/promises"); await rm(temporary, { force: true }); }
 }
 export async function loadTask(root: string, taskId: string): Promise<TaskDecisionReceipt | undefined> {

@@ -336,7 +336,7 @@ async function skillBundle(owner: IdeId, p: SkillBundleProfile): Promise<Rendere
     p.emitBriefs ? generateAllSkillBriefs(skillNames, workflowMode).then((generated) =>
       skillNames.map((name) => file(`${resourceDirectory}/${name}/SKILL-BRIEF.md`, generated.get(name) ?? "", owner))) : Promise.resolve([]),
   ]);
-  const routing = generateWorkflowRouting(resourceDirectory, p.emitBriefs, workflowMode);
+  const routing = generateWorkflowRouting(resourceDirectory, p.emitBriefs, workflowMode, activeWorkflows());
   return [
     file(p.indexPath, index, owner),
     file(p.routingPath, routing, owner),
