@@ -100,7 +100,7 @@ try {
   const original = path.join(base, "first", "web");
   put(original, web);
   first.git(original, "init", "-q");
-  const setup = first.graphward(original, "--yes", "--lightweight", "--ide", "claude-code");
+  const setup = first.graphward(original, "--yes", "--ide", "claude-code");
   check("setup works without questions", setup.status === 0 && /is set up/.test(setup.text), setup.text);
   const healthy = first.graphward(original, "status");
   check("a new project is healthy", healthy.status === 0 && /All good/.test(healthy.text), healthy.text);

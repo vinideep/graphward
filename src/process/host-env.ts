@@ -14,6 +14,15 @@ export function hostEnv(): NodeJS.ProcessEnv {
   return store.getStore() ?? process.env;
 }
 
+/**
+ * The environment for git commands. `git status` and `git diff` briefly take `.git/index.lock` just
+ * to save a refreshed cache; GraphWard runs them in the background, where that made the user's own
+ * `git add` or `git commit` fail with "index.lock: File exists". Commands that must lock still do.
+ */
+export function gitEnv(env: NodeJS.ProcessEnv = hostEnv()): NodeJS.ProcessEnv {
+  return { ...env, GIT_OPTIONAL_LOCKS: "0" };
+}
+
 export function withHostEnv<T>(env: NodeJS.ProcessEnv | undefined, run: () => T): T {
   return env ? store.run(env, run) : run();
 }

@@ -14,11 +14,22 @@ Run this inside your project:
 npx graphward@latest
 ```
 
-That's the whole setup. GraphWard detects your coding agents (Claude Code, Codex, Cursor, …), asks whether you want **Full** setup (semantic code search plus structural analysis, recommended) or **Lightweight** (built-in only, nothing downloaded), shows each step as it runs, and tells you what to do next. Then open your agent in the project and just ask.
+That's the whole setup. GraphWard detects your coding agents (Claude Code, Codex, Cursor, …), asks how to search your code (the **built-in** search is recommended: ready in seconds, nothing downloaded), shows each step as it runs, and tells you what to do next. Then open your agent in the project and just ask.
 
 To set up without prompts (CI, scripts), run `npx graphward@latest --yes`.
 
-Needs Node.js 20.11+. Full setup also uses `uv` and Python 3.11+ for its search tools; when they are missing it falls back to the built-in search and says so.
+Needs Node.js 20.11+.
+
+**Semantic search is optional.** `npx graphward@latest --full` adds a search that also finds code by meaning, in a new project or one that is already set up; `--lightweight` goes back to the built-in search. It runs on your machine, needs `uv` and Python 3.11+, downloads its tools once and takes minutes to index a larger project. We asked both searches 120 questions about 180 files (35,000 lines) of Python's standard library, with the documentation comments removed:
+
+| | Built-in | With semantic search |
+|---|---|---|
+| Setup | 2 seconds | almost 7 minutes |
+| Right file first | 72 of 120 | 72 of 120 |
+| Right file in the first three | 92 of 120 | 101 of 120 |
+| Right file in the first ten | 102 of 120 | 116 of 120 |
+
+Semantic search helps most when a question uses other words than the code does.
 
 ## Commands
 
@@ -30,7 +41,7 @@ Needs Node.js 20.11+. Full setup also uses `uv` and Python 3.11+ for its search 
 | `graphward verify` | Run the tests affected by your changes (`--full` runs everything) |
 | `graphward uninstall` | Remove GraphWard from this project |
 
-Scripts and CI: `graphward --yes` sets up without questions (detected agents, full setup); add `--ide <id>` to choose agents and `--lightweight` to skip downloads. Colours and animation turn off automatically in CI, in pipes and with `NO_COLOR`. `status --json` and `verify --json` print machine-readable results.
+Scripts and CI: `graphward --yes` sets up without questions (detected agents, built-in search); add `--ide <id>` to choose agents and `--full` for the semantic search. Colours and animation turn off automatically in CI, in pipes and with `NO_COLOR`. `status --json` and `verify --json` print machine-readable results.
 
 Older commands (`initialize`, `install`, `health`, `freshness`, `map`, `gate`, …) still work for existing setups and are listed by `graphward --help --all`; they are documented in the advanced reference below.
 
@@ -47,7 +58,7 @@ Older commands (`initialize`, `install`, `health`, `freshness`, `map`, `gate`, �
 
 Results depend on integration, context coverage, requirements quality and meaningful tests.
 
-**Kept light by default.** The MCP server lists 15 core tools instead of 31. Agents that load every tool schema up front use about 55% fewer tokens for them. The other tools still answer when called by name. To list them all, add `"mcp": { "tools": "all" }` to `.graphward/gw.config.json`. On projects with more than 400 source files, setup builds the semantic search index in the background and uses built-in search until the index is ready.
+**Kept light by default.** The MCP server lists 15 core tools instead of 31. Agents that load every tool schema up front use about 55% fewer tokens for them. The other tools still answer when called by name. To list them all, add `"mcp": { "tools": "all" }` to `.graphward/gw.config.json`. A new project gets 10 to 25 files from GraphWard, depending on the agent; `graphward skill` lists the internal guides that are no longer copied into it, and `graphward skill <name>` prints one. With `--full`, projects with more than 400 source files build the semantic search index in the background and uses built-in search until the index is ready.
 
 ### During a Claude Code session
 

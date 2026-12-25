@@ -25,7 +25,7 @@ import { computeFreshness } from "../freshness/index.js";
 import { defaultGwConfig, loadGwConfig } from "../config/index.js";
 import { toCanonicalPath } from "../providers/workspace.js";
 import { execFile, spawn } from "node:child_process";
-import { hostEnv } from "../process/host-env.js";
+import { gitEnv } from "../process/host-env.js";
 import { backgroundCwd, backgroundEnv } from "../process/background.js";
 import { typedPrompt } from "./machine-messages.js";
 import { acquireLock, withLock } from "../manifest/lock.js";
@@ -1157,7 +1157,7 @@ async function saveReadOnlyState(root: string, identity: string, state: ReadOnly
  * detect corruption; they are not tamper-proof native-host attestations. */
 async function stopFingerprint(root: string): Promise<string | undefined> {
   const git = (args: string[]) => new Promise<string>((resolve, reject) => {
-    execFile("git", args, { cwd: root, env: hostEnv(), encoding: "utf8", timeout: 10_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    execFile("git", args, { cwd: root, env: gitEnv(), encoding: "utf8", timeout: 10_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout));
   });
   try {
     const canonicalRoot = toCanonicalPath(root);

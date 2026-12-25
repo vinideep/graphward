@@ -32,9 +32,10 @@ export const BACKGROUND_INDEX_ABOVE_FILES = 400;
 export interface FlowOptions {
   root: string;
   version: string;
-  /** Non-interactive: accept detected agents and the full profile. */
+  /** Non-interactive: accept detected agents and the built-in search. */
   yes?: boolean;
   ides?: IdeId[];
+  /** Chosen on the command line (`--full`, `--lightweight`); also switches a project that is already set up. */
   profile?: Profile;
   offline?: boolean;
 }
@@ -46,6 +47,7 @@ export async function runStart(ui: Ui, options: FlowOptions): Promise<number> {
   ui.intro(`GraphWard ${options.version}`, displayPath(options.root));
   try {
     if (isInstalled(options.root)) {
+      if (options.profile) return await runSwitchSearch(ui, options, options.profile);
       const action = options.yes || !ui.interactive ? "update" : await ui.select("GraphWard is already set up here. What do you want to do?", [
         { value: "update", label: "Update", hint: "refresh the agent integration and code graph" },
         { value: "status", label: "Show status" },
@@ -79,9 +81,9 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
       : await ui.multiselect("Which coding agents do you use here?", order.map(id => ({ value: id, label: IDE_LABELS[id], hint: detected.includes(id) ? "detected" : undefined })), initial, { required: true });
     if (options.yes || !ui.interactive) ui.note([`Agents: ${ides.map(id => IDE_LABELS[id]).join(", ")}${detected.length ? " (detected)" : ""}`]);
   }
-  const profile: Profile = options.profile ?? (options.yes || !ui.interactive ? "full" : await ui.select("How should GraphWard search your code?", [
-    { value: "full", label: "Full", hint: "recommended: semantic code search + structural analysis (local, may download tools once)" },
-    { value: "lightweight", label: "Lightweight", hint: "built-in graph and search only, nothing downloaded" },
+  const profile: Profile = options.profile ?? (options.yes || !ui.interactive ? "lightweight" : await ui.select("How should GraphWard search your code?", [
+    { value: "lightweight", label: "Built-in", hint: "recommended: ready in seconds, nothing downloaded" },
+    { value: "full", label: "Built-in and semantic", hint: "also finds code by meaning; downloads tools once and takes minutes to index (runs locally)" },
   ] as Choice<Profile>[]));
 
   const { runInitialization } = await import("../orchestrators/initialize.js");
@@ -104,7 +106,7 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
   ui.note([
     `${ui.dim("Agents")}     ${result.setup.ides.map(id => IDE_LABELS[id] ?? id).join(", ")}`,
     `${ui.dim("Code graph")} ${result.setup.graph ? `${plural(result.setup.graph.fileCount, "file")}, ${plural(result.setup.graph.edgeCount, "link")}` : "not built"}`,
-    `${ui.dim("Search")}     ${profile === "lightweight" ? "built-in" : providers.join(" · ") || "built-in"}`,
+    `${ui.dim("Search")}     ${profile === "lightweight" ? `built-in ${ui.dim("(graphward --full adds search by meaning)")}` : providers.join(" · ") || "built-in"}`,
     ...(indexing ? [`${ui.dim("           ")}semantic index is building in the background; built-in search is used until it is ready`] : []),
     ...result.providers.statuses.flatMap(status => failed.includes(status) ? [searchProblem(ui, status.displayName, status.name === "cce" ? result.cce : result.graphify)]
       : status.health !== "healthy" && status.health !== "disabled" ? [searchProblem(ui, status.displayName, status, "graphward providers install")] : []),
@@ -133,6 +135,22 @@ export function nextSteps(ui: Ui, ides: IdeId[], root?: string): string[] {
   if (root && ides.includes("cline")) lines.push(...clineSetupStep(root));
   lines.push(ui.dim(`Check on it any time with ${"graphward status"}.`));
   return lines;
+}
+
+/** `graphward --full` or `--lightweight` where GraphWard is set up already: change the search, then update. */
+async function runSwitchSearch(ui: Ui, options: FlowOptions, profile: Profile): Promise<number> {
+  const { updateProviderConfig } = await import("../config/index.js");
+  const { prepareProviders } = await import("../providers/index.js");
+  await updateProviderConfig(options.root, { policy: profile === "full" ? "auto" : "native" });
+  if (profile === "full") {
+    const { statuses } = await ui.step("Setting up the semantic search", update => prepareProviders(options.root, {
+      installMissing: true, offline: options.offline,
+      onProgress: message => { const phase = friendlyPhase(message); if (phase) update(phase); },
+    }), result => result.statuses.every(status => status.health === "healthy") ? "Semantic search is installed" : "Semantic search is not complete");
+    const missing = statuses.filter(status => status.health !== "healthy");
+    if (missing.length) ui.note(missing.map(status => searchProblem(ui, status.displayName, status, "graphward providers install")));
+  } else ui.note(["Search: built-in only."]);
+  return await runUpdate(ui, options, { framed: true });
 }
 
 export async function runUpdate(ui: Ui, options: FlowOptions & { force?: boolean }, display: { framed?: boolean } = {}): Promise<number> {
