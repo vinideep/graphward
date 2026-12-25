@@ -66,8 +66,9 @@ function parseReferences(content: string, annotationsOnly = false): CitationRefe
   let expanded = 0;
   const seenTokens = new Set<string>();
   for (const fragment of fragments) {
-    // URLs are external data, never repository citations.
-    const text = fragment.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s`]+/gi, "");
+    // URLs are external data, never repository citations. Neither are the graph's own names: until
+    // 1.7.1, setup wrote `module:dist/app.js` for an import of a file that does not exist.
+    const text = fragment.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s`]+/gi, "").replace(/(?<![\w./\\-])module:[^\s`]+/g, "");
     for (const match of text.matchAll(new RegExp(REF_PATH.source, "g"))) {
       const token = match[0].replace(/,+$/, "");
       if (seenTokens.has(token)) continue;
@@ -481,6 +482,8 @@ export async function checkEvidenceHashes(root: string): Promise<EvidenceReport>
     else if (recordedDoc.hash !== createHash("sha256").update(await readFile(file)).digest("hex")) reason = "Document changed since its snapshot; re-verify it and run `gw evidence-record .`.";
     if (recordedDoc && !reason) for (const citation of recordedDoc.citations) {
       const result = resultsByCitation.get(citation);
+      // How `module:dist/app.js` was recorded until 1.7.1: the tail of a graph name, not a file.
+      if (!result && citation.startsWith("e:invalid:")) continue;
       if (!result || result.status !== "ok") { reason = `Citation ${citation} is ${result?.status ?? "missing"}.`; break; }
       if (!recordedDoc.sourceHashes?.[result.file]) { reason = `Snapshot lacks a hash for cited source ${result.file}; run \`gw evidence-record .\`.`; break; }
       if (!checkedSourceHashes.has(result.file)) checkedSourceHashes.set(result.file, await access.hash(result.file));
