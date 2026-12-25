@@ -44,12 +44,20 @@ async function tmpProject() {
   return mkdtemp(path.join(tmpdir(), "ei-integ-"));
 }
 
+/** Only a project that asks for the AI-DLC workflows gets the internal engines as files. */
+async function aidlcProject() {
+  const root = await tmpProject();
+  await mkdir(path.join(root, ".graphward"));
+  await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ aidlc: "on" }));
+  return root;
+}
+
 async function read(root, relative) {
   return readFile(path.join(root, relative), "utf8");
 }
 
 test("CLI writes WORKFLOW-ROUTING.md and SKILLS-INDEX.md for claude-code", async () => {
-  const root = await tmpProject();
+  const root = await aidlcProject();
   const result = cli(["install", root, "--ide", "claude-code", "--yes"]);
   assert.equal(result.status, 0, `CLI exited ${result.status}:\n${result.stderr}`);
 
@@ -132,7 +140,7 @@ test("CLI requires explicit expert acknowledgement before exposing raw provider 
 });
 
 test("on-disk skills start with frontmatter and use literal paths", async () => {
-  const root = await tmpProject();
+  const root = await aidlcProject();
   const result = cli(["install", root, "--ide", "claude-code", "--yes"]);
   assert.equal(result.status, 0, `CLI exited ${result.status}:\n${result.stderr}`);
 
@@ -146,7 +154,7 @@ test("on-disk skills start with frontmatter and use literal paths", async () => 
 });
 
 test("CLI writes SKILL-BRIEF.md smaller than SKILL.md for claude-code", async () => {
-  const root = await tmpProject();
+  const root = await aidlcProject();
   const result = cli(["install", root, "--ide", "claude-code", "--yes"]);
   assert.equal(result.status, 0, `CLI exited ${result.status}:\n${result.stderr}`);
 
@@ -294,7 +302,7 @@ test("second run (update) is idempotent — zero conflicts and zero changes", as
 });
 
 test("CLI applies SmartCrush to command files (no bare 'version:' key in frontmatter)", async () => {
-  const root = await tmpProject();
+  const root = await aidlcProject();
   const result = cli(["install", root, "--ide", "claude-code", "--yes"]);
   assert.equal(result.status, 0, `CLI exited ${result.status}:\n${result.stderr}`);
 

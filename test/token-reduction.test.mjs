@@ -170,7 +170,7 @@ test("all adapters ship SmartCrushed skill files with literal paths and byte-0 f
   for (const ide of Object.keys(MIN_REDUCTION_PCT)) {
     if (skippedIDEs.has(ide)) continue;
 
-    const files = await renderAdapters([ide]);
+    const files = await renderAdapters([ide], fullRoot);
     const skillFile = files.find(f => f.path.endsWith("/aidlc-lifecycle-engine/SKILL.md"));
     assert.ok(skillFile, `${ide}: aidlc-lifecycle-engine/SKILL.md not found`);
 
@@ -199,7 +199,7 @@ test("all skills-carrying adapters ship WORKFLOW-ROUTING.md and SKILLS-INDEX.md"
   for (const ide of Object.keys(MIN_REDUCTION_PCT)) {
     if (skippedIDEs.has(ide)) continue;
 
-    const files = await renderAdapters([ide]);
+    const files = await renderAdapters([ide], fullRoot);
     const paths = new Set(files.map(f => f.path));
 
     const routing = [...paths].find(p => p.endsWith("WORKFLOW-ROUTING.md"));
@@ -215,7 +215,7 @@ test("all skills-carrying adapters ship WORKFLOW-ROUTING.md and SKILLS-INDEX.md"
 });
 
 test("commandcode adapter ships SKILL-BRIEF.md files (emitBriefs: true)", async () => {
-  const files = await renderAdapters(["commandcode"]);
+  const files = await renderAdapters(["commandcode"], fullRoot);
   const paths = new Set(files.map(f => f.path));
 
   assert.ok(
@@ -259,7 +259,7 @@ test("the full AGENTS.md block carries the 'prefer persisted intelligence' direc
 test("KV-cache pinned routing files sort first across every IDE that ships them", async () => {
   const idesTested = ["claude-code", "github-copilot", "gemini-cli", "commandcode", "antigravity", "codex"];
   for (const ide of idesTested) {
-    const files = await renderAdapters([ide]);
+    const files = await renderAdapters([ide], fullRoot);
     const routing = files.findIndex(f => f.path.endsWith("WORKFLOW-ROUTING.md"));
     const index   = files.findIndex(f => f.path.endsWith("SKILLS-INDEX.md"));
     const firstNonPinned = files.findIndex(

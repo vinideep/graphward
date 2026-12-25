@@ -315,10 +315,11 @@ test('the first index on a machine may download the search model; later ones sta
   const providerHome = path.join(root, '.graphward/provider-home');
   const environments = [], progress = [];
   let exitCode = 0, failure = '';
+  let timedOut = false;
   const runner = async request => {
     if (request.args?.[0] === '--version') return { command: request.command, args: request.args, exitCode: 0, stdout: 'cce 0.4.25', stderr: '', timedOut: false };
     environments.push(request.env);
-    return { command: request.command, args: request.args ?? [], exitCode, stdout: 'ok', stderr: failure, timedOut: false };
+    return { command: request.command, args: request.args ?? [], exitCode, stdout: 'ok', stderr: failure, timedOut };
   };
   const clean = { ...process.env }; delete clean.HF_HUB_OFFLINE; delete clean.TRANSFORMERS_OFFLINE;
   const index = () => withHostEnv(clean, () => runCceIndex(root, { runner, providerHome, force: true, onProgress: message => progress.push(message) }));
@@ -337,7 +338,9 @@ test('the first index on a machine may download the search model; later ones sta
     assert.match(result.reason, reason);
     assert.ok(result.status.message.includes(stderr.split('\n').pop()), 'the real error is kept');
   }
-  exitCode = 0; failure = ''; environments.length = 1;
+  failure = ''; timedOut = true;
+  assert.match((await index()).reason, /^Indexing was stopped after 15 minutes: /);
+  exitCode = 0; timedOut = false; environments.length = 1;
 
   await save(root, { schemaVersion: 3, providers: { policy: 'auto', offline: true } });
   const refused = await index();

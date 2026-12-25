@@ -248,6 +248,8 @@ export async function runCceIndex(
     }
   };
 
+  // A detached background index blocks nobody, so it may take longer on a large or busy machine.
+  const minutes = process.env.GRAPHWARD_BACKGROUND_INDEX === "1" ? 60 : 15;
   let index;
   try {
     index = await runner({
@@ -255,8 +257,7 @@ export async function runCceIndex(
       args: ["index", "--full", "--path", toCanonicalPath(workspace.path)],
       cwd: project,
       env: cceEnv,
-      // A detached background index blocks nobody, so it may take longer on a large or busy machine.
-      timeoutMs: (process.env.GRAPHWARD_BACKGROUND_INDEX === "1" ? 60 : 15) * 60_000,
+      timeoutMs: minutes * 60_000,
       maxBuffer: 20 * 1024 * 1024,
       onChunk,
     });
@@ -271,7 +272,8 @@ export async function runCceIndex(
     const output = (index.stderr || index.error || "unknown error").trim();
     const last = (output.split("\n").map(line => line.trim()).filter(Boolean).pop() ?? "unknown error").slice(0, 200);
     const noModel = !modelReady && !(await embeddingModelReady(modelCache));
-    const reason = noModel && NETWORK_ERROR.test(output) ? "The search model (about 65 MB) could not be downloaded from huggingface.co; check the network or proxy."
+    const reason = index.timedOut ? `Indexing was stopped after ${minutes} minutes: this project is large for it, or the computer was busy or asleep.`
+      : noModel && NETWORK_ERROR.test(output) ? "The search model (about 65 MB) could not be downloaded from huggingface.co; check the network or proxy."
       : noModel && /embedding model|load model/i.test(output) ? `The search model (about 65 MB, from huggingface.co) could not be loaded; it may not have been downloaded. ${last}`
       : `Indexing failed: ${last}`;
     return { ok: false, degraded: true, reason, status: { ...status, health: "error", message: `CCE indexing failed: ${(index.stderr || index.error || "unknown error").trim().slice(-1000)}` }, workspaceHash: workspace.workspaceHash, message: "CCE index was not refreshed; GraphWard native scoped retrieval remains active." };

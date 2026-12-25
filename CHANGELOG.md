@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.0 - Unreleased
+
+- **Setup takes seconds.** The built-in search is now the default for new projects, and nothing is downloaded. The semantic search is an option: `graphward --full` adds it, also where GraphWard is set up already, and `graphward --lightweight` removes it again. Projects that use the semantic search keep it on `graphward update`. In our test on 180 files, setup went from almost 7 minutes to 2 seconds. Both searches put the right file first equally often; the semantic search has it in the first ten more often (116 against 102 of 120 questions).
+- **Far fewer files in your project.** A new project gets 12 files with Claude Code instead of 116, 18 with Cursor instead of 68 and 25 with Codex instead of 75. The internal guides stay in the package: `graphward skill <name>` prints one and `graphward skill` lists them. `graphward update` removes the old copies, except files you edited. To keep them as files, set `"instructions": "full"` in `.graphward/gw.config.json`.
+- **Fixed:** your own `git add` or `git commit` could fail with "index.lock: File exists" while GraphWard ran a check in the background.
+- **Fixed:** when indexing for the semantic search ran into its time limit, the message was "unknown error". It now says that it was stopped, after how long, and why that happens.
+
 ## 1.8.0 - 2026-12-25
 
 - **Edits made through the shell are seen.** Agents make many edits with `sed`, scripts and heredocs. These now get the caller note, the edit audit and the early test run, like any other edit. This works in a folder that holds several repositories too. A file another session wrote in the meantime is not taken for this one's, and what a command wrote before it failed is found with the next step.

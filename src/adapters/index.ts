@@ -14,21 +14,31 @@ import { MCP_TOOL_SUMMARY, mcpServerRegistration } from "../mcp/index.js";
 import { IDE_IDS, type IdeId, type RenderedFile } from "../types.js";
 import { HOST_PROFILES } from "./capabilities.js";
 import { resolveRuntimeInvocation, quoteShellArgument } from "../runtime/invocation.js";
-import { invocationPolicyDescription, invocationPolicyMarkdown, type SkillName } from "../routing/catalog.js";
+import { SKILL_INVOCATION_POLICIES, invocationPolicyDescription, invocationPolicyMarkdown, type SkillName } from "../routing/catalog.js";
 import { loadGwConfig, type WorkflowMode } from "../config/index.js";
 
 const BLOCK_ID = "graphward";
 
 /** What one render installs: every workflow and agent, or (the default) the core workflows only. */
-interface InstallSurface { workflows: readonly (typeof WORKFLOW_NAMES)[number][]; agents: readonly (typeof AGENT_NAMES)[number][] }
+interface InstallSurface {
+  workflows: readonly (typeof WORKFLOW_NAMES)[number][];
+  agents: readonly (typeof AGENT_NAMES)[number][];
+  /** The 48 internal engines as files, with their two overviews. Otherwise `graphward skill <name>` prints one. */
+  engines: boolean;
+}
 const surfaceStore = new AsyncLocalStorage<InstallSurface>();
 const activeWorkflows = () => surfaceStore.getStore()?.workflows ?? WORKFLOW_NAMES;
 const activeAgents = () => surfaceStore.getStore()?.agents ?? AGENT_NAMES;
+const enginesAsFiles = () => surfaceStore.getStore()?.engines ?? true;
 
-/** `"aidlc": "on"` (or true) installs the AI-DLC workflows and specialist agents. */
+/**
+ * `"aidlc": "on"` (or true) installs the AI-DLC workflows and specialist agents. Those, and the full
+ * instructions, name engine files; a default project had 100 of them in Git that nobody opened.
+ */
 export function installSurface(config: { readonly [key: string]: unknown }): InstallSurface {
   const full = config.aidlc === true || config.aidlc === "on";
-  return full ? { workflows: WORKFLOW_NAMES, agents: AGENT_NAMES } : { workflows: CORE_WORKFLOW_NAMES, agents: [] };
+  return full ? { workflows: WORKFLOW_NAMES, agents: AGENT_NAMES, engines: true }
+    : { workflows: CORE_WORKFLOW_NAMES, agents: [], engines: config.instructions === "full" };
 }
 
 async function readModeTemplate(category: Parameters<typeof readTemplate>[0], name: string, workflowMode: WorkflowMode): Promise<string> {
@@ -230,6 +240,11 @@ function block(path: string, content: string, owner: IdeId, blockId = BLOCK_ID):
   return { path, content, kind: "block", blockId, owners: [owner] };
 }
 
+async function engineTemplate(name: SkillName, workflowMode: WorkflowMode): Promise<string> {
+  return `${await readModeTemplate("skills", name, workflowMode)}\n\n${invocationPolicyMarkdown(name)}\n`
+    .replace(/^description:\s*.+$/m, `description: ${JSON.stringify(invocationPolicyDescription(name))}`);
+}
+
 async function skillsAt(
   directory: string,
   owner: IdeId,
@@ -237,10 +252,8 @@ async function skillsAt(
   workflowMode: WorkflowMode = "strict",
 ): Promise<RenderedFile[]> {
   return Promise.all(
-    names.map(async (skillName) => {
-      const name = skillName;
-      const raw = `${await readModeTemplate("skills", name, workflowMode)}\n\n${invocationPolicyMarkdown(skillName)}\n`
-        .replace(/^description:\s*.+$/m, `description: ${JSON.stringify(invocationPolicyDescription(skillName))}`);
+    names.map(async (name) => {
+      const raw = await engineTemplate(name, workflowMode);
       return file(
         `${owner === "claude-code" ? directory : ".graphward/engines"}/${name}/SKILL.md`,
         owner === "claude-code" ? prepareRendered(raw).replace(/^---\n/, "---\ndisable-model-invocation: true\n") : prepareRendered(raw),
@@ -288,19 +301,14 @@ function withArgumentHint(content: string, hint: string): string {
 // (and therefore still start with `---`) before the hint is inserted.
 async function claudeCommandsAt(directory: string, owner: IdeId, workflowMode: WorkflowMode = "strict"): Promise<RenderedFile[]> {
   return Promise.all(
-    activeWorkflows().map(async (name) => {
-      const workflow = prepareRendered(await readModeTemplate("workflows", name, workflowMode));
-      if (!INPUT_WORKFLOWS.has(name)) {
-        return file(`${directory}/${name}.md`, workflow, owner);
-      }
-      const hinted = withArgumentHint(workflow, WORKFLOW_ARGUMENT_HINTS[name] ?? "<request>");
-      return file(
-        `${directory}/${name}.md`,
-        `${hinted}\n\nUser supplied scope or request: $ARGUMENTS\n`,
-        owner,
-      );
-    }),
+    activeWorkflows().map(async (name) => file(`${directory}/${name}.md`,
+      claudeArguments(name, prepareRendered(await readModeTemplate("workflows", name, workflowMode))), owner)),
   );
+}
+
+function claudeArguments(name: (typeof WORKFLOW_NAMES)[number], workflow: string): string {
+  if (!INPUT_WORKFLOWS.has(name)) return workflow;
+  return `${withArgumentHint(workflow, WORKFLOW_ARGUMENT_HINTS[name] ?? "<request>")}\n\nUser supplied scope or request: $ARGUMENTS\n`;
 }
 
 // Render SKILL-BRIEF.md (tier-2 CCR) for each skill. Briefs are ~150t each vs
@@ -323,6 +331,7 @@ interface SkillBundleProfile {
 }
 
 async function skillBundle(owner: IdeId, p: SkillBundleProfile): Promise<RenderedFile[]> {
+  if (!enginesAsFiles()) return [];
   const skillNames = p.skillNames ?? SKILL_NAMES;
   const workflowMode = p.workflowMode ?? "strict";
   const resourceDirectory = owner === "claude-code" ? p.skillsDir : ".graphward/engines";
@@ -707,7 +716,8 @@ async function renderAdapter(ide: IdeId, projectRoot: string, workflowMode: Work
           emitBriefs: true,
         }),
         agentsAt(".claude/agents", ide, workflowMode),
-        claudeCommandsAt(".claude/commands", ide, workflowMode),
+        // A skill of the same name is the same slash command: a default project gets the skill only.
+        enginesAsFiles() ? claudeCommandsAt(".claude/commands", ide, workflowMode) : [],
       ]);
       return [
         ...bundle,
@@ -877,13 +887,16 @@ function toGeminiCommand(description: string, prompt: string): string {
   return `description = ${JSON.stringify(description)}\nprompt = """\n${escaped}\n"""\n`;
 }
 
+const ENGINE_COMMAND_NOTE = "The `…-engine` and other internal skills named above are not files in this project: `npx graphward skill <name>` prints one, and `npx graphward skill` lists them. Read one only when the current step needs it.";
+
 async function hostIntegration(ide: IdeId, projectRoot: string, workflowMode: WorkflowMode): Promise<RenderedFile[]> {
   const profile = HOST_PROFILES[ide];
   const outputs: RenderedFile[] = [file(`.graphward/providers/hosts/${ide}.json`, JSON.stringify(profile, null, 2) + "\n", ide)];
   const directory = ide === "claude-code" ? ".claude/skills" : ide === "cursor" ? ".cursor/skills" : ide === "cline" ? ".cline/skills" : ide === "roo-code" ? ".roo/skills" : ide === "github-copilot" ? ".github/skills" : ide === "commandcode" ? ".commandcode/skills" : ".agents/skills";
   for (const name of activeWorkflows()) {
     const workflow = await readModeTemplate("workflows", name, workflowMode);
-    outputs.push(file(`${directory}/${name}/SKILL.md`, prepareRendered(workflow) + `\n\nRead the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. Internal engines live in ${ide === "claude-code" ? ".claude/skills" : ".graphward/engines"}. Preserve configured model and reasoning settings.\n`, ide));
+    const entry = ide === "claude-code" && !enginesAsFiles() ? claudeArguments(name, prepareRendered(workflow)) : prepareRendered(workflow);
+    outputs.push(file(`${directory}/${name}/SKILL.md`, entry + `\n\nRead the active host capability profile under .graphward/providers/hosts/. Use its native question tool, or ask in the parent conversation. Subagents return unresolved questions to the parent. For every feature, discover repository facts, discuss requirements, confirm scope, prepare implementation context, then implement and validate. Prompt scores never authorize edits. ${enginesAsFiles() ? `Internal engines live in ${ide === "claude-code" ? ".claude/skills" : ".graphward/engines"}.` : ENGINE_COMMAND_NOTE} Preserve configured model and reasoning settings.\n`, ide));
   }
   if (ide === "codex") {
     const invocation = resolveRuntimeInvocation({ kind: "mcp", projectRoot });
@@ -975,8 +988,30 @@ export async function renderAdapters(ides: IdeId[], projectRoot = process.cwd())
   const toolContracts = (await createConsolidatedRegistry(projectRoot)).list();
   const outputs = await surfaceStore.run(installSurface(config), () =>
     Promise.all(unique.map(async ide => [...await renderAdapter(ide, projectRoot, workflowMode, lean, unique), ...await hostIntegration(ide, projectRoot, workflowMode)])));
+  const files = mergeRenderedFiles([...outputs.flat(), { path: ".graphward/providers/tool-contracts.json", content: JSON.stringify({ schemaVersion: 1, tools: toolContracts }, null, 2) + "\n", kind: "file", owners: unique }]);
+  const runnable = withRuntimeCommand();
+  return files.map(item => ({ ...item, content: runnable(item.content) }));
+}
+
+/** The commands a text names, as they run on this machine. */
+function withRuntimeCommand(): (content: string) => string {
   const invocation = resolveRuntimeInvocation();
   const command = [invocation.command, ...invocation.args].map(value => quoteShellArgument(value)).join(' ');
-  const files = mergeRenderedFiles([...outputs.flat(), { path: ".graphward/providers/tool-contracts.json", content: JSON.stringify({ schemaVersion: 1, tools: toolContracts }, null, 2) + "\n", kind: "file", owners: unique }]);
-  return files.map(item => ({ ...item, content: item.content.replace(/npx gw\b/g, command).replace(/npx graphward\b/g, command).replace(/(?<![\w/])graphward (?=verify|aidlc|providers|map|health|context|gate)/g, command + " ") }));
+  return content => content.replace(/npx gw\b/g, command).replace(/npx graphward\b/g, command).replace(/(?<![\w/])graphward (?=verify|aidlc|providers|map|health|context|gate)/g, command + " ");
+}
+
+/** What `graphward skill` lists: each internal engine and when a workflow uses it. */
+export function engineList(): string {
+  const width = Math.max(...SKILL_NAMES.map(name => name.length));
+  return SKILL_NAMES.map(name => `${name.padEnd(width)}  ${SKILL_INVOCATION_POLICIES[name].triggers.join("; ")}`).join("\n") + "\n";
+}
+
+/** The text of one internal engine, or of a workflow, as an install with files would write it. */
+export async function engineText(projectRoot: string, name: string): Promise<string | undefined> {
+  const { workflow: { mode } } = await loadGwConfig(projectRoot);
+  const known = <T extends string>(names: readonly T[]) => names.find(item => item === name);
+  const engine = known(SKILL_NAMES), workflow = known(WORKFLOW_NAMES);
+  if (!engine && !workflow) return undefined;
+  const text = engine ? await engineTemplate(engine, mode) : await readModeTemplate("workflows", workflow!, mode);
+  return withRuntimeCommand()(prepareRendered(text)).replace(/^---\n[\s\S]*?\n---\n+/, "").trimEnd() + "\n";
 }
