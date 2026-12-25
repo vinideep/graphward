@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.8.0 - Unreleased
+
+- **Edits made through the shell are seen.** Agents make many edits with `sed`, scripts and heredocs. These now get the caller note, the edit audit and the early test run, like any other edit. This works in a folder that holds several repositories too. A file another session wrote in the meantime is not taken for this one's, and what a command wrote before it failed is found with the next step.
+- **One config file or untested file no longer stops the end-of-turn tests.** The tests that can be found run, a failure goes back to the agent, and what they do not cover is said once per session. A command-line tool that a test starts as a program counts as tested by it. Such a run is never recorded or passed on as a full pass, not by `graphward verify` and not in a handoff.
+- **The note about callers left behind lists real callers only.** It ignores comments and strings, follows imports to the edited module (aliases, `baseUrl`, packages of the same repository, namespaces, default exports, `index` files, Python modules), says nothing while an edit is half done, and leaves functions of the same name elsewhere alone.
+- **Quiet in the middle of a conversation.** After its first note GraphWard says nothing more, unless a request really is a new feature ("Great. Now let users archive a project"), you call `/graphward feature`, or the optional approval gate will hold the edit.
+- **Questions that fit the project.** A new feature on a screen is asked about its states and who sees it, an endpoint about its response, errors and access. Exit codes and `--json` come up in command-line tools only.
+- **`graphward status` shows what GraphWard did lately**: requests and notes, edited files, caller notes, edits held back, end-of-turn tests and hook errors. Counts only, kept on your machine.
+- **Fixed at the end of a turn:** an earlier test failure was repeated after only a configuration file had been corrected, or after a missing package had been installed and the tests had passed. A renamed or deleted test file kept all others from running. In a project that is a subfolder of its repository, no tests ran at all.
+- **Fixed:** edits reported at the same moment could lose each other. A hook that was stopped while it took its lock slowed down every later one.
+- **Fixed:** `graphward update` and `graphward uninstall` left empty folders behind, for example 24 when a project from before 1.6.0 was updated; the next update clears those too. `WORKFLOW-ROUTING.md` listed nine workflows that are not installed by default.
+- **Fixed on Windows:** a file that another program had open for a moment, such as a virus scanner or a second hook, could not be replaced. The result of a test run was then lost, or a finished run still counted as running. GraphWard now tries again for up to two seconds.
+- CI installs the packed package into an empty home folder and works through a new project, a clone on another machine, a worktree and a Python project with its own `.venv`.
+
+## 1.7.2 - 2026-12-25
+
+Run `graphward update` in every existing project, in your own terminal. The first two fixes below only arrive that way.
+
+### Fixed
+- **A moved Node or GraphWard no longer blocks your agent.** The Claude Code hooks hold absolute paths and were set to refuse the action when they could not start. After a Node upgrade, a cleared npx cache or on another machine, Claude Code would then refuse every edit and shell command, including the repair.
+- **The approval gate from older versions is switched off.** `graphward update` kept the `auto-low-risk` gate that setup wrote in 1.3.6 to 1.4.3, so edits were still refused. The update turns it off once and says so. A gate you set yourself (`confirm` or `auto`) stays.
+- **Messages nobody typed get no note.** A finished background task, a scheduled run or the output of a `!` command got files, tests and orders such as "make the change directly". They were also stored as your own words, and could count as your answer to a question.
+- **Clones and worktrees get a code graph.** The graph is not committed, and `graphward update` mapped only the changed files there while it reported that everything was up to date. It now maps all files, and the first session in a clone builds the graph in the background.
+- **A missing test program is not a failed test.** When pytest or another runner was not installed, the agent was sent back to fix code that was not broken. You are now told once per session, and the tests run as soon as it is there. pytest is taken from the project's own `.venv` or `venv` when there is a working one. In a project without `node_modules`, vitest and jest are no longer downloaded unasked.
+- **The model for semantic search can be downloaded again.** Since 1.3.0, a new machine never got it, and setup still said "ready". Setup and `graphward update` now name each search tool that does not work, and why, and `graphward status` no longer says "All good" then. With `--offline`, nothing is downloaded.
+- **A fresh setup no longer calls its own notes outdated.** When tests import built files that do not exist yet (`../dist/app.js`), setup named those files in the notes it had just written.
+- **Two index builds no longer run at once.** `graphward update` during the first background index started a second one in the same folder.
+- **Tests run with the environment of the session that asked.** With several sessions open, the end-of-turn tests could use the PATH of the first one.
+- **Background work no longer locks the project folder on Windows.**
+
+## 1.7.1 - 2026-12-24
+
+Run `graphward update` in existing projects to get the changes for Codex, Cursor, Copilot, Gemini CLI, Command Code and Cline. Codex asks you to review its hooks again, because their definition changed.
+
+### Added
+- **The affected tests run at the end of a turn in Codex, Cursor, GitHub Copilot, Gemini CLI and Command Code too.** A failure goes back to the agent once. Codex and Cursor were only told to run `verify`; the other three had no hooks.
+- **The context note reaches every IDE with hooks.** The relevant files, tests and importers, and the questions an unclear request leaves open, came with the request only in Claude Code and Codex. Now Antigravity, Cursor and Gemini CLI get them with the request too. Copilot gets them with the first tool result and Command Code with the second, because neither lets a hook add text to the request.
+- **The note about callers an edit has not updated** now also comes in Codex, Antigravity, Cursor, Copilot, Gemini CLI and Command Code.
+- **The opt-in concise mode covers Copilot and Command Code:** a session that changed nothing is not sent back for changes that were already there.
+- **GraphWard's tools are connected in GitHub Copilot, Gemini CLI and Command Code.** Their instructions already named the tools, but nothing connected them. Your own settings in the same files are kept. For Cline, which has only a global file, the install prints the one step to do.
+
+### Changed
+- **Every IDE gets the short instructions.** Codex, Cursor, Antigravity, Cline, Roo Code and Command Code loaded 4,300 to 13,300 characters in every session; now it is about 620 to 1,620. The long text named an agent and workflows that are not installed by default and asked for approval of each feature. Each text now names only what that IDE has. `"instructions": "full"` keeps the long rules.
+- **Claude Code's hooks stay silent in Cursor and Copilot** when those have their own GraphWard hooks. Both also run `.claude/settings.json`, so tests and notes could come twice.
+- **Setup no longer offers Roo Code**, which was shut down in May 2026, unless the project already uses it. `--ide roo-code` still works.
+
+### Fixed
+- **Antigravity's current edit tools are recognised.** It renamed them to `write_file` and `edit_file`; edits made with them were not recorded as edits after the fact.
+- **GraphWard works on Windows.** The first complete test run there found these; all tests that apply to Windows pass now.
+  - The tests run at the end of each turn always "failed": file names were quoted in a way `cmd.exe` does not understand.
+  - Every `graphward update` added a second copy of the hooks to `.claude/settings.json`, and uninstall left them. The next update removes the extra copies.
+  - Edited files could look as if they were outside the project when its path has a short name (`RUNNER~1`).
+  - Files were never matched to their `tsconfig.json`, so imports through path aliases were missing from the graph. Freshness, graph and provider paths with backslashes matched nothing.
+  - Parallel writers to the audit log could fail, and SCIP indexers installed with npm could not be started.
+  - A timed-out check ran 3 seconds longer, and background work opened a console window.
+- **A handoff's checks still count when git writes other line endings in the other clone.** The same goes for the files an isolated experiment measures.
+- **A spec session saved right after the request is no longer taken for an older one.** On Linux, files are stamped with a slightly slower clock.
+
 ## 1.7.0 - 2026-12-23
 
 ### Added

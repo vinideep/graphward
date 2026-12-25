@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { clineSetupStep } from "../adapters/cline-setup.js";
 import { install, update } from "../installer/index.js";
 import { buildGraph } from "../graph/index.js";
 import { generateBrief } from "../brief/index.js";
@@ -88,6 +89,8 @@ export interface SetupResult {
   ides: IdeId[];
   installOp: OperationResult;
   wasUpdate: boolean;
+  /** An old installer's approval gate was switched off (see migrateGwConfig). */
+  gateRemoved?: boolean;
   graph?: { nodeCount: number; edgeCount: number; fileCount: number };
   briefPath?: string;
   gitAnalyzed: boolean;
@@ -122,10 +125,12 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
   // 2. Install or update the adapters.
   let installOp: OperationResult;
   let wasUpdate = false;
+  let gateRemoved = false;
   if (!options.dryRun) {
-    const { migrateGwConfig } = await import("../config/index.js");
+    const { migrateGwConfig, GATE_REMOVED_NOTE } = await import("../config/index.js");
     const migration = await migrateGwConfig(root);
     if (migration.changed) log(`Migrated configuration to schema ${migration.config.schemaVersion}.`);
+    if (migration.gateRemoved) { gateRemoved = true; log(GATE_REMOVED_NOTE); }
   }
   if (alreadyInstalled) {
     const { readManifest } = await import("../manifest/index.js");
@@ -150,7 +155,7 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
     }
   }
 
-  const result: SetupResult = { ides, installOp, wasUpdate, gitAnalyzed: false, evidenceRecorded: false, logs };
+  const result: SetupResult = { ides, installOp, wasUpdate, ...(gateRemoved ? { gateRemoved } : {}), gitAnalyzed: false, evidenceRecorded: false, logs };
   if (options.dryRun || options.deferIntelligenceBuild) return result;
 
   // 3. Prepare providers and refresh structural extraction (Graphify/CCE) if enabled.
@@ -214,11 +219,10 @@ export async function runSetup(root: string, options: SetupOptions): Promise<Set
 // Registration hint shown after setup so the user can wire the MCP server.
 export function mcpRegistrationHint(root: string, ides: IdeId[]): string {
   const lines = ["", "Next steps:"];
-  if (ides.includes("claude-code")) {
-    lines.push(`  • Register the MCP server:  claude mcp add graphward -- gw-mcp ${root}`);
-  } else {
-    lines.push(`  • Start the MCP server for your IDE:  gw-mcp ${root}`);
-  }
+  if (ides.includes("claude-code")) lines.push(`  • Register the MCP server:  claude mcp add graphward -- gw-mcp ${root}`);
+  // Every other host gets the connection from a project file the installer wrote.
+  if (ides.includes("cline")) lines.push(...clineSetupStep(root).map((line, index) => index ? `      ${line}` : `  • ${line}`));
+  if (ides.includes("generic")) lines.push(`  • Connect the MCP server in your agent:  gw-mcp ${root}`);
   lines.push("  • In your IDE, run: /initialize-graphward");
   if (ides.includes("claude-code")) {
     lines.push("  • Claude Code: restart it so it loads the new .claude/ commands, accept the folder-trust prompt (required for hooks and MCP approval), then type /graphward.");

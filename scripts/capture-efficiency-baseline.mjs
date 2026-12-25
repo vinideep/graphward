@@ -237,6 +237,7 @@ export async function captureBaseline(options) {
   const staged = await patch(true);
   const unstaged = await patch(false);
   if (before.total + staged.length + unstaged.length > limits.maxTotalBytes) throw new Error('Total byte limit exceeded including patches');
+  await options.duringCapture?.(); // tests write here
   const after = await readSnapshot(root, artifactPaths, limits);
   if (stableSignature(before) !== stableSignature(after)) throw new Error('Source or Git state changed during capture; retry when writers are idle');
   const manifest = {

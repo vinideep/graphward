@@ -1,5 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import { matchUserAnswer, readUserWords } from "./answers.js";
 import { ASK_IN_CHAT, RULES_LEFT } from "./ask.js";
 
@@ -106,7 +107,7 @@ async function saveSession(root: string, session: SpecSession): Promise<void> {
   const target = path.join(dir, "decisions.json");
   const temporary = `${target}.tmp-${process.pid}`;
   await writeFile(temporary, `${JSON.stringify(session, null, 2)}\n`, "utf8");
-  await rename(temporary, target);
+  await replaceFile(temporary, target);
   await writeFile(path.join(dir, "decisions.md"), renderDecisions(session), "utf8");
 }
 

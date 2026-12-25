@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { checkEvidenceHashes } from "../dist/evidence/index.js";
 import { runInitialization } from "../dist/orchestrators/initialize.js";
 
 async function fixture() {
@@ -125,4 +126,24 @@ test("required-provider initialization fails when a healthy binary cannot extrac
   assert.equal(result.cce.ok, false);
   assert.equal(result.degraded, true);
   assert.equal(result.ok, false, "required mode must cover provider execution, not only installation");
+});
+
+test("a test that imports files not built yet does not make fresh notes outdated", async () => {
+  const root = await fixture();
+  await mkdir(path.join(root, "test"));
+  await writeFile(path.join(root, "test", "a.test.mjs"), "import { a } from '../dist/a.js';\nimport { b } from '../dist/b.js';\nconsole.log(a, b);\n");
+  const result = await runInitialization(root, { ides: ["generic"], packageVersion: "3.5.0", policy: "native", runner: async (request) => ({ command: request.command, args: request.args ?? [], exitCode: 1, stdout: "", stderr: "missing", timedOut: false }) });
+  assert.deepEqual(result.evidence.knowledge, { status: "ready", citationDrift: 0, staleEvidence: 0 });
+  assert.equal(result.degraded, false);
+  assert.doesNotMatch(await readFile(path.join(root, ".graphward", "knowledge-base", "01-repository-structure.md"), "utf8"), /dist\//);
+  // Notes that an earlier version wrote with such names recover without a rewrite.
+  const sidecar = path.join(root, ".graphward", "knowledge-base", ".evidence-hashes.json");
+  const recorded = JSON.parse(await readFile(sidecar, "utf8"));
+  const document = recorded.documents.find((item) => item.path.endsWith("01-repository-structure.md"));
+  document.citations.push("e:invalid:dist/a.js");
+  await writeFile(sidecar, JSON.stringify(recorded));
+  assert.equal((await checkEvidenceHashes(root)).documentDrift, 0);
+  const note = path.join(root, ".graphward", "knowledge-base", "01-repository-structure.md");
+  await writeFile(note, `${await readFile(note, "utf8")}\n- \`module:dist/a.js\`: 1 dependent module(s).\n- \`src/gone.ts:4\` starts it.\n`);
+  assert.deepEqual((await checkEvidenceHashes(root)).results.filter((item) => item.status !== "ok").map((item) => item.citation), ["src/gone.ts:4"]);
 });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runProcessSync } from "../process/index.js";
 import { collectProjectFiles, ProjectFilePolicy } from "../project-files/index.js";
@@ -63,6 +63,12 @@ export type { PartitionLevel, GlobalGraphSlice, PackageGraphSlice, CommunityGrap
 const SOURCE_EXT_RE = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|py|go|rs|rb|java|kt)$/;
 const GRAPH_INPUT_RE = /(?:^|\/)(?:tsconfig(?:\.[^/]+)?\.json|package\.json|requirements\.txt|pyproject\.toml|go\.mod|Cargo\.toml|\.gitignore|\.gwignore|\.eiignore)$/;
 
+/**
+ * Names the background build that is running, or that failed. Under the ignored state folder: a
+ * clone would otherwise show it as a new file.
+ */
+export const GRAPH_REBUILD_MARKER = ".graphward/.hooks-state/graph-rebuild.json";
+
 /** Bump when extraction changes edges for files whose bytes did not change. 2: Python project imports resolve to files. */
 export const GRAPH_BUILDER = 2;
 
@@ -72,11 +78,14 @@ export function graphNeedsRebuild(graph: { builder?: number; nodes: Array<{ path
 }
 
 /**
- * Whether an incremental update of `files` must rebuild the native graph in full anyway: a graph
- * input changed, an unresolved import may now resolve (no diagnostic ownership index), or the
+ * Whether an incremental update of `files` must rebuild the native graph in full anyway: there is no
+ * graph to extend, a graph input changed, an unresolved import may now resolve (no diagnostic ownership index), or the
  * graph predates the current builder.
  */
 function incrementalNeedsFullBuild(existing: DependencyGraph | null | undefined, files: string[]): boolean {
+  // Merging into nothing would save a graph of the changed files alone, which later updates then
+  // extend: a clone kept a handful of files mapped and still reported itself up to date.
+  if (!existing?.nodes.some(node => node.kind === "module")) return true;
   return files.some(file => GRAPH_INPUT_RE.test(file)) || !!existing?.unknowns.some(item => item.startsWith("unresolved import")) || !!(existing && graphNeedsRebuild(existing));
 }
 
@@ -253,6 +262,8 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
       }, null, 2)}\n`);
     }
     await writeProtectedFile(root, graphPath, `${JSON.stringify(result.graph, null, 2)}\n`);
+    // Whoever built it, an earlier failed background build no longer has to be waited out.
+    if (!wasIncremental) await rm(path.join(root, GRAPH_REBUILD_MARKER), { force: true }).catch(() => {});
     // Regenerate the orientation brief so it never drifts from the graph. It gets the graph in
     // memory; re-reading and parsing the file cost ~0.3 s at 20k modules.
     try {
@@ -264,7 +275,7 @@ export async function buildGraph(root: string, options: BuildGraphOptions = {}):
   }
 
   return {
-    graphPath: path.relative(root, graphPath),
+    graphPath: path.relative(root, graphPath).replace(/\\/g, "/"),
     nodeCount: result.nodeCount,
     edgeCount: result.edgeCount,
     fileCount: result.fileCount,

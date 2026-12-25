@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import { loadGwConfig } from "../config/index.js";
 import { acquireLock } from "../manifest/lock.js";
-import { buildGraph, ensureFreshGraph } from "../graph/index.js";
+import { buildGraph, ensureFreshGraph, GRAPH_REBUILD_MARKER } from "../graph/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { hostEnv } from "../process/host-env.js";
+import { backgroundCwd, backgroundEnv } from "../process/background.js";
 import { computeProviderSourceSnapshot, toCanonicalPath } from "../providers/workspace.js";
 import { inspectProjectProviderRuns, type ProjectProviderRunStatus } from "../providers/project-status.js";
 import { providerStatus } from "../providers/manager.js";
@@ -20,7 +22,6 @@ const isProviderUnknown = (message: string) => /^(?:graphify|cce): /.test(messag
 const DEADLINE_NOTE = "Preparation deadline reached during provider refresh";
 /** Non-blocking: the hook fast path keeps the current graph while a background job rebuilds it. */
 export const GRAPH_DEFERRED_NOTE = "graph: full rebuild deferred to a background job";
-const GRAPH_REBUILD_MARKER = ".graphward/.graph-rebuild.json";
 /** A rebuild marker older than this is treated as abandoned. */
 const GRAPH_REBUILD_STALE_MS = 15 * 60_000;
 
@@ -28,18 +29,24 @@ const GRAPH_REBUILD_STALE_MS = 15 * 60_000;
  * Start one detached `gw map` so a full graph rebuild survives the hook that needed it. A hook
  * killed at its time limit never saved its rebuild, so every later edit started it again.
  */
-async function startBackgroundGraphBuild(root: string): Promise<string> {
+export async function startBackgroundGraphBuild(root: string): Promise<string> {
   if (process.env.GRAPHWARD_NO_BACKGROUND_INDEX === "1") return `${GRAPH_DEFERRED_NOTE} (background jobs disabled); the current graph is used.`;
   const marker = path.join(root, GRAPH_REBUILD_MARKER);
   try {
     const job = JSON.parse(await readFile(marker, "utf8")) as { pid?: number };
     const age = Date.now() - (await stat(marker)).mtimeMs;
-    if (typeof job.pid === "number" && age < GRAPH_REBUILD_STALE_MS) { process.kill(job.pid, 0); return `${GRAPH_DEFERRED_NOTE} (pid ${job.pid}, already running); the current graph is used.`; }
-  } catch { /* no marker, or its process is gone */ }
+    if (typeof job.pid === "number" && age < GRAPH_REBUILD_STALE_MS) {
+      // A build that succeeds removes the marker. One whose process is gone failed: every prompt and edit
+      // would start it again, so it waits until the marker is stale.
+      let running = true;
+      try { process.kill(job.pid, 0); } catch (error) { running = (error as NodeJS.ErrnoException).code === "EPERM"; }
+      return running ? `${GRAPH_DEFERRED_NOTE} (pid ${job.pid}, already running); the current graph is used.` : `${GRAPH_DEFERRED_NOTE} did not finish; it is tried again later, or now with \`graphward update\`. The current graph is used.`;
+    }
+  } catch { /* no marker */ }
   try {
     const { spawn } = await import("node:child_process");
     const invocation = resolveRuntimeInvocation();
-    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: root, detached: true, stdio: "ignore", env: { ...hostEnv(), GRAPHWARD_BACKGROUND_INDEX: "1" } });
+    const child = spawn(invocation.command, [...invocation.args, "map", root], { cwd: backgroundCwd(), detached: true, windowsHide: true, stdio: "ignore", env: backgroundEnv(root, { GRAPHWARD_BACKGROUND_INDEX: "1" }) });
     if (!child.pid) return `${GRAPH_DEFERRED_NOTE} could not start; the current graph is used.`;
     child.unref();
     await mkdir(path.dirname(marker), { recursive: true });
@@ -170,7 +177,7 @@ export async function prepareTaskContext(root: string, options: {
     const location = path.join(root, CONTEXT_PREPARATION_PATH);
     await mkdir(path.dirname(location), { recursive: true });
     const temporary = `${location}.tmp-${randomUUID()}`;
-    await writeFile(temporary, JSON.stringify(receipt, null, 2) + "\n"); await rename(temporary, location);
+    await writeFile(temporary, JSON.stringify(receipt, null, 2) + "\n"); await replaceFile(temporary, location);
     return receipt;
   } finally { await release(); }
 }

@@ -274,10 +274,12 @@ test('audit plan: review slices with a model each, then proving, then searching 
   assert.ok(cli, 'and the shell command for agents without it');
   assert.match(review.how, /without subagents.*yourself/);
   // A subagent with only a shell records through the CLI the prompt names.
-  const { execSync } = await import('node:child_process');
-  const viaShell = JSON.parse(execSync(`${cli[1]} audit record '${JSON.stringify({ category: 'security', severity: 'medium', file: 'src/orders.js', line: 4, title: 'delete takes any id' })}'`, { cwd: root, encoding: 'utf8' }));
+  const { execFileSync } = await import('node:child_process');
+  const script = JSON.parse(cli[1].slice('node '.length));
+  const viaCli = (...args) => JSON.parse(execFileSync(process.execPath, [script, 'audit', ...args], { cwd: root, encoding: 'utf8' }));
+  const viaShell = viaCli('record', JSON.stringify({ category: 'security', severity: 'medium', file: 'src/orders.js', line: 4, title: 'delete takes any id' }));
   assert.equal(viaShell.finding.source, 'model');
-  assert.deepEqual(JSON.parse(execSync(`${cli[1]} audit reviewed 'src/orders.js GET /orders/:id'`, { cwd: root, encoding: 'utf8' })).marked, ['src/orders.js GET /orders/:id']);
+  assert.deepEqual(viaCli('reviewed', 'src/orders.js GET /orders/:id').marked, ['src/orders.js GET /orders/:id']);
   // Verify: findings without a pending question, strongest model.
   const { finding } = await recordFinding(root, { category: 'business', severity: 'high', file: 'src/billing/payments.js', line: 4, title: 'refund multiplies by the line index' });
   await recordFinding(root, { category: 'business', severity: 'low', file: 'src/billing/payments.js', line: 5, title: 'maybe intended', ask: 'Is this on purpose?' });
@@ -403,12 +405,12 @@ test('findings log: parallel writers do not drop each other\'s findings or revie
   await write('package.json', '{"type":"module"}\n');
   for (let index = 0; index < 12; index += 1) await write(`src/f${index}.js`, `export const value${index} = ${index};\n`);
   // Separate processes, like subagents each running the CLI.
-  const { exec } = await import('node:child_process');
+  const { execFile } = await import('node:child_process');
   const cli = path.join(process.cwd(), 'dist/cli/index.js');
-  const run = args => new Promise((resolve, reject) => exec(`node ${JSON.stringify(cli)} audit ${args}`, { cwd: root }, (error, stdout, stderr) => error ? reject(new Error(stderr || error.message)) : resolve(stdout)));
+  const run = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [cli, 'audit', ...args], { cwd: root }, (error, stdout, stderr) => error ? reject(new Error(`${stderr}${stdout}` || error.message)) : resolve(stdout)));
   await Promise.all(Array.from({ length: 12 }, (_, index) => index % 2
-    ? run(`record '${JSON.stringify({ category: 'logic', severity: 'low', file: `src/f${index}.js`, line: 1, title: `finding ${index}` })}'`)
-    : run(`reviewed 'src/f${index}.js'`)));
+    ? run('record', JSON.stringify({ category: 'logic', severity: 'low', file: `src/f${index}.js`, line: 1, title: `finding ${index}` }))
+    : run('reviewed', `src/f${index}.js`)));
   const store = JSON.parse(await readFile(path.join(root, '.graphward/findings/findings.json'), 'utf8'));
   assert.equal(store.findings.length, 6, 'every recorded finding is kept');
   assert.equal(new Set(store.findings.map(finding => finding.id)).size, 6, 'ids are not handed out twice');

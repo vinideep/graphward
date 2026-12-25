@@ -20,11 +20,14 @@
  */
 
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { lstat, mkdir, readFile, writeFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { readSharedFile } from "../process/replace-file.js";
 import { runProcess } from "../process/index.js";
+import { hostEnv } from "../process/host-env.js";
 import { parseGitStatusPaths } from "./git-paths.js";
-import { resolveRuntimeInvocation } from "../runtime/invocation.js";
+import { quoteFileArguments, resolveRuntimeInvocation } from "../runtime/invocation.js";
 import { narrowableCommand, scriptTemplate, type NarrowableCommand } from "./test-commands.js";
 import { clearProgress, markRunning, passedChecks, savePassedCheck } from "./progress.js";
 export { runningVerification } from "./progress.js";
@@ -85,6 +88,8 @@ export interface VerificationRecord {
   affectedSelection?: { tests: string[]; perFile: Record<string, string[]>; maxDepth: number; testCommand: string; excluded?: string[];
     /** Set when only the tests closest to the change ran: how many test files the full selection has. */
     focusedFrom?: number;
+    /** Changed files these tests say nothing about. A run with any of them is never a full pass. */
+    uncovered?: UncoveredChange;
     /** Selected test files left out because the agent's own run had just passed them on the same bytes. */
     agentPassed?: string[];
     /** Required test command -> the narrowed command that stood in for it, or null when it has no affected test. */
@@ -131,6 +136,8 @@ export interface VerifyOptions {
   affectedFocus?: boolean;
   /** With `affected`: selected test files not to run again (see observed-run.ts testsAlreadyPassed). */
   affectedSkip?: string[];
+  /** Run the tests that can be found even when some changed files have none, and record those as uncovered. */
+  affectedPartial?: boolean;
   origin?: "background" | "early";
 }
 
@@ -173,15 +180,41 @@ export async function isGitWorkTree(root: string): Promise<boolean> {
   return (await git(root, ["rev-parse", "--is-inside-work-tree"]))?.trim() === "true";
 }
 
+/** Files changed since HEAD, relative to `root`, which may be a folder inside its repository. */
 export async function changedFiles(root: string): Promise<string[]> {
-  const porcelain = await git(root, ["status", "--porcelain=v1", "-z", "-uall"]);
+  // Git names files from the top of the repository.
+  const prefix = existsSync(path.join(root, ".git")) ? "" : (await git(root, ["rev-parse", "--show-prefix"]))?.trim() ?? "";
+  const porcelain = await git(root, ["status", "--porcelain=v1", "-z", "-uall", ...(prefix ? ["--", "."] : [])]);
   if (porcelain === null) return [];
-  return parseGitStatusPaths(porcelain).filter((file) => file !== ".graphward" && !file.startsWith(".graphward/"));
+  return parseGitStatusPaths(porcelain).filter(file => file.startsWith(prefix)).map(file => file.slice(prefix.length))
+    .filter((file) => file !== ".graphward" && !file.startsWith(".graphward/"));
 }
 
 // ---------------------------------------------------------------------------
 // Command discovery
 // ---------------------------------------------------------------------------
+
+/**
+ * pytest from the project's own virtual environment when it has one. Coding agents are usually
+ * started outside it, where a bare `pytest` is missing or belongs to another environment.
+ */
+function projectPytest(root: string): string {
+  for (const environment of [".venv", "venv"]) {
+    const at = (file: string) => path.join(root, environment, file);
+    if (process.platform === "win32") {
+      if (existsSync(at("Scripts/pytest.exe")) && existsSync(at("Scripts/python.exe"))) return `${environment}\\Scripts\\pytest`;
+      continue;
+    }
+    // A moved, copied or half-deleted environment still has the script, but not the Python it names.
+    if (!existsSync(at("bin/pytest")) || !existsSync(at("bin/python"))) continue;
+    try {
+      const [first, second = ""] = readFileSync(at("bin/pytest"), "utf8").split("\n", 2);
+      const interpreters = [/^#!\s*(\/\S+)/.exec(first)?.[1], /^'{3}exec' (?:"([^"]+)"|(\S+))/.exec(second)?.slice(1).find(Boolean)];
+      if (interpreters.every(file => !file || existsSync(file))) return `${environment}/bin/pytest`;
+    } catch { /* unreadable: not usable either */ }
+  }
+  return "pytest";
+}
 
 /** The project's own check commands, in the order they should run. */
 export async function detectCheckCommands(root: string): Promise<string[]> {
@@ -202,9 +235,9 @@ export async function detectCheckCommands(root: string): Promise<string[]> {
   } catch { /* not a node project */ }
 
   for (const [marker, cmd] of [
-    ["pyproject.toml", "pytest"],
-    ["setup.cfg", "pytest"],
-    ["tox.ini", "pytest"],
+    ["pyproject.toml", projectPytest(root)],
+    ["setup.cfg", projectPytest(root)],
+    ["tox.ini", projectPytest(root)],
     ["Cargo.toml", "cargo test"],
     ["go.mod", "go test ./..."],
     ["Gemfile", "bundle exec rspec"],
@@ -283,7 +316,7 @@ function validRecord(value: unknown): value is VerificationRecord {
 
 export async function readRecords(root: string): Promise<VerificationRecord[]> {
   try {
-    const parsed = JSON.parse(await readFile(recordPath(root), "utf8")) as unknown;
+    const parsed = JSON.parse(await readSharedFile(recordPath(root))) as unknown;
     return Array.isArray(parsed) ? parsed.filter(validRecord) : [];
   } catch {
     try {
@@ -360,7 +393,7 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
     const record = covering[0];
     return { covered: true, uncovered: [], agentOnly: !covering.some((r) => r.provenance === "human"), record, receipt: record };
   }
-  const latest = records.find((record) => record.verdict === "pass");
+  const latest = records.find((record) => record.verdict === "pass" && !record.affectedSelection?.uncovered);
   const uncovered = [...current].filter(([file, hash]) => {
     const value = latest?.files[file];
     return (typeof value === "string" ? value : value?.hash) !== hash;
@@ -368,9 +401,90 @@ export async function coverageFor(root: string, files: string[]): Promise<Covera
   return { covered: false, uncovered };
 }
 
+/**
+ * Whether running `record`'s checks again would see exactly what they saw: the same commit, checks and
+ * GraphWard build, every file it recorded unchanged (one put back since then is a change too), and
+ * `files`, today's changed files, all among them.
+ */
+export async function sameInputs(root: string, record: VerificationRecord, files: string[], matters: (file: string) => boolean = () => true): Promise<boolean> {
+  if (record.schemaVersion !== RECEIPT_SCHEMA_VERSION || record.projectRoot !== await realpath(root) || record.head !== ((await git(root, ["rev-parse", "HEAD"]))?.trim() ?? null)
+    || record.checkSpecificationHash !== await checkSpecificationHash(root) || record.runtimeGeneration !== resolveRuntimeInvocation().generation) return false;
+  const hashes = Object.fromEntries(Object.entries(record.files).map(([file, value]) => [file, typeof value === "string" ? value : value.hash]));
+  return !(await differingFiles(root, [...new Set([...files, ...Object.keys(hashes)])].filter(matters), hashes)).length;
+}
+
+/**
+ * The latest run (background runs that failed aside), when it passed for part of the change
+ * (`affectedSelection.uncovered`) and would see the same again. It vouches for nothing; it only saves running it again.
+ */
+export async function currentPartialPass(root: string, files: string[]): Promise<VerificationRecord | undefined> {
+  for (const record of await readRecords(root)) {
+    if (record.verdict === "pass" && record.affectedSelection?.uncovered && await sameInputs(root, record, files)) return record;
+    // A wider background run that failed is reported on its own; the direct tests still passed.
+    if (record.origin !== "background") return undefined;
+  }
+  return undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Running verification
 // ---------------------------------------------------------------------------
+
+/** Any sign that tests ran: then a missing program is something a test called, and the failure is real. */
+const TESTS_RAN = /^\s*(?:not )?ok \d+\b|^# (?:tests|pass|fail) \d|\b\d+ (?:passed|failed|passing|failing|errors?)\b|\b\d+ (?:examples?|failures?)\b|AssertionError|^\s*\d+\) |^Failing tests:|^FAILED\b|^={3,}|^\s*(?:✓|✔|✕|✖|×|PASS|FAIL)\s/m;
+
+/**
+ * The programs a shell line needs before its tests can run, and what a wrapper starts:
+ * `cd a && X=1 uv run pytest -q` needs cd, uv and pytest. Whatever follows `;`, `||` or `|` runs
+ * after the tests, also when they failed, so its absence explains nothing.
+ */
+function programsOf(line: string): string[] {
+  return line.split(/\|\||[;|]/)[0].split("&&").flatMap(step => {
+    const words = step.trim().split(/\s+/).map(word => word.replace(/^["']|["']$/g, ""));
+    while (words.length && (/^\w+=/.test(words[0]) || /^(?:cross-env|env|exec|time)$/.test(words[0]))) words.shift();
+    const wrapped = /^(?:uv|poetry|pipenv|pdm|hatch|rye)$/.test(words[0] ?? "") && words[1] === "run" ? words[2]
+      : /(?:^|[\\/])python[\d.]*$/.test(words[0] ?? "") && words[1] === "-m" ? words[2]
+      : /^(?:bundle|npx)$/.test(words[0] ?? "") ? words.slice(1).find(word => word !== "exec" && !word.startsWith("-")) : undefined;
+    return [words[0], wrapped].filter((word): word is string => !!word);
+  });
+}
+
+/**
+ * The program a check needed and this machine does not have, when that is why the check failed. Such
+ * a run says nothing about the code. Hiding a real failure would be worse than reporting a missing
+ * tool as one, so it must be the check's own program (in the command, or in the package script the
+ * package manager printed before it), and nothing may show that tests ran.
+ */
+export function missingRunner(run: Pick<CommandRun, "command" | "exitCode" | "outputTail">): string | undefined {
+  if (run.exitCode === 0 || !run.outputTail || TESTS_RAN.test(run.outputTail)) return undefined;
+  const PROGRAM = "((?:\\.?venv\\/bin\\/)?[\\w.@+-]+)";
+  const SHELL = "^(?:[^\\s:]*sh: )?(?:line \\d+: |\\d+: )?";
+  const forms: Array<[pattern: RegExp, anyExitCode?: true]> = [
+    [new RegExp(`${SHELL}${PROGRAM}: (?:command )?not found\\s*$`)],
+    [new RegExp(`${SHELL}${PROGRAM}: .*bad interpreter`)],
+    [new RegExp(`${SHELL}${PROGRAM}: cannot execute: required file not found`)],
+    [/^(?:bundler: |zsh: )?command not found: ([\w.@+-]+)\s*$/],
+    // These report a missing program with an ordinary exit code.
+    [/^Command not found: ([\w.@+-]+)\s*$/, true],
+    [/^'([\w.@+-]+)' is not recognized as an internal or external command/, true],
+    [/^error: Failed to spawn: `([\w.@+-]+)`/, true],
+    [/npx canceled due to missing packages and no YES option: \["([\w.-]+)@/, true],
+    [/python[\d.]*(?:\.exe)?: No module named ([\w-]+)\s*$/, true],
+  ];
+  const started = new Set(programsOf(run.command));
+  const packageManager = /(?:^|&&\s*)(?:npm|pnpm|yarn|bun)\s/.test(run.command);
+  for (const raw of run.outputTail.split("\n")) {
+    const line = raw.trimEnd();
+    for (const [pattern, anyExitCode] of forms) {
+      const name = pattern.exec(line)?.[1];
+      if (name && started.has(name) && (anyExitCode || run.exitCode === 127 || run.exitCode === 126)) return name;
+    }
+    // npm and pnpm print the script as "> vitest run", yarn as "$ vitest run".
+    const script = packageManager ? /^[>$] (.+)$/.exec(line)?.[1] : undefined;
+    if (script) for (const program of programsOf(script)) started.add(program);
+  }
+  return undefined;
+}
 
 async function runOne(root: string, command: string, timeoutMs: number, args?: string[], signal?: AbortSignal): Promise<CommandRun> {
   const started = Date.now();
@@ -378,16 +492,20 @@ async function runOne(root: string, command: string, timeoutMs: number, args?: s
   // the platform shell as an argument-array process so all subprocesses still
   // flow through the shared timeout/output/error contract.
   const shell = process.platform === "win32"
-    ? { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", command], windowsVerbatimArguments: true }
+    // With /s cmd.exe drops the first and the last quote: the outer pair, not the command's own.
+    ? { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${command}"`], windowsVerbatimArguments: true }
     : { command: "/bin/sh", args: ["-c", command] };
   const request = args ? { command: process.execPath, args } : shell;
   // A verification launched from inside a Node test process inherits NODE_TEST_CONTEXT, and a
   // nested `node --test` then skips every file and exits 0: a "pass" that ran nothing.
   // Variables Claude Code sets for hooks only are dropped too: at Stop they made a project's test
   // fail that passes in every shell (a tool under test took this project for its own).
-  const { NODE_TEST_CONTEXT: _nestedTestContext, CLAUDE_PROJECT_DIR: _hookProject, CLAUDE_ENV_FILE: _hookEnvFile, CLAUDE_PLUGIN_ROOT: _hookPlugin, ...env } = process.env;
+  const { NODE_TEST_CONTEXT: _nestedTestContext, CLAUDE_PROJECT_DIR: _hookProject, CLAUDE_ENV_FILE: _hookEnvFile, CLAUDE_PLUGIN_ROOT: _hookPlugin, ...env } = hostEnv();
+  // GraphWard writes `npx vitest run <files>` itself. Without the project's node_modules, npx would
+  // download the newest version unasked and run the tests with that.
+  const ownNpx = /(?:^|&&\s*)npx (?:vitest run|jest --runTestsByPath)\s/.test(command) ? { npm_config_yes: "false" } : {};
   // A check that itself verifies this project must not wait for the run it belongs to.
-  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env: { ...env, [VERIFYING_ENV]: await realpath(root) }, signal });
+  const result = await runProcess({ ...request, cwd: root, timeoutMs, maxBuffer: 20 * 1024 * 1024, env: { ...env, ...ownNpx, [VERIFYING_ENV]: await realpath(root) }, signal });
   return {
     command,
     exitCode: result.exitCode,
@@ -450,6 +568,18 @@ async function hasOwnGit(dir: string): Promise<boolean> {
   try { await lstat(path.join(dir, ".git")); return true; } catch { return false; }
 }
 
+/** The Git repositories up to two folders below `root`, for a project folder that holds several. */
+export async function nestedRepositories(root: string, relative = "", depth = 2): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(path.join(root, relative), { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || NON_GIT_IGNORED_DIRS.has(entry.name)) continue;
+    const rel = relative ? `${relative}/${entry.name}` : entry.name;
+    if (await hasOwnGit(path.join(root, rel))) found.push(rel);
+    else if (depth > 1) found.push(...await nestedRepositories(root, rel, depth - 1));
+  }
+  return found;
+}
+
 /**
  * Files Git considers part of a nested repository: tracked (including deleted
  * from the worktree) plus untracked-but-not-ignored, so that repo's own
@@ -510,6 +640,20 @@ export async function withinNonGitScope(root: string, files: string[]): Promise<
   return files.filter((file) => universe.has(file));
 }
 
+/** Changed files the affected tests cannot vouch for: `global` ones can affect every test, `untested` ones no test imports or starts. */
+export interface UncoveredChange { global: string[]; untested: string[]; /** Tests reach these only through more imports than the selection follows. */ distant?: string[]; deleted?: string[] }
+
+/** What a partial run says nothing about, for a person: "src/a.js (found no test that imports or starts it); package.json (can affect every test)". */
+export function describeUncovered(uncovered: UncoveredChange): string {
+  const part = (files: string[] | undefined, why: (one: boolean) => string) => files?.length ? `${files.slice(0, 4).join(", ")}${files.length > 4 ? ` (+${files.length - 4} more)` : ""} (${why(files.length === 1)})` : "";
+  return [
+    part(uncovered.untested, one => `found no test that imports or starts ${one ? "it" : "them"}`),
+    part(uncovered.distant, one => `only tests several imports away reach ${one ? "it" : "them"}`),
+    part(uncovered.deleted, () => "deleted"),
+    part(uncovered.global, () => "can affect every test"),
+  ].filter(Boolean).join("; ");
+}
+
 export type AffectedRunPlan =
   | { ok: true; commands: string[]; selection: NonNullable<VerificationRecord["affectedSelection"]>; reason: string }
   | { ok: false; reason: string };
@@ -520,6 +664,7 @@ export type AffectedRunPlan =
  */
 /** A leading build step in an affected-test template (`npm run build && node --test {files}`). */
 const LEADING_BUILD = /^\s*(?:npm run build|pnpm(?: run)? build|yarn(?: run)? build|npx tsc|tsc)(?:\s+[^&|;]*)?\s*&&\s*/;
+const BUILD_STEP = /^\s*(?:npm run build|pnpm(?: run)? build|yarn(?: run)? build|(?:npx )?tsc)\b(?!.*--noEmit)/;
 /** Files a TypeScript build compiles; tests in .mjs/.js/.py read the existing output. */
 const COMPILED_SOURCE = /\.(?:ts|tsx|mts|cts)$/;
 /**
@@ -536,7 +681,7 @@ async function narrowCommands(root: string, commands: string[], tests: string[],
   const found = await affectedTestCommand(root);
   const configured = found === undefined ? undefined : skipBuildWhenUnneeded(found, changed);
   const rootTest = commands.find(command => /^(?:npm test|npm run test|pnpm test|pnpm run test|yarn test|yarn run test)$/.test(command));
-  if (configured && rootTest) return { [rootTest]: configured.replace("{files}", () => tests.map(file => `'${file}'`).join(" ")) };
+  if (configured && rootTest) return { [rootTest]: configured.replace("{files}", () => quoteFileArguments(tests)) };
   const narrowable: Array<{ command: string; runner: NarrowableCommand }> = [];
   for (const command of commands) { const runner = await narrowableCommand(root, command); if (runner) narrowable.push({ command, runner }); }
   if (!narrowable.length) throw new Error(configured ? `required checks have no test command to narrow (${commands.join(", ") || "none"})` : "no affected-test command; set hooks.affectedTestCommand, e.g. \"npm run build && node --test {files}\"");
@@ -558,7 +703,7 @@ async function narrowCommands(root: string, commands: string[], tests: string[],
 export async function commandForTests(root: string, tests: string[], changed: string[]): Promise<string | undefined> {
   if (!tests.length || tests.some(file => !/^[A-Za-z0-9_.@+/-]+$/.test(file) || file.startsWith("-"))) return undefined;
   const narrowed = Object.values(await narrowCommands(root, await requiredCheckCommands(root), tests, changed)).filter((command): command is string => !!command);
-  return narrowed.length ? narrowed.join(" && ").replace(/'([\w.@+/-]+)'/g, "$1") : undefined;
+  return narrowed.length ? narrowed.join(" && ").replace(/(['"])([\w.@+/-]+)\1/g, "$2") : undefined;
 }
 
 /**
@@ -611,41 +756,93 @@ export function isLintCommand(command: string): boolean {
   return /(?:^|[\s:/])(?:lint|eslint|prettier|stylelint|biome|format(?::check)?)(?:$|[\s:])/.test(command);
 }
 
-export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number, focus = false, skip: string[] = []): Promise<AffectedRunPlan> {
+async function sortUncovered(root: string, selection: { global: string[]; unmapped: string[] }, unreached: (files: string[]) => string[]): Promise<UncoveredChange> {
+  const present: string[] = [], deleted: string[] = [];
+  for (const file of selection.unmapped) (await hashFile(root, file) ? present : deleted).push(file);
+  const untested = present.length ? unreached(present) : [], distant = present.filter(file => !untested.includes(file));
+  return { global: selection.global, untested, ...(distant.length ? { distant } : {}), ...(deleted.length ? { deleted } : {}) };
+}
+
+export async function planAffectedRun(root: string, commands: string[], changed: string[], depth?: number, focus = false, skip: string[] = [], partial = false): Promise<AffectedRunPlan> {
+  return affectedRunPlanner(root, commands, changed)(depth, focus, skip, partial);
+}
+
+type LoadedPlan = { graph: import("../graph/schema.js").DependencyGraph; excluded: Set<string>; fullDepth: number; rebuilt: boolean; started: Map<string, string[]> };
+
+/**
+ * Plans for one change at several depths. They share the graph, which is rebuilt at most once: in a
+ * large project that takes a second, and Stop used to pay for it with every plan it tried.
+ */
+export function affectedRunPlanner(root: string, commands: string[], changed: string[]): (depth?: number, focus?: boolean, skip?: string[], partial?: boolean) => Promise<AffectedRunPlan> {
+  let loaded: Promise<LoadedPlan> | undefined;
+  return (depth, focus = false, skip = [], partial = false) => planWith(root, commands, changed, () => loaded ??= loadPlan(root, changed), depth, focus, skip, partial);
+}
+
+const GRAPH_FILE = ".graphward/graph/dependency-graph.json";
+
+async function loadPlan(root: string, changed: string[]): Promise<LoadedPlan> {
+  const { loadGwConfig } = await import("../config/index.js");
+  const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
+  // Files the project's own policy (.gwignore, generated paths) keeps out of GraphWard are
+  // never graph-mapped; they are reported instead of forcing the whole suite.
+  const { ProjectFilePolicy } = await import("../project-files/index.js");
+  const policy = await ProjectFilePolicy.load(root);
+  const excluded = new Set<string>();
+  for (const file of changed) { try { const decision = await policy.explainExisting(file); if (decision && !decision.included) excluded.add(file); } catch { /* deleted or unreadable: stays mappable */ } }
+  return { graph: JSON.parse(await readFile(path.join(root, GRAPH_FILE), "utf8")), excluded, fullDepth: typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2, rebuilt: false, started: new Map() };
+}
+
+async function planWith(root: string, commands: string[], changed: string[], load: () => Promise<LoadedPlan>, depth: number | undefined, focus: boolean, skip: string[], partial: boolean): Promise<AffectedRunPlan> {
   try {
-    const { loadGwConfig } = await import("../config/index.js");
-    const hooks = ((await loadGwConfig(root)).hooks ?? {}) as Record<string, unknown>;
-    const graphPath = path.join(root, ".graphward/graph/dependency-graph.json");
-    let graph = JSON.parse(await readFile(graphPath, "utf8"));
+    const plan = await load();
     const { selectAffectedTests } = await import("./impact.js");
-    // Files the project's own policy (.gwignore, generated paths) keeps out of GraphWard are
-    // never graph-mapped; they are reported instead of forcing the whole suite.
-    const { ProjectFilePolicy } = await import("../project-files/index.js");
-    const policy = await ProjectFilePolicy.load(root);
-    const excludedByPolicy = new Set<string>();
-    for (const file of changed) { try { const decision = await policy.explainExisting(file); if (decision && !decision.included) excludedByPolicy.add(file); } catch { /* deleted or unreadable: stays mappable */ } }
-    const fullDepth = typeof hooks.affectedTestDepth === "number" ? hooks.affectedTestDepth : 2;
-    const select = (maxDepth = depth ?? fullDepth) => selectAffectedTests(changed, graph, { maxDepth, isExcluded: file => excludedByPolicy.has(file) });
+    const select = (maxDepth = depth ?? plan.fullDepth) => {
+      const found = selectAffectedTests(changed, plan.graph, { maxDepth, isExcluded: file => plan.excluded.has(file) });
+      // A command-line tool is tested by starting it, which no import shows.
+      for (const file of found.unmapped) if (plan.started.get(file)?.length) found.perFile[file] = plan.started.get(file)!;
+      return { ...found, unmapped: found.unmapped.filter(file => !found.perFile[file]), tests: [...new Set([...found.tests, ...Object.values(found.perFile).flat()])].sort() };
+    };
+    const absent = async (tests: string[]) => { const out: string[] = []; for (const test of tests) if (!(await hashFile(root, test))) out.push(test); return out; };
     let selection = select();
     // A graph written by another GraphWard build (an older runtime, or a project's own tests
     // regenerating it) can lack test->source edges. Rebuild once with this runtime before
     // concluding a change is unmapped and paying for the full suite. A graph that predates Python
-    // import resolution would silently select too few tests, so it is never used as it is.
+    // import resolution would silently select too few tests, so it is never used as it is. A test
+    // file that was renamed is found under its new name.
     const { buildGraph, graphNeedsRebuild } = await import("../graph/index.js");
     // A file whose tests are only further away than `depth` is not a gap in the graph.
-    if ((selection.unmapped.length && (selection.maxDepth >= fullDepth || select(fullDepth).unmapped.length)) || graphNeedsRebuild(graph)) {
+    // A partial plan follows a complete one that failed, so the graph was rebuilt a moment ago.
+    const incomplete = () => !partial && selection.unmapped.length > 0 && (selection.maxDepth >= plan.fullDepth || select(plan.fullDepth).unmapped.length > 0);
+    if (!plan.rebuilt && (incomplete() || graphNeedsRebuild(plan.graph) || (await absent(selection.tests)).length)) {
+      plan.rebuilt = true;
       await buildGraph(root, { write: true });
-      graph = JSON.parse(await readFile(graphPath, "utf8"));
+      plan.graph = JSON.parse(await readFile(path.join(root, GRAPH_FILE), "utf8"));
       selection = select();
     }
-    if (selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
-    if (selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
+    // Only for a file no test imports, near or far: imports say more than a started program.
+    const reached = selection.unmapped.some(file => !plan.started.has(file)) ? selectAffectedTests(changed, plan.graph, { maxDepth: Math.max(selection.maxDepth, plan.fullDepth) }).unmapped : [];
+    const unknown = selection.unmapped.filter(file => !plan.started.has(file) && reached.includes(file));
+    if (unknown.length) {
+      const builds = commands.some(command => BUILD_STEP.test(command)) || LEADING_BUILD.test(await affectedTestCommand(root) ?? "");
+      const { testsStarting } = await import("./started-tests.js");
+      for (const [file, tests] of await testsStarting(root, unknown, plan.graph, builds)) plan.started.set(file, tests);
+      selection = select();
+    }
+    // A deleted test file has nothing left to run.
+    const gone = await absent(selection.tests);
+    if (gone.length) {
+      const perFile = Object.fromEntries(Object.entries(selection.perFile).map(([file, tests]) => [file, tests.filter(test => !gone.includes(test))] as const).filter(([, tests]) => tests.length));
+      selection = { ...selection, tests: selection.tests.filter(test => !gone.includes(test)), perFile };
+    }
+    const uncovered: UncoveredChange | undefined = partial && selection.tests.length && (selection.global.length || selection.unmapped.length) ? await sortUncovered(root, selection, files => selectAffectedTests(files, plan.graph, { maxDepth: 1000 }).unmapped) : undefined;
+    if (!uncovered && selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
+    if (!uncovered && selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
     if (!selection.tests.length) throw new Error("no changed source file needs tests");
     let focusedFrom: number | undefined;
     const { FOCUS_ABOVE, focusTests } = await import("./focus.js");
     if (focus && selection.tests.length > FOCUS_ABOVE) {
       // The nearest tests of each file: a deeper selection is used when some other file has none.
-      const nearest = selection.maxDepth > 1 ? selectAffectedTests(changed, graph, { maxDepth: 1 }).perFile : {};
+      const nearest = selection.maxDepth > 1 ? selectAffectedTests(changed, plan.graph, { maxDepth: 1 }).perFile : {};
       const tests = await focusTests(root, Object.fromEntries(Object.entries(selection.perFile).map(([file, reached]) => [file, nearest[file]?.some(test => test !== file) ? nearest[file] : reached])), changed);
       if (tests.length < selection.tests.length) {
         focusedFrom = selection.tests.length;
@@ -673,7 +870,7 @@ export async function planAffectedRun(root: string, commands: string[], changed:
       // Whole-project lint runs after the affected tests: it produces nothing the tests need, and
       // running it first meant one pre-existing lint error hid every test result.
       commands: [...planned.filter(command => !isLintCommand(command)), ...planned.filter(isLintCommand)],
-      selection: { tests: selection.tests, perFile: selection.perFile, maxDepth: selection.maxDepth, testCommand: narrowed[0][0], replacements, ...(focusedFrom ? { focusedFrom } : {}), ...(agentPassed.length ? { agentPassed } : {}), ...(selection.excluded.length ? { excluded: selection.excluded } : {}) },
+      selection: { tests: selection.tests, perFile: selection.perFile, maxDepth: selection.maxDepth, testCommand: narrowed[0][0], replacements, ...(focusedFrom ? { focusedFrom } : {}), ...(agentPassed.length ? { agentPassed } : {}), ...(uncovered ? { uncovered } : {}), ...(selection.excluded.length ? { excluded: selection.excluded } : {}) },
       reason: `Affected scope: ${selection.tests.length} test file(s) ${focusedFrom ? `closest to the change, of ${focusedFrom} ` : ""}selected through runtime imports (depth ${selection.maxDepth}) for ${Object.keys(selection.perFile).length} changed source file(s)${agentPassed.length ? `; ${agentPassed.length} more passed in the agent's own run` : ""}${selection.excluded.length ? `; ${selection.excluded.length} changed file(s) outside GraphWard's project policy are not test-mapped (${selection.excluded.slice(0, 3).join(", ")}${selection.excluded.length > 3 ? ", …" : ""})` : ""}; full suite left to \`gw verify --full\`/CI`,
     };
   } catch (error) {
@@ -723,7 +920,7 @@ export async function runVerification(root: string, options: VerifyOptions = {})
   if (options.affected && mode === "baseline" && (!options.commands || JSON.stringify(options.commands) === JSON.stringify(requiredCommands))) {
     const sinceBaseline = inGitRepo ? undefined : await changedSinceBaseline(root);
     const changed = new Set([...(options.changedFiles ?? (inGitRepo ? await changedFiles(root) : [])), ...(sinceBaseline?.files ?? [])]);
-    const plan = await planAffectedRun(root, commands, [...changed], options.affectedDepth, options.affectedFocus, options.affectedSkip);
+    const plan = await planAffectedRun(root, commands, [...changed], options.affectedDepth, options.affectedFocus, options.affectedSkip, options.affectedPartial);
     if (plan.ok) {
       commands = plan.commands; affectedSelection = { ...plan.selection, ...(sinceBaseline ? { baseline: sinceBaseline.baseline } : {}) }; mode = "impact"; selectionReason = plan.reason;
     } else if (options.affectedOnly) throw new Error(`Affected-test selection unavailable: ${plan.reason}`);
@@ -790,7 +987,7 @@ export async function runVerification(root: string, options: VerifyOptions = {})
     const ranAndPassed = (command: string) => runs.some(run => run.command === command && run.exitCode === 0 && !run.timedOut && !run.error);
     // An affected-scope run satisfies the requirement only through a complete selection: every
     // non-test required command still ran, and the narrowed test command stands in for the suite.
-    const requiredChecksSatisfied = verdict === "pass" && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
+    const requiredChecksSatisfied = verdict === "pass" && !affectedSelection?.uncovered && !selectedArgs && !skippedCommands.length && requiredCommands.length > 0 && (
       mode === "baseline" ? requiredCommands.every(ranAndPassed)
       : !!affectedSelection && Object.values(affectedSelection.replacements ?? {}).some(Boolean) && requiredCommands.every(command => {
         const replacements = affectedSelection!.replacements ?? {};
@@ -884,7 +1081,7 @@ export async function verifyKnowledge(root: string): Promise<KnowledgeVerificati
         }
         if (!exists) {
           drift++;
-          details.push({ file: path.relative(root, f), reference: refPath, exists: false });
+          details.push({ file: path.relative(root, f).replace(/\\/g, "/"), reference: refPath, exists: false });
         }
       }
     } catch {

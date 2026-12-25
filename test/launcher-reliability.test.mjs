@@ -45,7 +45,7 @@ test('unknown root verbs reject before installation or target writes', async t =
 test('Git NUL status preserves newlines, quotes, Unicode, whitespace and both rename paths', async t => {
   assert.deepEqual(parseGitStatusPaths('R  new name\0old name\0 M leading\0'),['new name','old name','leading']);
   const root=await fixture(t);
-  const names=['src/space name.js','src/line\nbreak.js','src/"quote".js','src/雪.js','src/ trailing .js'];
+  const names=['src/space name.js','src/雪.js','src/ trailing .js',...(process.platform==='win32'?[]:['src/line\nbreak.js','src/"quote".js'])]; // not allowed in Windows file names
   for(const name of names) await writeFile(path.join(root,name),'0');
   exec('git',['mv','src/a.js','src/renamed.js'],root);
   const changed=await changedFiles(root);
@@ -91,7 +91,7 @@ test('verification and preflight never generate product source tests', async t =
 
 test('receipts preserve actual timeout and signal failure results', async t => {
   const root=await fixture(t);
-  const result=await runVerification(root,{commands:['exec node -e "setInterval(()=>{},1000)"'],timeoutMs:60});
+  const result=await runVerification(root,{commands:[`${process.platform==='win32'?'':'exec '}node -e "setInterval(()=>{},1000)"`],timeoutMs:60});
   assert.equal(result.record.verdict,'fail');assert.equal(result.record.commands[0].exitCode,124);assert.equal(result.record.commands[0].timedOut,true);
   const killed=await runProcess({command:process.execPath,args:['-e','process.kill(process.pid,"SIGTERM")']});
   assert.notEqual(killed.exitCode,0);
@@ -112,7 +112,7 @@ test('actual SDK Client initialize/list/call succeeds using identified MCP regis
   } finally {await client.close();}
 });
 
-test('source rebuild/link and packed prepare keep all declared bins executable without a compiler in the package', {timeout:180000}, async t => {
+test('source rebuild/link and packed prepare keep all declared bins executable without a compiler in the package', {timeout:180000, skip:process.platform==='win32'&&'npm makes command shims there, not executable links'}, async t => {
   const root=await temp(t);const source=path.join(root,'source');await mkdir(source);
   for(const name of ['src','scripts','tsconfig.json','package.json']) await cp(path.join(checkout,name),path.join(source,name),{recursive:true});
   await symlink(path.join(checkout,'node_modules'),path.join(source,'node_modules'),'dir');

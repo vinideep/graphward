@@ -16,6 +16,7 @@ import { narrowableCommand } from '../dist/verify/test-commands.js';
 import { selectAffectedTests } from '../dist/verify/impact.js';
 import { buildGraph, ensureFreshGraph, GRAPH_BUILDER } from '../dist/graph/index.js';
 import { chooseRecommendedHookSettings, unsetRecommendedHookSettings } from '../dist/config/index.js';
+import { quoteFileArguments } from '../dist/runtime/invocation.js';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'cli', 'index.js');
 const temp = async (t, prefix = 'gw-stoploop-') => { const root = await realpath(await mkdtemp(path.join(tmpdir(), prefix))); t.after(() => rm(root, { recursive: true, force: true })); return root; };
@@ -49,7 +50,7 @@ test('a pass at the project root satisfies Stop from a child folder with a lefto
   const blocked = stop(backend);
   assert.equal(blocked.decision, 'block');
   assert.match(blocked.reason, /backend\/app\/x\.py/);
-  assert.ok(blocked.reason.includes(`verify '${root}'`) || blocked.reason.includes(`verify ${root}`), blocked.reason);
+  assert.ok([`verify '${root}'`, `verify "${root}"`, `verify ${root}`].some(text => blocked.reason.includes(text)), blocked.reason);
   assert.equal(spawnSync(process.execPath, [cli, 'verify', root], { encoding: 'utf8', env }).status, 0);
   assert.deepEqual(stop(backend), {});
   assert.deepEqual(stop(root), {});
@@ -185,10 +186,11 @@ test('pytest and folder-scoped commands can be narrowed; anything ambiguous cann
   await mkdir(path.join(root, 'frontend'));
   await writeFile(path.join(root, 'frontend/package.json'), JSON.stringify({ scripts: { 'test:run': 'vitest run', lint: 'eslint' } }));
   const narrow = async (command, files) => { const runner = await narrowableCommand(root, command); return runner && files.every(runner.accepts) ? runner.narrow(files) : undefined; };
+  const q = file => quoteFileArguments([file]); // double quotes on Windows
   const real = 'cd backend && LC_ALL=en_US.UTF-8 "$HOME/.venvs/x-py311/bin/python" -m pytest -q -p no:cacheprovider --timeout=60';
-  assert.equal(await narrow(real, ['backend/tests/test_a.py']), `${real} 'tests/test_a.py'`);
-  assert.equal(await narrow('pytest -q', ['tests/test_a.py']), "pytest -q 'tests/test_a.py'");
-  assert.equal(await narrow('cd frontend && npm run test:run', ['frontend/__tests__/a.test.ts']), "cd frontend && npx vitest run '__tests__/a.test.ts'");
+  assert.equal(await narrow(real, ['backend/tests/test_a.py']), `${real} ${q('tests/test_a.py')}`);
+  assert.equal(await narrow('pytest -q', ['tests/test_a.py']), `pytest -q ${q('tests/test_a.py')}`);
+  assert.equal(await narrow('cd frontend && npm run test:run', ['frontend/__tests__/a.test.ts']), `cd frontend && npx vitest run ${q('__tests__/a.test.ts')}`);
   assert.equal(await narrow(real, ['frontend/a.test.ts']), undefined);
   for (const command of ['pytest tests/unit', 'pytest -k "a b"', 'pytest -q && echo ok', 'pytest -q | tail', 'cd ../x && pytest', 'cd /abs && pytest', 'echo pytest', 'cd frontend && npm run lint', 'make test', 'pytest --foo bar'])
     assert.equal(await narrowableCommand(root, command), undefined, command);

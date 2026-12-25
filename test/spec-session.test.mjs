@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startSession, addQuestions, resolveFromRepo, recordAnswers, skip, nextStep, confirmSession, loadSession, CATEGORIES } from '../dist/spec/session.js';
@@ -187,6 +187,7 @@ test('asking without a spec session is sent back once, and the spec note carries
   await mkdir(path.join(root, '.graphward'), { recursive: true });
   await mkdir(path.join(root, 'src'), { recursive: true });
   await writeFile(path.join(root, 'src/claims.ts'), 'export const claims = [];\n');
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'claims', bin: { claims: 'cli.js' } }));
   await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptTriage: 'auto', promptContext: 'off', taskGate: 'off' } }));
   const prompt = await runHook('user-prompt-submit', root, { session_id: 'a1', prompt: 'Add a way to fix a typo in a claim I already added.', cwd: root }, 'claude-code');
   const note = JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext;
@@ -217,7 +218,10 @@ test('asking without a spec session is sent back once, and the spec note carries
   assert.doesNotMatch(edit.stdout ?? '', /no spec_session has been started/);
   // With a session started after the prompt, asking goes straight through.
   await runHook('user-prompt-submit', root, { session_id: 'a2', prompt: 'Add a way to rename the author of a claim.', cwd: root }, 'claude-code');
-  await startSession(root, 'Add a way to rename the author of a claim.');
+  const renaming = await startSession(root, 'Add a way to rename the author of a claim.');
+  // Linux stamps files with a clock a few milliseconds behind: the session's own time counts.
+  const behind = new Date(Date.now() - 500);
+  await utimes(path.join(root, 'docs/specs', renaming.slug, 'decisions.json'), behind, behind);
   assert.doesNotMatch((await runHook('pre-tool-use', root, { session_id: 'a2', tool_name: 'AskUserQuestion', tool_input: { questions: [] } }, 'claude-code')).stdout ?? '', /deny/);
   // A request outside the spec lane is never sent back.
   await runHook('user-prompt-submit', root, { session_id: 'a3', prompt: 'Fix the typo in src/claims.ts', cwd: root }, 'claude-code');
@@ -387,7 +391,9 @@ test('a chat reply to open spec questions is taken as the answer, not triaged as
   assert.doesNotMatch(answer, /src\/freshness\.ts/);
   // So is another vague instruction, with or without a session open.
   await open('e16', 'chat-16');
-  assert.match(await submit('e16', 'Make the verification report nicer'), /underspecified/);
+  const vague = await submit('e16', 'Make the verification report nicer');
+  assert.doesNotMatch(vague, WAITING);
+  assert.doesNotMatch(vague, /underspecified/, 'in the middle of a conversation the agent knows what it is about');
   // Without open questions, a vague message is still a vague request.
   assert.match(await submit('e11', 'Make the output better for users'), /underspecified/);
 });

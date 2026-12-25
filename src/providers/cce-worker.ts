@@ -117,6 +117,7 @@ export function queryWorker(socket: string, query: string, topK: number, timeout
  * at once; the worker is usable for the next search (model load takes about a second).
  */
 export async function ensureWorker(options: { identity: string; executable: string; partitionPath: string; env: NodeJS.ProcessEnv }): Promise<void> {
+  if (process.platform === "win32") return; // the worker listens on a Unix socket, which Python has no support for there
   // Off on request, and inside a test runner unless a test opts in (a worker outlives the test).
   if (process.env.GRAPHWARD_CCE_WORKER === "0" || (process.env.NODE_TEST_CONTEXT && process.env.GRAPHWARD_CCE_WORKER !== "1")) return;
   const socket = workerSocket(options.identity);
@@ -136,7 +137,7 @@ export async function ensureWorker(options: { identity: string; executable: stri
     await cp(options.partitionPath, storage, { recursive: true });
     const script = path.join(home, "worker.py");
     await writeFile(script, WORKER_SOURCE);
-    const child = spawn(python, [script, socket, storage, "BAAI/bge-small-en-v1.5", String(IDLE_SECONDS)], { detached: true, stdio: "ignore", env: options.env });
+    const child = spawn(python, [script, socket, storage, "BAAI/bge-small-en-v1.5", String(IDLE_SECONDS)], { detached: true, windowsHide: true, stdio: "ignore", env: options.env });
     child.on("error", () => {});
     child.unref();
   } catch {

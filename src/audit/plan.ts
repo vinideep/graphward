@@ -95,7 +95,7 @@ function balance<T>(units: T[], weight: (unit: T) => number, count: number): T[]
 }
 
 /** The CLI next to this module, so a subagent with only a shell can write to the log. */
-const CLI = `node ${JSON.stringify(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../cli/index.js"))}`;
+const CLI = `node ${JSON.stringify(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../cli/index.js").replace(/\\/g, "/"))}`;
 
 function rules(): string {
   return [

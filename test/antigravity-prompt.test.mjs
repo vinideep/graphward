@@ -16,7 +16,8 @@ import { createConsolidatedRegistry } from '../dist/mcp/consolidated.js';
 
 async function project(t, hooks = { taskGate: 'auto-low-risk' }) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-agy-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // A background index may still run in the folder, and Windows refuses to delete it until then.
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   await mkdir(path.join(root, 'src'), { recursive: true });
   await mkdir(path.join(root, '.graphward'), { recursive: true });
   await writeFile(path.join(root, 'src/index.ts'), 'export const value = 1;\n');

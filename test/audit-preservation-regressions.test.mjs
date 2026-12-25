@@ -84,6 +84,11 @@ test('F16 isolated experiment measures exact dirty candidate including untracked
   const before = git(root, 'status', '--porcelain'); const result = await evaluate(root, { useWorktree: true });
   assert.equal(result.measuredValue, 50); assert.equal(git(root, 'status', '--porcelain'), before);
 });
+test('F16 isolated experiment keeps the candidate\'s own line endings when git would write others', async t => {
+  const root = await repo(t); git(root, 'config', 'core.autocrlf', 'true'); // the default of Git for Windows
+  await write(root, 'target.cjs', "module.exports=require('./new-input.cjs');\n"); await write(root, 'new-input.cjs', 'module.exports=50;\n');
+  assert.equal((await evaluate(root, { useWorktree: true })).measuredValue, 50);
+});
 test('F15 metrics or checks changing the frozen candidate preserve later bytes and index', async t => {
   for (const stage of ['metric', 'check']) {
     const root = await repo(t);
@@ -98,7 +103,7 @@ test('F16 worktree KEEP refuses promotion if the main candidate changed during m
   const head = git(root, 'rev-parse', 'HEAD'); const result = await evaluate(root, { useWorktree: true, commitOnKeep: true, metricConfig: { name: 'fixture', command: 'node mutate-main.cjs', goal: 'minimize' } });
   assert.equal(result.verdict, 'ERROR'); assert.equal(result.qualified, false); assert.match(await readFile(path.join(root, 'target.cjs'), 'utf8'), /LATER/); assert.equal(git(root, 'rev-parse', 'HEAD'), head);
 });
-test('F16 untracked executable mode and binary candidate bytes survive isolated transfer', async t => {
+test('F16 untracked executable mode and binary candidate bytes survive isolated transfer', { skip: process.platform === 'win32' && 'Windows has no executable mode' }, async t => {
   const root = await repo(t); await write(root, 'measure.sh', '#!/bin/sh\nprintf 50\n'); await chmod(path.join(root, 'measure.sh'), 0o755); await writeFile(path.join(root, 'data.bin'), Buffer.from([0, 255, 13, 10, 128]));
   const result = await evaluate(root, { useWorktree: true, metricConfig: { name: 'fixture', command: './measure.sh', goal: 'minimize' } }); assert.equal(result.measuredValue, 50); assert.equal(result.verdict, 'KEEP'); assert.ok(result.candidateHash);
 });

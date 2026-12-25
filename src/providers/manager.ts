@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import { loadGwConfig, type ProviderPolicy } from "../config/index.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
@@ -248,7 +249,7 @@ export async function installProvider(name: ProviderName, options: InstallProvid
     try {
       await mkdir(path.dirname(currentPath), { recursive: true });
       await writeFile(temporary, `${JSON.stringify({ version: provider.version, platform: platformKey(), executable: staging.executable, fingerprint: stagedStatus.fingerprint, previousExecutable, activatedAt: new Date().toISOString() }, null, 2)}\n`, "utf8");
-      await rename(temporary, currentPath);
+      await replaceFile(temporary, currentPath);
     } catch (error) {
       await unlink(temporary).catch(() => undefined);
       await rm(staging.versionRoot, { recursive: true, force: true });
@@ -261,7 +262,7 @@ export async function installProvider(name: ProviderName, options: InstallProvid
       if (previousCurrent !== undefined) {
         const restore = `${currentPath}.tmp-${randomUUID()}`;
         await writeFile(restore, previousCurrent, "utf8");
-        await rename(restore, currentPath);
+        await replaceFile(restore, currentPath);
       } else {
         await unlink(currentPath).catch(() => undefined);
       }
@@ -278,7 +279,7 @@ async function writeProjectManifest(root: string, manifest: ProjectProviderManif
   const temporary = `${location}.tmp-${randomUUID()}`;
   await mkdir(path.dirname(location), { recursive: true });
   await writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-  await rename(temporary, location);
+  await replaceFile(temporary, location);
 }
 
 export async function readProviderManifest(root: string): Promise<ProjectProviderManifest | undefined> {

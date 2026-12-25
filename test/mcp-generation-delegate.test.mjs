@@ -23,7 +23,13 @@ const MARKER = 'Current-generation marker description.';
 
 async function isolatedInstall(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'gw-mcp-generation-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // One cleanup, the server first: hooks run in the order they were added, and Windows refuses to
+  // delete the folder of a running process. The server then stayed, and the test run never ended.
+  const clients = [];
+  t.after(async () => {
+    for (const client of clients) await client.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
   const pkg = path.join(root, 'pkg');
   const project = path.join(root, 'project');
   await mkdir(pkg, { recursive: true });
@@ -33,7 +39,7 @@ async function isolatedInstall(t) {
   await mkdir(path.join(project, '.graphward', 'knowledge-base'), { recursive: true });
   // The task-gate tools are listed under the core profile (the default lean profile hides them).
   await writeFile(path.join(project, '.graphward', 'gw.config.json'), JSON.stringify({ mcp: { tools: 'core' } }));
-  return { pkg, project };
+  return { pkg, project, clients };
 }
 
 // A rebuild: change a finalized module and re-finalize the identity manifest.
@@ -47,20 +53,20 @@ async function rebuild(pkg, relative, edit) {
   await writeFile(identityPath, `${JSON.stringify(identity, null, 2)}\n`);
 }
 
-async function connect(t, pkg, project) {
+async function connect(clients, pkg, project) {
   const client = new Client({ name: 'generation-test', version: '1.0.0' });
   const changes = [];
+  clients.push(client);
   client.setNotificationHandler(ToolListChangedNotificationSchema, () => { changes.push(Date.now()); });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(pkg, 'dist', 'mcp', 'cli.js'), project], stderr: 'pipe' }));
-  t.after(() => client.close());
   return { client, changes };
 }
 
 const proposeDescription = async client => (await client.listTools()).tools.find(tool => tool.name === 'propose_task_contract')?.description;
 
 test('a stale server delegates to the current verified build instead of refusing', { timeout: 60000 }, async t => {
-  const { pkg, project } = await isolatedInstall(t);
-  const { client, changes } = await connect(t, pkg, project);
+  const { pkg, project, clients } = await isolatedInstall(t);
+  const { client, changes } = await connect(clients, pkg, project);
   assert.ok(!(await client.callTool({ name: 'read_knowledge', arguments: { root: project } })).isError);
   assert.notEqual(await proposeDescription(client), MARKER);
 
@@ -84,8 +90,8 @@ test('a stale server delegates to the current verified build instead of refusing
 });
 
 test('a stale server still refuses when the build on disk is not a valid generation', { timeout: 60000 }, async t => {
-  const { pkg, project } = await isolatedInstall(t);
-  const { client } = await connect(t, pkg, project);
+  const { pkg, project, clients } = await isolatedInstall(t);
+  const { client } = await connect(clients, pkg, project);
   const module = path.join(pkg, 'dist', 'telemetry', 'index.js');
   await writeFile(module, `${await readFile(module, 'utf8')}\n// unfinalized drift\n`);
 

@@ -375,7 +375,7 @@ export async function createSessionHandoff(
   // Newest first.
   const records = await readRecords(root).catch(() => []);
   const validationSummary = records.length > 0
-    ? { receiptCount: records.length, lastVerdict: records[0].verdict, ...(records[0].head ? { commit: records[0].head } : {}) }
+    ? { receiptCount: records.length, lastVerdict: records[0].verdict === "pass" && records[0].affectedSelection?.uncovered ? "partial" : records[0].verdict, ...(records[0].head ? { commit: records[0].head } : {}) }
     : undefined;
   const baseCommit = head(root);
 

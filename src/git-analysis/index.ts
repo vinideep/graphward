@@ -338,5 +338,5 @@ export async function runGitAnalysis(root: string, windowDays = 90): Promise<{ r
   const reportPath = path.join(reportsDir, "GIT-intelligence.md");
   await writeFile(reportPath, renderReport(analysis), "utf8");
 
-  return { reportPath: path.relative(root, reportPath), analysis };
+  return { reportPath: path.relative(root, reportPath).replace(/\\/g, "/"), analysis };
 }

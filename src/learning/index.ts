@@ -158,7 +158,7 @@ export async function migrateLegacyRegressionPatterns(root: string): Promise<{ m
   await writeProtectedFile(root, current, currentText + (additions.length ? `${additions.join("\n")}\n` : ""));
   const reportPath = path.join(root, ".graphward", "reports", "legacy-regression-pattern-migration.json");
   await mkdir(path.dirname(reportPath), { recursive: true });
-  await writeFile(reportPath, `${JSON.stringify({ source: path.relative(root, legacy), destination: path.relative(root, current), migrated: additions.length, conflicts, legacyPreserved: true }, null, 2)}\n`, "utf8");
+  await writeFile(reportPath, `${JSON.stringify({ source: path.relative(root, legacy).replace(/\\/g, "/"), destination: path.relative(root, current).replace(/\\/g, "/"), migrated: additions.length, conflicts, legacyPreserved: true }, null, 2)}\n`, "utf8");
   return { migrated: additions.length, conflicts, report: path.relative(root, reportPath).replace(/\\/g, "/") };
 }
 

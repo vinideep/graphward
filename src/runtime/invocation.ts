@@ -23,6 +23,15 @@ export function quoteShellArgument(value: string, platform: NodeJS.Platform = pr
   return `'${value.replaceAll("'", "'\"'\"'")}'`;
 }
 
+/**
+ * Project files as shell arguments for a check command. cmd.exe does not know single quotes: with
+ * them every test path was "not found" on Windows, so each turn ended with failed tests. A Windows
+ * file name cannot contain a double quote.
+ */
+export function quoteFileArguments(files: string[], platform: NodeJS.Platform = process.platform): string {
+  return files.map(file => platform === "win32" ? `"${file}"` : quoteShellArgument(file, platform)).join(" ");
+}
+
 const PROCESS_STARTED_AT = new Date().toISOString();
 const installationRoot = fileURLToPath(new URL("../../", import.meta.url));
 // Captured at module load, before a later build can replace files on disk.
@@ -62,7 +71,7 @@ export function resolveRuntimeInvocation(options: { packageRoot?: string; projec
   }
   const args = [entrypoint];
   if (options.projectRoot !== undefined) {
-    const projectRoot = realpathSync(path.resolve(options.projectRoot));
+    const projectRoot = realpathSync.native(path.resolve(options.projectRoot));
     if (!statSync(projectRoot).isDirectory()) throw new Error("GraphWard project root must be a directory.");
     if (options.kind !== "mcp") throw new Error("Pass CLI verb arguments explicitly; projectRoot binding is supported by the MCP invocation.");
     args.push(projectRoot);

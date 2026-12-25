@@ -149,8 +149,9 @@ export function discoverTsConfigs(projectRoot: string, ts: any): Map<string, TsC
       configs.set(currentPath, {
         configPath: currentPath,
         options: parsed.options,
-        fileNames: parsed.fileNames,
-        fileSet: new Set(parsed.fileNames),
+        // TypeScript writes these with "/", also on Windows, where no file ever matched its config.
+        fileNames: parsed.fileNames.map((name: string) => path.normalize(name)),
+        fileSet: new Set(parsed.fileNames.map((name: string) => path.normalize(name))),
         projectReferences: refPaths,
       });
     } catch {}

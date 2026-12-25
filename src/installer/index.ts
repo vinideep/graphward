@@ -1,8 +1,8 @@
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { renderAdapters } from "../adapters/index.js";
 import { MANIFEST_PATH, TEMPLATE_VERSION, hashContent, readManifest, writeManifest } from "../manifest/index.js";
-import { exists } from "../templates.js";
+import { AGENT_NAMES, CORE_WORKFLOW_NAMES, WORKFLOW_NAMES, exists } from "../templates.js";
 import { validateRender } from "../validation/index.js";
 import type {
   FileAction,
@@ -216,6 +216,34 @@ async function removeEntry(
   return { action: { path: entry.path, status: "removed" }, retained: false };
 }
 
+/**
+ * Remove the folders that removed files leave empty, and the parents that become empty with them.
+ * A folder with anything in it stays, and so does a link to a folder.
+ */
+async function removeEmptyFolders(root: string, folders: Iterable<string>): Promise<void> {
+  for (const start of new Set(folders)) {
+    for (let folder = start; folder !== "."; folder = path.posix.dirname(folder)) {
+      try {
+        const absolute = await containedManagedTarget(root, folder);
+        if (!(await lstat(absolute)).isDirectory()) break;
+        await rmdir(absolute);
+      } catch { break; /* not empty, in use, or already gone */ }
+    }
+  }
+}
+
+const foldersOf = (actions: readonly FileAction[]) => actions.filter(action => action.status === "removed").map(action => path.posix.dirname(action.path));
+
+/** Folders that 1.6.0 to 1.7.2 left empty when they removed the workflows and agents that are now installed on request only. */
+function formerFolders(files: readonly ManagedFileEntry[]): string[] {
+  const hosts = new Set(files.map(entry => entry.path.split("/")[0]).filter(top => top.startsWith(".") && top !== ".graphward"));
+  const optional = WORKFLOW_NAMES.filter(name => !(CORE_WORKFLOW_NAMES as readonly string[]).includes(name));
+  return [...hosts].flatMap(host => [
+    ...optional.flatMap(name => [`${host}/skills/${name}/agents`, `${host}/skills/${name}`]),
+    ...AGENT_NAMES.map(name => `${host}/agents/${name}`),
+  ]);
+}
+
 export async function install(
   root: string,
   requestedAdapters: IdeId[],
@@ -258,6 +286,7 @@ export async function install(
       entries.push(obsolete);
     }
   }
+  if (!options.dryRun && priorManifest) await removeEmptyFolders(root, [...foldersOf(actions), ...formerFolders(priorManifest.files)]);
   const now = new Date().toISOString();
   const manifest: InstallManifest = {
     schemaVersion: 1,
@@ -331,6 +360,7 @@ export async function uninstall(root: string, options: MutationOptions): Promise
     }
   }
   if (!options.dryRun) {
+    await removeEmptyFolders(root, [...foldersOf(actions), ...formerFolders(manifest.files)]);
     const manifestAbsolute = path.join(root, MANIFEST_PATH);
     if (retained.length === 0) {
       if (await exists(manifestAbsolute)) {

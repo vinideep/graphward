@@ -231,7 +231,7 @@ test("cursorHookSettings renders Cursor's schema with --host cursor commands", (
   const s = JSON.parse(cursorHookSettings());
   assert.equal(s.version, 1);
   // Cursor's granular edit/shell events both route to our post-tool-use handler.
-  for (const e of ["sessionStart", "preToolUse", "afterFileEdit", "afterShellExecution", "stop"]) {
+  for (const e of ["sessionStart", "beforeSubmitPrompt", "preToolUse", "postToolUse", "afterShellExecution", "stop"]) {
     assert.ok(Array.isArray(s.hooks[e]), `missing cursor event ${e}`);
   }
   assert.match(s.hooks.sessionStart[0].command, /hook session-start --host cursor/);

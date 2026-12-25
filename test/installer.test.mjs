@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { renderAdapters } from "../dist/adapters/index.js";
 import { install, uninstall, update } from "../dist/installer/index.js";
-import { SKILL_NAMES, WORKFLOW_NAMES } from "../dist/templates.js";
+import { CORE_WORKFLOW_NAMES, SKILL_NAMES, WORKFLOW_NAMES } from "../dist/templates.js";
+import { IDE_IDS } from "../dist/types.js";
 import { doctor } from "../dist/validation/index.js";
 import { createPromptOverwrite } from "../dist/cli/index.js";
 
@@ -19,7 +20,7 @@ test("opting into concise on update preserves user configuration, instructions a
   const editedPath = ".agents/workflows/graphward.md";
   const locallyEdited = (await readable(root, editedPath)) + "\nLocal instruction requiring explicit domain approval.\n";
   await writeFile(path.join(root, editedPath), locallyEdited);
-  const userConfig = JSON.stringify({ workflow: { mode: "concise", custom: "keep" }, hooks: { requireTaskReadiness: true, blockStaleEdits: true, requireValidationOnStop: false }, userSetting: { preserve: true } }, null, 2) + "\n";
+  const userConfig = JSON.stringify({ instructions: "full", workflow: { mode: "concise", custom: "keep" }, hooks: { requireTaskReadiness: true, blockStaleEdits: true, requireValidationOnStop: false }, userSetting: { preserve: true } }, null, 2) + "\n";
   await writeFile(path.join(root, ".graphward/gw.config.json"), userConfig);
   const result = await update(root, options);
   assert.equal(result.conflicts, 1, "only the edited managed workflow conflicts");
@@ -102,7 +103,6 @@ test("installs shared skills once for overlapping adapters", async () => {
   assert.deepEqual(shared[0].owners, ["antigravity", "codex", "gemini-cli"]);
   assert.match(await readable(root, ".agents/workflows/initialize-graphward.md"), /knowledge-base/);
   assert.match(await readable(root, ".agents/workflows/map-architecture.md"), /dependency-graph\.json/);
-  assert.match(await readable(root, "AGENTS.md"), /delegate non-trivial implementation work to the named `graphward` custom agent/);
   assert.match(await readable(root, ".codex/agents/graphward.toml"), /^name = "graphward"/m);
   const launcher = await readable(root, ".agents/skills/graphward/SKILL.md");
   assert.match(launcher, /propose_task_contract/);
@@ -226,6 +226,62 @@ test("update removes an obsolete unchanged managed file recorded by an older man
   await assert.rejects(access(path.join(root, obsolete)));
 });
 
+/** Folders below `root` with nothing in them, as paths from the project. */
+async function emptyFolders(root, folder = "") {
+  const entries = await readdir(path.join(root, folder), { withFileTypes: true });
+  if (!entries.length) return [folder];
+  return (await Promise.all(entries.filter(entry => entry.isDirectory()).map(entry => emptyFolders(root, folder ? `${folder}/${entry.name}` : entry.name)))).flat().sort();
+}
+
+test("an update that removes workflows and agents removes the folders they leave empty, and nothing of the user's", async () => {
+  const root = await aidlcProject();
+  await install(root, IDE_IDS, options);
+  assert.ok((await readable(root, ".agents/skills/tdd/SKILL.md")).length);
+  await writeFile(path.join(root, ".agents/skills/handoff/notes.md"), "my notes\n");
+  await mkdir(path.join(root, ".agents/skills/my-own"), { recursive: true });
+  await writeFile(path.join(root, ".graphward/gw.config.json"), "{}");
+  const before = await emptyFolders(root);
+  assert.deepEqual(before, [".agents/skills/my-own"]);
+
+  await update(root, { ...options, dryRun: true });
+  assert.ok((await readable(root, ".agents/skills/tdd/SKILL.md")).length, "a preview removes nothing");
+
+  const result = await update(root, options);
+  assert.equal(result.conflicts, 0);
+  await assert.rejects(access(path.join(root, ".agents/skills/tdd")));
+  await assert.rejects(access(path.join(root, ".agents/agents")));
+  assert.equal(await readable(root, ".agents/skills/handoff/notes.md"), "my notes\n");
+  assert.deepEqual(await emptyFolders(root), before);
+});
+
+test("an update clears the empty folders an earlier version left behind", async () => {
+  const root = await project();
+  await install(root, ["antigravity", "claude-code"], options);
+  for (const folder of [".agents/agents/adversary", ".agents/agents/test-engineer", ".agents/skills/tdd/agents", ".agents/skills/my-own", ".claude/agents"]) await mkdir(path.join(root, folder), { recursive: true });
+  await update(root, options);
+  assert.deepEqual(await emptyFolders(root), [".agents/skills/my-own", ".claude/agents"], "folders with names of their own may be the user's");
+});
+
+test("uninstall leaves no empty folders, and keeps a linked folder", async () => {
+  const root = await project();
+  await mkdir(path.join(root, "shared/claude"), { recursive: true });
+  await symlink(path.join(root, "shared/claude"), path.join(root, ".claude"), "junction");
+  await install(root, IDE_IDS, options);
+  await uninstall(root, options);
+  assert.deepEqual(await emptyFolders(root), ["shared/claude"]);
+  assert.ok((await lstat(path.join(root, ".claude"))).isSymbolicLink());
+  for (const folder of [".codex", ".github", ".roo", ".cline"]) await assert.rejects(access(path.join(root, folder)), folder);
+});
+
+test("the workflow overview lists the installed workflows only", async () => {
+  const commands = text => [...text.matchAll(/^\| `([a-z-]+)` \|/gm)].map(match => match[1]).sort();
+  for (const [root, expected] of [[await project(), CORE_WORKFLOW_NAMES], [await aidlcProject(), WORKFLOW_NAMES]]) {
+    const overviews = (await renderAdapters(IDE_IDS, root)).filter(file => file.path.endsWith("WORKFLOW-ROUTING.md"));
+    assert.ok(overviews.length >= 6);
+    for (const file of overviews) assert.deepEqual(commands(file.content), [...expected].sort(), file.path);
+  }
+});
+
 test("update migrates legacy Antigravity JSON agents and preserves edited legacy files", async () => {
   const root = await aidlcProject();
   const legacyJsonPath = ".agent/agents/engineering-orchestrator/agent.json";
@@ -304,7 +360,7 @@ test("upgrade installs new V2 files while preserving edited managed instructions
   await unlink(path.join(root, graphEntry.path));
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   const agents = await readable(root, "AGENTS.md");
-  await writeFile(root + "/AGENTS.md", agents.replace("This repository uses", "Locally customized repository uses"));
+  await writeFile(root + "/AGENTS.md", agents.replace("GraphWard keeps", "Locally customized: GraphWard keeps"));
   const result = await update(root, options);
   assert.ok(result.actions.some((action) => action.path === "AGENTS.md" && action.status === "conflict"));
   assert.ok(result.actions.some((action) => action.path === graphEntry.path && action.status === "created"));

@@ -72,7 +72,7 @@ test('a GraphWard arm needs every hook, each running a script that exists', asyn
   await write(root, { '.claude/settings.json': settings(EVENTS.filter(event => event !== 'stop')) });
   assert.match(hookProblem(root), /no GraphWard stop hook/);
   await write(root, { '.claude/settings.json': settings(EVENTS, path.join(root, 'gone/index.js')) });
-  assert.match(hookProblem(root), /gone\/index\.js, which does not exist/);
+  assert.match(hookProblem(root), /gone[\\/]index\.js, which does not exist/);
   await write(root, { '.claude/settings.json': settings() });
   assert.equal(hookProblem(root), undefined);
 });
@@ -127,7 +127,7 @@ test('a stale graph is refused unless a current graph-cache replaces it; a stale
   await prepareRunDir(scratch, 'graphward', {}, path.join(scratch, 'runs/allowed'));
 });
 
-test('a scratch folder measures its own frozen copy of GraphWard, so the repository can be rebuilt mid-run', async t => {
+test('a scratch folder measures its own frozen copy of GraphWard, so the repository can be rebuilt mid-run', { skip: process.platform === 'win32' && 'the benchmark runs on macOS and Linux' }, async t => {
   const scratch = await tempDir(t, 'gw-tool-');
   assert.equal(toolRoot(scratch), REPO);
   const frozen = freezeTool(scratch);
@@ -152,7 +152,7 @@ test('a scratch folder measures its own frozen copy of GraphWard, so the reposit
   assert.doesNotMatch(await readFile(path.join(dir, '.claude/settings.json'), 'utf8'), new RegExp(path.basename(path.dirname(other))));
 });
 
-test("a background verify left by a run is ended before grading, and only that run's", async () => {
+test("a background verify left by a run is ended before grading, and only that run's", { skip: process.platform === 'win32' && 'the benchmark runs on macOS and Linux' }, async () => {
   const parent = await mkdtemp(path.join(tmpdir(), 'gw-bg-'));
   const dirs = [path.join(parent, 'a'), path.join(parent, 'b')];
   const children = dirs.map(dir => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'cli.js', 'verify', dir], { stdio: 'ignore' }));

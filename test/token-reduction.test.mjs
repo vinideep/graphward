@@ -31,6 +31,16 @@ import test from "node:test";
 import { renderAdapters } from "../dist/adapters/index.js";
 import { SKILL_NAMES, WORKFLOW_NAMES, readTemplate } from "../dist/templates.js";
 import { estimateTokens } from "../dist/token-optimizer.js";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+// The long process rules are installed only with "instructions": "full".
+const fullRoot = await mkdtemp(path.join(tmpdir(), "gw-tokens-full-"));
+await mkdir(path.join(fullRoot, ".graphward"), { recursive: true });
+await writeFile(path.join(fullRoot, ".graphward/gw.config.json"), JSON.stringify({ instructions: "full" }));
+process.on("exit", () => rmSync(fullRoot, { recursive: true, force: true }));
 
 // --- Per-invocation model parameters ----------------------------------------
 const N_NAIVE = 4;  // skills an unguided agent loads per invocation (no routing/index)
@@ -228,9 +238,9 @@ test("commandcode adapter ships SKILL-BRIEF.md files (emitBriefs: true)", async 
   );
 });
 
-test("AGENTS.md block carries the 'prefer persisted intelligence' directive and routing mention", async () => {
+test("the full AGENTS.md block carries the 'prefer persisted intelligence' directive and routing mention", async () => {
   for (const ide of ["codex", "generic", "antigravity-cli", "commandcode"]) {
-    const files = await renderAdapters([ide]);
+    const files = await renderAdapters([ide], fullRoot);
     const agentsMd = files.find(f => f.path === "AGENTS.md");
     assert.ok(agentsMd, `${ide}: AGENTS.md not found`);
     assert.match(

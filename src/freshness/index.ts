@@ -216,7 +216,7 @@ async function scoreDocument(docPath: string, root: string, content: string, con
 async function discoverDocuments(root: string): Promise<string[]> {
   const all: string[] = [];
   for (const dir of ANNOTATED_DOC_DIRS) {
-    for (const file of await listIntelligenceDocuments(path.join(root, ".graphward", dir))) all.push(path.relative(root, file));
+    for (const file of await listIntelligenceDocuments(path.join(root, ".graphward", dir))) all.push(path.relative(root, file).replace(/\\/g, "/"));
   }
   return all;
 }
@@ -341,5 +341,5 @@ export async function writeFreshnessReport(root: string, threshold = 60): Promis
   await mkdir(reportsDir, { recursive: true });
   const reportPath = path.join(reportsDir, "FRESHNESS-report.md");
   await writeFile(reportPath, renderReport(report), "utf8");
-  return { reportPath: path.relative(root, reportPath), report };
+  return { reportPath: path.relative(root, reportPath).replace(/\\/g, "/"), report };
 }

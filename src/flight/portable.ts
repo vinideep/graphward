@@ -14,7 +14,7 @@ import { runProcess } from "../process/index.js";
 import { scanContent } from "../manifest/secrets-scan.js";
 import { TracePrivacyPolicy } from "../runtime/privacy-policy.js";
 import { readUserWords } from "../spec/answers.js";
-import { changedFiles, hashFiles, isGitWorkTree, readRecords } from "../verify/index.js";
+import { changedFiles, describeUncovered, hashContent, hashFiles, isGitWorkTree, readRecords } from "../verify/index.js";
 
 export interface HandoffCheck {
   verdict: "pass" | "fail";
@@ -24,6 +24,8 @@ export interface HandoffCheck {
   commit: string | null;
   /** The files that differed from that commit, with the sha256 of the bytes that were checked. */
   files: Record<string, string>;
+  /** Set when the check passed for part of the change only: what it says nothing about. */
+  notCovered?: string;
 }
 
 export interface PortableHandoff {
@@ -158,6 +160,7 @@ export async function createPortableHandoff(root: string, options: PortableOptio
     ranAt: record.createdAt,
     commit: record.head,
     files: Object.fromEntries(Object.entries(record.files).map(([file, value]) => [file, typeof value === "string" ? value : value.hash])),
+    ...(record.affectedSelection?.uncovered ? { notCovered: clip(describeUncovered(record.affectedSelection.uncovered), 400) } : {}),
   }));
   const createdAt = new Date().toISOString();
   return {
@@ -207,6 +210,14 @@ export async function readPortableHandoff(file: string): Promise<PortableHandoff
   return packet;
 }
 
+/** Whether a file has the checked text with other line endings: git writes CRLF on one machine and LF on another. */
+async function sameButLineEndings(root: string, file: string, hash: string): Promise<boolean> {
+  try {
+    const lf = (await readFile(path.join(root, file), "latin1")).replace(/\r\n/g, "\n");
+    return [lf, lf.replace(/\n/g, "\r\n")].some(text => hashContent(Buffer.from(text, "latin1")) === hash);
+  } catch { return false; }
+}
+
 /**
  * Each check against this checkout. It counts as recorded when the files here are exactly the ones
  * it ran on: the commit's own files plus the changed ones with the same bytes. So a check survives
@@ -224,7 +235,9 @@ export async function checkStatuses(root: string, checks: HandoffCheck[], ownPat
     if (!diff.ok) { stale(`it ran on commit ${short}, which this clone does not have`); continue; }
     const differs = [...new Set([...diff.out.split("\0").filter(Boolean), ...untracked])].filter(file => file !== own && !file.startsWith(".graphward/"));
     const here = await hashFiles(root, Object.keys(check.files).filter(file => !path.isAbsolute(file) && !slash(file).split("/").includes(".."))).catch(() => ({} as Record<string, string>));
-    const changed = [...new Set([...differs.filter(file => !(file in check.files)), ...Object.keys(check.files).filter(file => here[file] !== check.files[file])])].sort();
+    const other: string[] = [];
+    for (const [file, hash] of Object.entries(check.files)) if (here[file] !== hash && !(here[file] && await sameButLineEndings(root, file, hash))) other.push(file);
+    const changed = [...new Set([...differs.filter(file => !(file in check.files)), ...other])].sort();
     if (changed.length) stale(`it ran on commit ${short} with other contents of ${changed.slice(0, 3).join(", ")}${changed.length > 3 ? ` and ${changed.length - 3} more` : ""}`);
     else out.push({ ...check, status: "recorded" });
   }
@@ -275,7 +288,7 @@ export async function loadPortableHandoff(root: string, file: string): Promise<L
   return { handoff, applied, checks: await checkStatuses(root, handoff.checks, source), review: applied.filter(item => RUNS_ON_ITS_OWN.test(item)) };
 }
 
-const checkLine = (check: HandoffCheck & Partial<CheckStatus>) => `${check.verdict === "pass" ? "passed" : "FAILED"}: \`${clip(check.commands.join(" && "), 300) || "no command"}\`${check.commit ? ` on ${check.commit.slice(0, 7)}` : ""}${check.status === "stale" ? ` (stale here: ${check.reason})` : ""}`;
+const checkLine = (check: HandoffCheck & Partial<CheckStatus>) => `${check.verdict !== "pass" ? "FAILED" : check.notCovered ? `passed for part of the change (not covered: ${clip(check.notCovered, 400)})` : "passed"}: \`${clip(check.commands.join(" && "), 300) || "no command"}\`${check.commit ? ` on ${check.commit.slice(0, 7)}` : ""}${check.status === "stale" ? ` (stale here: ${check.reason})` : ""}`;
 
 /** For a pull request description: no patch and none of the user's own messages. */
 export function renderHandoffMarkdown(handoff: PortableHandoff, statuses?: CheckStatus[]): string {

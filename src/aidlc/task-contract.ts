@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { replaceFile } from "../process/replace-file.js";
 import { toCanonicalPath, computeProviderSourceSnapshot, type ProviderSourceSnapshot } from "../providers/workspace.js";
 import { withLock } from "../manifest/lock.js";
 import { classifyRequest, getEngineeringContext } from "../context/orchestrator.js";
@@ -168,7 +169,7 @@ function canonicalTarget(file: string, depth = 0): string {
     try {
       const info = lstatSync(current);
       if (info.isSymbolicLink()) return canonicalTarget(path.join(path.resolve(path.dirname(current), readlinkSync(current)), ...suffix), depth + 1);
-      return path.join(realpathSync(current), ...suffix);
+      return path.join(realpathSync.native(current), ...suffix);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       const parent = path.dirname(current);
@@ -223,7 +224,7 @@ export function validateTaskContract(input: unknown): TaskContract {
 }
 async function atomic(location: string, value: unknown) {
   await mkdir(path.dirname(location), { recursive: true }); const temporary = `${location}.tmp-${randomUUID()}`;
-  try { await writeFile(temporary, JSON.stringify(value, null, 2) + "\n"); await rename(temporary, location); }
+  try { await writeFile(temporary, JSON.stringify(value, null, 2) + "\n"); await replaceFile(temporary, location); }
   finally { const { rm } = await import("node:fs/promises"); await rm(temporary, { force: true }); }
 }
 export async function loadTask(root: string, taskId: string): Promise<TaskDecisionReceipt | undefined> {

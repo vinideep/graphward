@@ -11,6 +11,7 @@ jobs:
   test:
     name: Test (${{ matrix.name }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45 # a hung test held the Windows job for 6 hours
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +57,27 @@ jobs:
         run: npm pack --dry-run
       - name: Production dependency vulnerability gate
         run: npm audit --omit=dev --audit-level=high
+
+  newcomer:
+    name: Newcomer (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x64, runner: ubuntu-24.04 }
+          - { name: macOS x64, runner: macos-15-intel }
+          - { name: Windows x64, runner: windows-2025 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: New machine, clone, worktree, web project and .venv with the packed package
+        run: npm run test:newcomer
 
   provider-smoke:
     name: Providers (${{ matrix.name }})

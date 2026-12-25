@@ -2,17 +2,31 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
+import { readSharedFile, removeFile, replaceFile } from '../process/replace-file.js';
+
+/**
+ * Someone else holds the lock. While a released lock is still being deleted, Windows answers
+ * "not permitted" or "busy" instead of "exists"; one of several parallel writers then failed.
+ */
+export function lockIsHeld(error: unknown, platform: NodeJS.Platform = process.platform): boolean {
+  const code = (error as NodeJS.ErrnoException).code ?? "";
+  return code === "EEXIST" || platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code);
+}
+
+const NAMELESS_LOCK_MS = 2_000;
 
 export interface LockOptions {
   timeoutMs?: number;
   name?: string;
+  /** Where the lock file goes; the project's .graphward folder unless given. */
+  directory?: string;
   retryIntervalMs?: number;
 }
 
 export async function acquireLock(root: string, options?: LockOptions): Promise<() => Promise<void>> {
   const timeoutMs = options?.timeoutMs ?? 10000;
   const interval = options?.retryIntervalMs ?? 100;
-  const directory = path.join(root, '.graphward');
+  const directory = options?.directory ?? path.join(root, '.graphward');
   const lockFile = path.join(directory, options?.name ?? '.lock');
   if (path.dirname(lockFile) !== directory) throw new Error('Lock name must be a basename.');
   await fs.mkdir(directory, { recursive: true });
@@ -25,13 +39,16 @@ export async function acquireLock(root: string, options?: LockOptions): Promise<
       try { await handle.writeFile(owner); } finally { await handle.close(); }
       return async () => {
         // A delayed release must never remove a replacement owner's lock.
-        try { if (await fs.readFile(lockFile, 'utf8') === owner) await fs.unlink(lockFile); }
+        try { if (await readSharedFile(lockFile) === owner) await removeFile(lockFile); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (!lockIsHeld(error)) throw error;
       try {
         const raw = await fs.readFile(lockFile, 'utf8');
+        // The owner writes its name right after creating the file. One that was stopped in between
+        // left an empty lock that nobody would ever release, and every later writer waited for it.
+        if (!raw.trim() && Date.now() - (await fs.stat(lockFile)).mtimeMs > NAMELESS_LOCK_MS) { await fs.unlink(lockFile); continue; }
         const previous = JSON.parse(raw);
         if (previous.hostname === hostname() && Number.isInteger(previous.pid) && previous.pid > 0 && typeof previous.token === 'string') {
           let dead = false;
@@ -77,7 +94,7 @@ export async function writeProtectedFile(
   await withLock(root, async () => {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     const temporary = `${filePath}.tmp-${randomUUID()}`;
-    try { await fs.writeFile(temporary, content, 'utf8'); await fs.rename(temporary, filePath); }
+    try { await fs.writeFile(temporary, content, 'utf8'); await replaceFile(temporary, filePath); }
     finally { await fs.rm(temporary, { force: true }); }
   }, options);
 }

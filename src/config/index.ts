@@ -1,9 +1,11 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { replaceFile } from "../process/replace-file.js";
 import path from "node:path";
 
 export const GW_CONFIG_PATH = ".graphward/gw.config.json";
 export const LEGACY_CONFIG_PATH = ".graphward/config.json";
-export const GW_CONFIG_SCHEMA_VERSION = 2;
+/** 3: the approval gate that older installers switched on is switched off once (see migrateGwConfig). */
+export const GW_CONFIG_SCHEMA_VERSION = 3;
 
 export type ProviderPolicy = "auto" | "full" | "native";
 export type WorkflowMode = "strict" | "concise";
@@ -74,6 +76,21 @@ function strings(value: unknown): string[] | undefined {
   return result.length > 0 ? result : undefined;
 }
 
+/**
+ * True for a project whose approval gate was written by GraphWard's own installer: 1.3.6 to 1.4.3
+ * wrote "auto-low-risk", before schema 3. "confirm" and "auto" were only ever set by hand, and stay.
+ * Such a config keeps its old schema version through every other write, so the
+ * next `graphward update` still sees it.
+ */
+function hasRetiredGate(raw: Record<string, unknown>): boolean {
+  if (typeof raw.schemaVersion === "number" && raw.schemaVersion >= 3) return false;
+  const gate = raw.hooks && typeof raw.hooks === "object" && !Array.isArray(raw.hooks) ? (raw.hooks as Record<string, unknown>).taskGate : undefined;
+  return gate === "auto-low-risk";
+}
+
+/** What the user reads when `migrateGwConfig` switched the old gate off. */
+export const GATE_REMOVED_NOTE = `The approval gate an earlier GraphWard version set up here is now off; your agent's own permissions decide what it may edit. To keep it, set "taskGate" under "hooks" in ${GW_CONFIG_PATH} again.`;
+
 function normalizeConfig(raw: Record<string, unknown>, legacy: Record<string, unknown> = {}): EiConfig {
   const workflow = raw.workflow && typeof raw.workflow === "object" && !Array.isArray(raw.workflow)
     ? raw.workflow as Record<string, unknown> : {};
@@ -91,7 +108,7 @@ function normalizeConfig(raw: Record<string, unknown>, legacy: Record<string, un
   const requireProviders = providers.requireProviders === true;
   return {
     ...raw,
-    schemaVersion: GW_CONFIG_SCHEMA_VERSION,
+    schemaVersion: hasRetiredGate(raw) ? 2 : GW_CONFIG_SCHEMA_VERSION,
     workflow: { ...workflow, mode: workflow.mode === "concise" ? "concise" : "strict" },
     hooks: {
       ...(raw.hooks && typeof raw.hooks === "object" && !Array.isArray(raw.hooks) ? raw.hooks as Record<string, unknown> : {}),
@@ -134,10 +151,11 @@ export const defaultEiConfig = defaultGwConfig;
  * atomic and unknown user keys are preserved. The legacy file is deliberately
  * not deleted: removing user-owned configuration needs an explicit cleanup.
  */
-export async function migrateGwConfig(root: string): Promise<{ changed: boolean; path: string; config: GwConfig }> {
+export async function migrateGwConfig(root: string): Promise<{ changed: boolean; path: string; config: GwConfig; gateRemoved?: boolean }> {
   const configPath = path.join(root, GW_CONFIG_PATH);
   const [raw, legacy] = await Promise.all([readJson(configPath), readJson(path.join(root, LEGACY_CONFIG_PATH))]);
-  const config = normalizeConfig(raw ?? DEFAULT_CONFIG, legacy);
+  const gateRemoved = !!raw && hasRetiredGate(raw);
+  const config = normalizeConfig(gateRemoved ? { ...raw, schemaVersion: GW_CONFIG_SCHEMA_VERSION, hooks: { ...raw.hooks as Record<string, unknown>, taskGate: "off" } } : raw ?? DEFAULT_CONFIG, legacy);
   // Nothing to migrate: leave the file to the installer, which seeds the recommended defaults
   // (lean instructions, no task gate, Stop-run affected tests). Writing the bare default here ran
   // before the installer, so its seed saw an existing file and every new install came up strict.
@@ -148,8 +166,8 @@ export async function migrateGwConfig(root: string): Promise<{ changed: boolean;
   await mkdir(path.dirname(configPath), { recursive: true });
   const temporary = `${configPath}.tmp-${process.pid}`;
   await writeFile(temporary, desired, "utf8");
-  await rename(temporary, configPath);
-  return { changed: true, path: GW_CONFIG_PATH, config };
+  await replaceFile(temporary, configPath);
+  return { changed: true, path: GW_CONFIG_PATH, config, ...(gateRemoved ? { gateRemoved } : {}) };
 }
 export const migrateEiConfig = migrateGwConfig;
 
@@ -159,7 +177,7 @@ export const migrateEiConfig = migrateGwConfig;
  */
 export const RECOMMENDED_HOOK_SETTINGS: ReadonlyArray<{ key: string; on: string; off: string; summary: string }> = [
   { key: "verifyScope", on: "affected", off: "full", summary: "verify only the tests your change affects (CI or --full runs everything)" },
-  { key: "stopVerify", on: "auto", off: "instruct", summary: "GraphWard runs those tests itself when the agent finishes (Claude Code, Antigravity)" },
+  { key: "stopVerify", on: "auto", off: "instruct", summary: "GraphWard runs those tests itself when the agent finishes" },
   { key: "promptContext", on: "auto", off: "off", summary: "point the agent at the relevant code for each request" },
   { key: "promptTriage", on: "auto", off: "off", summary: "ask, act or confirm depending on how clear the request is" },
 ];
@@ -179,7 +197,7 @@ export async function chooseRecommendedHookSettings(root: string, accept: boolea
   const temporary = `${configPath}.tmp-${process.pid}`;
   await mkdir(path.dirname(configPath), { recursive: true });
   await writeFile(temporary, `${JSON.stringify({ ...config, hooks }, null, 2)}\n`, "utf8");
-  await rename(temporary, configPath);
+  await replaceFile(temporary, configPath);
 }
 
 export async function setProviderExpertMode(root: string, enabled: boolean): Promise<GwConfig> {
@@ -193,6 +211,6 @@ export async function updateProviderConfig(root: string, patch: Partial<Provider
   const temporary = `${configPath}.tmp-${process.pid}`;
   await mkdir(path.dirname(configPath), { recursive: true });
   await writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
-  await rename(temporary, configPath);
+  await replaceFile(temporary, configPath);
   return updated;
 }

@@ -4,6 +4,7 @@
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { quoteFileArguments } from "../runtime/invocation.js";
 
 export interface NarrowableCommand {
   /** Project-relative directory the command runs in ("" = project root). */
@@ -43,7 +44,7 @@ function splitDirectory(command: string): { dir: string; prefix: string; rest: s
 /** True when every argument after `pytest` is an option, so appended paths are the only selection. */
 function pytestTakesPaths(rest: string): boolean {
   if (/[;&|`<>()]|\$\(/.test(rest)) return false;
-  const match = rest.match(/(?:^|[\s/"'])pytest["']?(?=\s|$)(.*)$/s);
+  const match = rest.match(/(?:^|[\s/\\"'])pytest["']?(?=\s|$)(.*)$/s);
   if (!match) return false;
   // Only environment assignments and an interpreter (`python -m`) or runner may precede pytest.
   const head = rest.slice(0, rest.length - match[1].length).trim();
@@ -66,7 +67,7 @@ export async function narrowableCommand(root: string, command: string): Promise<
   if (!split) return undefined;
   const { dir, prefix, rest } = split;
   const inside = (file: string) => !dir || file.startsWith(`${dir}/`);
-  const quoted = (files: string[]) => files.map(file => `'${dir ? file.slice(dir.length + 1) : file}'`).join(" ");
+  const quoted = (files: string[]) => quoteFileArguments(files.map(file => dir ? file.slice(dir.length + 1) : file));
   if (pytestTakesPaths(rest)) return { dir, accepts: file => inside(file) && file.endsWith(".py"), narrow: files => `${prefix}${rest} ${quoted(files)}` };
   const script = rest.match(/^(?:npm|pnpm|yarn)\s+(?:run\s+)?([\w:.-]+)$/)?.[1];
   if (!script) return undefined;

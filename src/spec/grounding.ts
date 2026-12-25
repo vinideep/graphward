@@ -58,8 +58,10 @@ export async function groundRequest(root: string, request: string, candidatePath
 }
 
 const SURFACE = /\b(?:command|subcommand|cli|flag|option|endpoint|route|api)\b|`[a-z][\w-]*(?: [\w-]+){1,3}`|(?:^|\s)--[a-z][\w-]+/i;
-const REMOVAL = /\b(?:remove|delete|drop|purge|archive|prune|undo)\b/i;
-const LISTING = /\b(?:list|history|log|show|recent|report|audit)\b/i;
+const REMOVAL = /\b(?:remove|delete|purge|archive|prune|undo)\b|(?<!\bdrag(?:ging)?[\s-]*(?:and|&|'?n'?)?[\s-]*)\bdrop\b(?![\s-]?(?:down|zone|shadow|target|area|cap)s?\b)/i;
+const LISTING = /\b(?:list|history|show|recent|report|audit)\b|\blog\b(?![\s-]?(?:in|out|on|off|into)\b)/i;
+/** On a screen or in an endpoint, "show" and "log" say nothing about how many: only a noun for many does. */
+const MANY = /\b(?:lists?|listing|history|recent|feed|timeline|leaderboard|search results|(?:audit|activity|change|event|error|access) logs?)\b/i;
 
 /** First line in the candidate files that matches, as evidence for a convention the code already has. */
 async function firstMatch(root: string, files: string[], pattern: RegExp): Promise<Evidence | undefined> {
@@ -79,6 +81,50 @@ async function firstMatch(root: string, files: string[], pattern: RegExp): Promi
  * for lists. Where the touched code already has a convention, it is cited as evidence.
  */
 export async function contractQuestions(root: string, request: string, files: string[], options: { always?: boolean } = {}): Promise<CandidateQuestion[]> {
+  const { requestSurface } = await import("./surface.js");
+  const surface = await requestSurface(root, request, files);
+  if (surface === "command") return commandQuestions(root, request, files, options);
+  // The shared questions below were written for commands; the ones that speak of them do not fit here.
+  const shared = [...asksForUnstatedMessage(request) ? await messageQuestions(root, request, files) : [], ...await behaviourQuestions(root, request, files, { message: asksForUnstatedMessage(request) })]
+    .filter(question => !COMMAND_WORDS.test([question.question, ...question.options ?? []].join("\n")));
+  if (asksForUnstatedMessage(request) || (!options.always && !SURFACE.test(request))) return shared.slice(0, 5);
+  return [...surfaceQuestions(surface, request), ...shared].slice(0, 6);
+}
+
+const COMMAND_WORDS = /\bcommands?\b|\bexit\b|\bstd(?:err|out)\b|\bflags?\b|--[a-z]/i;
+
+/** What a request for a new screen, endpoint or function leaves open, and an agent otherwise guesses. */
+function surfaceQuestions(surface: "service" | "screen" | "library", request: string): CandidateQuestion[] {
+  const ask = (category: CandidateQuestion["category"], question: string, why: string, options: string[]): CandidateQuestion => ({ category, kind: "decision", question, why, options, recommended: 0 });
+  const questions: CandidateQuestion[] = [];
+  if (surface === "screen") {
+    questions.push(
+      ask("scope", "Where does it appear, and who can see or use it?", "The same element or data is often shown in more than one place.", ["Only in the place the request names, for every user", "Everywhere the same thing is shown", "Only for some users or roles (please say which)"]),
+      ask("behaviour", "What does the user see while it is working, when there is nothing to show, and when it fails?", "These states are part of the feature and get guessed when nobody names them.", ["A loading state, an empty state and an error message, in the style of the existing screens", "Only the working state for now", "Something else (please describe it)"]),
+    );
+    if (REMEMBERED.test(request)) questions.push(ask("data", "Is the choice remembered, and where?", "It decides whether the choice survives a reload and follows the user to another device.", ["On this device", "With the user's account", "Not at all: it resets on reload"]));
+    if (REMOVAL.test(request)) questions.push(ask("failure", "Does it ask first, and can it be undone?", "A wrong click must not lose data by surprise.", ["It asks first, then deletes for good", "It deletes at once and offers an undo", "It moves the item to an archive"]));
+  } else if (surface === "service") {
+    questions.push(
+      ask("interfaces", "What does a successful response contain, and with which status code?", "Clients depend on the exact shape.", ["The created or changed item, in the shape of the existing responses", "Only an ID or a status", "No content (204)"]),
+      ask("failure", "What happens on bad input, an unknown ID, and a caller who is not allowed?", "Clients tell these apart by status code and error shape.", ["400 or 422, 404, and 401 or 403, in the existing error shape", "One general error for all of them", "Something else (please list it)"]),
+      ask("scope", "Who may call it?", "Access is easy to leave open by accident.", ["The same callers as the neighbouring endpoints", "Any signed-in user", "Anyone"]),
+    );
+    if (REPEATED.test(request)) questions.push(ask("behaviour", "What happens when the same request arrives twice?", "Clients retry after a timeout.", ["The second changes nothing and gets the same result", "The second is refused with a clear message", "Both take effect"]));
+    if (REMOVAL.test(request)) questions.push(ask("data", "Is it deleted for good, or only marked as deleted?", "Other records may still point at it.", ["Marked and hidden, so it can be restored", "Deleted for good, with what depends on it", "Refused while something depends on it"]));
+  } else {
+    questions.push(
+      ask("interfaces", "What does it return, and in what shape?", "Callers and tests depend on it.", ["The same kind of value as the neighbouring functions", "Something else (please describe it)"]),
+      ask("failure", "What happens on bad input, or when nothing is found?", "Callers have to know which cases to handle.", ["It fails the way the neighbouring functions do", "It returns an empty value", "It throws or raises with a message that names the problem"]),
+    );
+  }
+  if (MANY.test(request)) questions.push(ask("behaviour", "In what order, and how many at a time?", "Order and limits decide what a user sees first and what tests assert.", ["Newest first, a page at a time", "Newest first, everything", "Another order (please say which)"]));
+  return questions;
+}
+const REMEMBERED = /\b(?:dark mode|theme|settings?|preferences?|toggle|switch|language|remember|filter|sort(?:ing)?|collapse)\b/i;
+const REPEATED = /\b(?:create|cancel|pay|charge|refund|send|submit|book|import|check ?out)\b|\b(?:place|repeat|re-?order) (?:an? |the |their |new )?orders?\b|\b(?:make|take|process|collect|accept) (?:an? |the )?(?:payments?|bookings?|reservations?)\b/i;
+
+async function commandQuestions(root: string, request: string, files: string[], options: { always?: boolean }): Promise<CandidateQuestion[]> {
   // Messages, settings and edits to existing records have their own triggers; a request about them
   // need not name a command.
   if (!options.always && !SURFACE.test(request)) return behaviourQuestions(root, request, files);
