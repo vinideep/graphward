@@ -114,12 +114,14 @@ test('actual SDK Client initialize/list/call succeeds using identified MCP regis
 
 test('source rebuild/link and packed prepare keep all declared bins executable without a compiler in the package', {timeout:180000, skip:process.platform==='win32'&&'npm makes command shims there, not executable links'}, async t => {
   const root=await temp(t);const source=path.join(root,'source');await mkdir(source);
-  for(const name of ['src','scripts','tsconfig.json','package.json']) await cp(path.join(checkout,name),path.join(source,name),{recursive:true});
+  for(const name of ['src','scripts','templates','tsconfig.json','package.json']) await cp(path.join(checkout,name),path.join(source,name),{recursive:true});
   await symlink(path.join(checkout,'node_modules'),path.join(source,'node_modules'),'dir');
   const pkg=JSON.parse(await readFile(path.join(source,'package.json'),'utf8'));
   // The isolated link tests bin/lifecycle behavior, without installing optional peers.
   delete pkg.dependencies;delete pkg.peerDependencies;delete pkg.peerDependenciesMeta;
   await writeFile(path.join(source,'package.json'),JSON.stringify(pkg,null,2));
+  // `npm pack` puts the lock file into the package; this one matches the package without dependencies.
+  await writeFile(path.join(source,'package-lock.json'),JSON.stringify({name:pkg.name,version:pkg.version,lockfileVersion:3,packages:{'':{name:pkg.name,version:pkg.version}}}));
   const prefix=path.join(root,'prefix');const env={npm_config_prefix:prefix,npm_config_cache:path.join(root,'cache')};
   exec('npm',['link','--offline','--no-audit','--no-fund'],source,env);
   for(const relative of new Set(Object.values(pkg.bin))) assert.ok((await stat(path.join(source,relative))).mode & 0o111);

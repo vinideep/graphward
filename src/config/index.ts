@@ -207,10 +207,20 @@ export async function setProviderExpertMode(root: string, enabled: boolean): Pro
 export async function updateProviderConfig(root: string, patch: Partial<ProvidersConfig>): Promise<GwConfig> {
   const config = await loadGwConfig(root);
   const updated: GwConfig = { ...config, providers: { ...config.providers, ...patch } };
+  await saveConfig(root, updated);
+  return updated;
+}
+
+/** `"claudeCode": "plugin"`: the plugin brings the hooks, skills and MCP server, so the project gets no copy. */
+export async function useClaudePlugin(root: string, defaults: string): Promise<void> {
+  const config = await readJson(path.join(root, GW_CONFIG_PATH)) ?? JSON.parse(defaults) as Record<string, unknown>;
+  if (config.claudeCode !== "plugin") await saveConfig(root, { ...config, claudeCode: "plugin" });
+}
+
+async function saveConfig(root: string, config: object): Promise<void> {
   const configPath = path.join(root, GW_CONFIG_PATH);
   const temporary = `${configPath}.tmp-${process.pid}`;
   await mkdir(path.dirname(configPath), { recursive: true });
-  await writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
+  await writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, "utf8");
   await replaceFile(temporary, configPath);
-  return updated;
 }

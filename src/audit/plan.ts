@@ -100,7 +100,7 @@ const CLI = `node ${JSON.stringify(path.resolve(path.dirname(fileURLToPath(impor
 function rules(): string {
   return [
     "Rules: do not edit source files and do not ask the user anything (you cannot reach them).",
-    "Record each problem as soon as you have checked it, with the GraphWard MCP tool `mcp__graphward__audit` (load it with ToolSearch if it is deferred), action record, finding {category, severity, file, line, title, example, fix?, ask?}. The example is input, actual result, expected result. When the behaviour might be on purpose or relied on by another system, put the question in `ask`; the main agent asks the user.",
+    "Record each problem as soon as you have checked it, with the GraphWard MCP tool `mcp__graphward__audit` (`mcp__plugin_graphward_graphward__audit` with the plugin) (load it with ToolSearch if it is deferred), action record, finding {category, severity, file, line, title, example, fix?, ask?}. The example is input, actual result, expected result. When the behaviour might be on purpose or relied on by another system, put the question in `ask`; the main agent asks the user.",
     `Without that tool, run from the project root: ${CLI} audit record '<the same finding as JSON>'.`,
     "Record only what you read in the code; a guess is not a finding. Finish with the ids you recorded and anything you could not check.",
   ].join("\n");

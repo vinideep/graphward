@@ -1,5 +1,9 @@
 node_modules/
 dist/
+# Written by the build (scripts/build-plugin.mjs, scripts/shrinkwrap.mjs)
+/plugin/
+/.claude-plugin/plugin.json
+/npm-shrinkwrap.json
 coverage/
 *.tgz
 .DS_Store

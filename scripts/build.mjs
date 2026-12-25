@@ -20,8 +20,9 @@ if(existsSync(path.join(root,'src/cli/index.ts'))) {
    if(existsSync(target))renameSync(target,previous);
    try{renameSync(staging,target);}catch(error){if(existsSync(previous)&&!existsSync(target))renameSync(previous,target);throw error;}
    rmSync(previous,{recursive:true,force:true});
+   await import('./build-plugin.mjs');
   }
- }finally{rmSync(staging,{recursive:true,force:true});}
+ }finally{/* npm runs `prepare` after `prepack`, which wrote it. */if(!process.argv.includes('--prepare'))rmSync(path.join(root,'npm-shrinkwrap.json'),{force:true});rmSync(staging,{recursive:true,force:true});}
 }else {
  if(!process.argv.includes('--prepare'))throw Error('This package contains compiled output only; rebuild from a source checkout.');
  finalizeBuild(root);
