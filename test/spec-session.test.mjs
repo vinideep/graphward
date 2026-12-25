@@ -187,6 +187,7 @@ test('asking without a spec session is sent back once, and the spec note carries
   await mkdir(path.join(root, '.graphward'), { recursive: true });
   await mkdir(path.join(root, 'src'), { recursive: true });
   await writeFile(path.join(root, 'src/claims.ts'), 'export const claims = [];\n');
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'claims', bin: { claims: 'cli.js' } }));
   await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ providers: { policy: 'native' }, hooks: { promptTriage: 'auto', promptContext: 'off', taskGate: 'off' } }));
   const prompt = await runHook('user-prompt-submit', root, { session_id: 'a1', prompt: 'Add a way to fix a typo in a claim I already added.', cwd: root }, 'claude-code');
   const note = JSON.parse(prompt.stdout).hookSpecificOutput.additionalContext;
@@ -390,7 +391,9 @@ test('a chat reply to open spec questions is taken as the answer, not triaged as
   assert.doesNotMatch(answer, /src\/freshness\.ts/);
   // So is another vague instruction, with or without a session open.
   await open('e16', 'chat-16');
-  assert.match(await submit('e16', 'Make the verification report nicer'), /underspecified/);
+  const vague = await submit('e16', 'Make the verification report nicer');
+  assert.doesNotMatch(vague, WAITING);
+  assert.doesNotMatch(vague, /underspecified/, 'in the middle of a conversation the agent knows what it is about');
   // Without open questions, a vague message is still a vague request.
   assert.match(await submit('e11', 'Make the output better for users'), /underspecified/);
 });

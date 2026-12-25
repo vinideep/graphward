@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.0 - Unreleased
+
+- **Edits made through the shell are seen.** Agents make many edits with `sed`, scripts and heredocs. These now get the caller note, the edit audit and the early test run, like any other edit. This works in a folder that holds several repositories too. A file another session wrote in the meantime is not taken for this one's, and what a command wrote before it failed is found with the next step.
+- **One config file or untested file no longer stops the end-of-turn tests.** The tests that can be found run, a failure goes back to the agent, and what they do not cover is said once per session. A command-line tool that a test starts as a program counts as tested by it. Such a run is never recorded or passed on as a full pass, not by `graphward verify` and not in a handoff.
+- **The note about callers left behind lists real callers only.** It ignores comments and strings, follows imports to the edited module (aliases, `baseUrl`, packages of the same repository, namespaces, default exports, `index` files, Python modules), says nothing while an edit is half done, and leaves functions of the same name elsewhere alone.
+- **Quiet in the middle of a conversation.** After its first note GraphWard says nothing more, unless a request really is a new feature ("Great. Now let users archive a project"), you call `/graphward feature`, or the optional approval gate will hold the edit.
+- **Questions that fit the project.** A new feature on a screen is asked about its states and who sees it, an endpoint about its response, errors and access. Exit codes and `--json` come up in command-line tools only.
+- **`graphward status` shows what GraphWard did lately**: requests and notes, edited files, caller notes, edits held back, end-of-turn tests and hook errors. Counts only, kept on your machine.
+- **Fixed at the end of a turn:** an earlier test failure was repeated after only a configuration file had been corrected, or after a missing package had been installed and the tests had passed. A renamed or deleted test file kept all others from running. In a project that is a subfolder of its repository, no tests ran at all.
+- **Fixed:** edits reported at the same moment could lose each other. A hook that was stopped while it took its lock slowed down every later one.
+- CI installs the packed package into an empty home folder and works through a new project, a clone on another machine, a worktree and a Python project with its own `.venv`.
+
 ## 1.7.2 - 2026-12-25
 
 Run `graphward update` in every existing project, in your own terminal. The first two fixes below only arrive that way.

@@ -231,7 +231,8 @@ test("Gemini CLI, Cursor and Antigravity add the context note to the request", a
   const model = (extra = {}) => call("user-prompt-submit", "antigravity", root, { conversationId: "a", workspacePaths: [root], hookEventName: "PreInvocation", invocationNum: 0, lastUserInput: PROMPT, ...extra });
   assert.match((await model()).injectSteps[0].systemMessage.systemMessage, NOTE);
   assert.deepEqual(await model({ invocationNum: 1 }), {}, "once per prompt");
-  assert.match((await model({ lastUserInput: `${PROMPT}, and add a test for it` })).injectSteps[0].systemMessage.systemMessage, NOTE);
+  assert.deepEqual(await model({ lastUserInput: `${PROMPT}, and add a test for it` }), {}, "later in the conversation the note stays away");
+  assert.match((await model({ conversationId: "b", lastUserInput: `${PROMPT}, and add a test for it` })).injectSteps[0].systemMessage.systemMessage, NOTE);
   assert.deepEqual(await model({ conversationId: "sub", rootConversationId: "a" }), {}, "a sub-agent's task is not the user's request");
 });
 

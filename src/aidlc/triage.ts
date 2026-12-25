@@ -322,7 +322,89 @@ export function requestSignals(prompt: string): RequestSignals {
 const SPEC_SESSION_STEPS = "start (the request verbatim; it returns graph facts to use and suggested questions to add) → explore the code → add candidate questions, the rules the request leaves open first (start lists what to go through), marking each a fact (answer it yourself from the code and record it with resolve + file:line; never ask it) or a decision (2–4 options, recommended = what the code suggests) → next: ask its questions in ONE AskUserQuestion call as returned → answer (only what the user chose; never answer for them) → skip areas that do not apply, with a reason → when next says readyToConfirm, show the summary with the exact text of every new or changed output line quoted, get a final yes, then confirm. Keep it proportional: a small change settles most areas in one skip. " + ASK_IN_CHAT;
 
 /** Agrees to, or points back at, something said earlier: "yes, go ahead…", "…as discussed", "do those things". */
-const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
+export const FOLLOW_UP = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|sounds good|great|perfect|alright|go ahead|goahead|please do|do it|agreed)\b|\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:those|these) (?:things|changes|steps|fixes|items)|(?:discussed|suggested|mentioned) (?:above|earlier|before))\b/i;
+/** "Great.", "Ok," — said about the work before; what follows is a message of its own. */
+const ACKNOWLEDGES = /^(?:(?:ok(?:ay)?|great|perfect|alright|nice|cool|awesome|excellent|good(?: job| work)?|sounds good|looks good|that works|it works|works|lgtm|thanks|thank you)\b[\s,.!;:–—-]*)+/i;
+/** "Yes, …" agrees to what was offered, unless a new sentence starts something else. */
+const AGREES = /^(?:yes|yeah|yep|yup|sure|agreed|please do|do it|go ahead|goahead)\b(?![\s,.!;:–—-]*(?:now|next|then|also|but|after that)\b)/i;
+const AGREES_AND = /^(?:yes|yeah|yep|yup|sure|agreed|please do|do it|go ahead|goahead)\b[\s,.!;:–—-]*/i;
+const POINTS_BACK = /\b(?:as (?:discussed|suggested|planned|agreed|mentioned)|(?:the way|like|as) you (?:suggested|proposed|said|described|mentioned)|(?:discussed|suggested|mentioned) (?:above|earlier|before)|(?:do|make|apply|implement|add|fix|finish|start|complete|continue|include|address|handle|build|with|on) (?:all (?:of )?)?(?:those|these) (?:things|changes|steps|fixes|items))\b/i;
+
+const TURNS_TO = /^(?:(?:and|but|first|now|next|then|also|so|after that)\b[\s,:]*)+/i;
+/** What turns away from open questions. "But let users choose the format" and "Now just build it" answer them. */
+const TURNS_AWAY = /^(?:(?:(?:and|but|so|ok(?:ay)?)\b[\s,]*)?(?:next(?! to\b)|after that|something else|(?:a )?(?:new|separate|different|unrelated) (?:request|task|topic|feature|thing))\b[\s,.:;–—-]*)+/i;
+
+const ASKS_FOR = String.raw`^(?:(?:please|can you|could you|would you|let's|let us|you can|now|also|then|just|i want you to|we should|we need to|i'd like you to)\s+)*`;
+/** The people a product is for. "The user", said while building, mostly means the interface at hand. */
+const PEOPLE = String.raw`(?:(?:our|all|the|other|two|new|logged[- ]in|both) )*(?:users|customers|admins?|administrators|people|visitors|members|teams|teammates|guests|shoppers|owners|managers|editors|authors|students|teachers|clients|buyers|sellers|readers|subscribers|staff|employees|operators|everyone|anyone|players|patients|drivers|companies|shops)`;
+/** "Build it", "just add it to the orders page". */
+const ABOUT_IT = ASKS_FOR + String.raw`(?!let|allow|give|help|send|show|offer)[a-z]+ (?:it|them)\b(?! (?:so|possible|easier?|as an? (?:new|separate))\b)`;
+/** Steps of the work at hand: "implement option 2", "add it to the README", "like in the users table", "the button you just made". */
+const CONTINUES = new RegExp([
+  ABOUT_IT,
+  String.raw`\b(?:to|in|into) (?:the |our )?(?:read-?me|docs|change-?log|pr description|config(?:uration)?)\b`,
+  String.raw`\b(?:options?|steps?|phases?|parts?|milestones?|items?|points?|tasks?|variants?) (?:#?\d+|one|two|three|four|five)(?=\s*$|[.,!;:]|\s+(?:of|from|in|and|now|first|with|instead)\b)`,
+  String.raw`\b(?:options?|variants?) [a-e][\s.!]*$`,
+  String.raw`\bthe (?:first|second|third|last|other|remaining) (?:ones?|options?|steps?|phases?|parts?|approach|variants?|suggestions?|items?|tasks?)\b`,
+  String.raw`\b(?:do|apply|make|add|use|with) the same\b`, String.raw`\b(?:like|as) (?:in|on|we|you|with) (?:the|have|did|has)\b`,
+  String.raw`\b(?:(?:you|we) (?:just |already )?(?:made|added|wrote|left|created|repeated|built|mentioned|suggested|talked about|discussed|have)|i (?:mentioned|described|asked for))\b`,
+  String.raw`\b(?:the missing|the todo|this (?:change|feature|branch|component|function|file|endpoint)|undo it)\b`,
+].join("|"), "i");
+/** Parts of a change rather than something for people: tests, comments, types, docs, a commit, a check in the code. */
+const CODE_LEVEL = new RegExp(ASKS_FOR + String.raw`(?:add|write|create|make|include|put|update|open|raise|generate|prepare|draft|commit|push|build|implement)\s+(?:(?!(?:for|to|in|into|on|at|of|from|with|that|which|and|so|around|when|where|because)\b)[\w'${"`"}./-]+\s+){0,5}?(?:` + [
+  String.raw`tests?|test (?:cases?|coverage|files?)|specs?|types?|hints?|annotations?|typings|comments?(?! to (?:\w+ )?(?:posts?|articles?|pages?|tickets?|orders?|photos?|videos?)\b)|docs?|documentation|docstrings?|js-?docs?|readme|change-?log|release notes|error[- ]handling|(?<!(?:audit|activity) )logging(?! (?:in|on) (?:with|via|through|using|by)\b)|(?<!(?:audit|activity|access|change) )logs?(?! of\b)|commit|prs?|pull requests?|migrations?(?! from\b)`,
+  String.raw`checks?|guards?|index(?:es)?|constants?|helpers?|functions?|hooks?|classes|class|props?|parameters?|arguments?|columns?|fields?|clause|retry|retries|fallbacks?|timeouts?|debounce|cach(?:e|ing)(?: layer)?|validation|import(?! from (?:excel|csv|json|google|notion|trello|spreadsheets?|sheets?|another|other)\b)|await|returns?|try\/catch|semicolon|newline|lines?|spacing|border|styles?|css|flag|label|messages?|states?|spinners?|tooltips?|animation|key|ids?|defaults?|values?|files?|script|branch|screenshot|variables?|env(?:ironment)? vars?|dependenc(?:y|ies)|packages?|header row|rows?`,
+].join("|") + String.raw`)(?=\s*(?:$|[.,!;:?]|(?:entry|entries|section|note|for|to|in|into|on|of|about|at|around|between|explaining|describing|covering|that|which|with|and|when|where|so|as|from|if|before|after|by|while|there|too|again|back)\b))`, "i");
+/** A new thing people will use, named as one of several possible ("a CSV export", "push notifications"), not as one both sides know ("the export"). */
+const PRODUCT = new RegExp(String.raw`\b(?:add|build|create|implement|introduce|support(?: for)?|provide|make|set up|want|need|have|is|offer|send|show|write)\s+(?:support for\s+)?(?:(?:me|them|us|${PEOPLE})\s+)?(?!the\b|that\b|this\b|it\b)(?:an?\s+|another\s+|some\s+|new\s+|more\s+)*(?:(?!(?:for|to|in|into|on|at|of|from|with|that|which|and|the|an?|so|around|when|this)\b)[\w&'${"`"}/-]+\s+){0,4}?(?:` + [
+  String.raw`pages?|screens?|dashboards?|views?|reports?|digests?|newsletters?|exports?|imports?|uploads?|downloads?|integrations?|notifications?(?: cent(?:er|re))?|reminders?|emails?|alerts?|authentication|auth|2fa|sso|logins?|logging in|sign(?:ing)?[- ]?(?:in|up)|registration|onboarding|search|filters?|filtering|sorting|pagination|comments|reviews|ratings|chat|messaging|payments?|checkout|subscriptions?|billing|invoices?|coupons?|discounts?|gift cards?|wish-?lists?|favou?rites|bookmarks|profiles?|settings|preferences|dark mode|themes?`,
+  String.raw`(?:audit|activity|access|change) (?:logs?|logging|trails?|history)|history|roles|permissions|invitations?|invites?|sharing|calendar|map|portal|program(?:me)?|features?|mode|apis?(?: routes?| endpoints?)?|endpoints?|webhooks?|commands?|subcommands?|plugins?|widgets?|leaderboards?|feeds?|backups?|sync|offline (?:mode|support)|templates?|languages?|translations?|wizard|marketplace|currenc(?:y|ies)|referrals?|surveys?|polls?|badges|tags|folders|workspaces|way|ability|option|possibility`,
+].join("|") + String.raw`)(?=\s*(?:$|[.,!;:?]|(?:for|to|in|into|on|at|of|from|with|that|which|where|when|so|and|or|via|by|after|before|per|the|each|every|showing|listing|called|between|using|as|too|center|feature)\b))`, "i");
+/** Says what people get to do: that is a feature, however it is worded. */
+const FOR_PEOPLE = new RegExp([
+  String.raw`\b(?:lets?|allows?|allowing|enables?|letting|give|offer) ${PEOPLE}\b`, String.raw`\bso (?:that )?${PEOPLE}\b`,
+  String.raw`\b${PEOPLE} (?:can|could|may|must|should(?: also)? be able|to be able|will be able|want to|get to)\b`,
+  String.raw`\b(?:way|ability|option|possible|easy|documentation|changelog) for ${PEOPLE}\b`, String.raw`\bthe (?:ability|option|possibility) to\b`,
+  String.raw`\bmake (?:this|the|our|my) (?:app|site|website|shop|store|tool|product)\b`,
+].join("|"), "i");
+
+/** The same, strict enough for "documentation that customers can download" next to "a test that covers the users list". */
+const PEOPLE_GET = new RegExp(String.raw`\bso (?:that )?${PEOPLE}\b|\b(?:that|which|where) ${PEOPLE} (?:can|could|may)\b|\b(?:change-?log|documentation|docs|release notes) for ${PEOPLE}\b`, "i");
+
+/**
+ * The new feature a message in the middle of a conversation asks for, without its "Great." in front;
+ * undefined for anything else. By then nearly every message goes on with the work at hand ("add a null
+ * check there", "now implement option 2"); questions about those, and an edit refused until they are
+ * answered, are only in the way. So the message has to say that people get something new. While
+ * questions are open ("Ok, one page is enough"), it also has to say that it turns to something else.
+ */
+export function newFeatureIn(message: string, options: TriageOptions = {}, whileAsking = false): string | undefined {
+  const text = message.trim().replace(ACKNOWLEDGES, "");
+  if (AGREES.test(text) || POINTS_BACK.test(text)) return undefined;
+  const rest = text.replace(AGREES_AND, ""), request = rest.replace(whileAsking ? TURNS_AWAY : TURNS_TO, "");
+  if (!request || whileAsking && request === rest) return undefined;
+  const isNew = (sentence: string) => !CONTINUES.test(sentence)
+    && (CODE_LEVEL.test(sentence) ? PEOPLE_GET.test(sentence) : FOR_PEOPLE.test(sentence) || PRODUCT.test(sentence));
+  // "Commit this. Now let users archive a project."
+  const sentences = request.split(/(?<=[.!?])\s+(?=[A-Z])/).map(sentence => sentence.replace(TURNS_TO, "")), first = sentences.findIndex(isNew);
+  if (first < 0) return undefined;
+  return [request, sentences.slice(first).join(" ")].find(part => triageRequest(part, [], options).lane === "spec");
+}
+
+/** "You decide", "use the defaults and build it", "go with the first". */
+const DELEGATES = /\b(?:(?:use|trust) your (?:own )?(?:best )?(?:judge?ment|defaults?)|(?:use|take|go with|pick|stick (?:to|with)|keep) (?:all )?(?:the |your )?(?:defaults?|first|second|third|last|recommend(?:ed|ations?)|suggest(?:ed|ions?))|you (?:decide|choose|pick)|up to you|your (?:call|choice)|whatever you (?:think|prefer|recommend|like)|as you (?:think|like|prefer)|just (?:build|implement|do|make|start|go|continue))\b/i;
+const GOES_ON = /^(?:and|also|but|so|plus|(?:the )?(?:first|second|third|last) (?:one|option|choice)|both|either|neither)\b/i;
+/** Opens like a request of its own; an answer opens with the answer ("Comma separated, and add a header row"). */
+const OPENS_A_REQUEST = /^(?:(?:please|can|could|would|will|you|we|i|want|need|should|like|to|now|then)\s+)*(?:add|build|create|implement|make|fix|support|introduce|provide|write|update|change|remove|delete|show|send|replace|rename|refactor|move|investigate|explain|why|how|what)\b/i;
+
+/** Whether a message sent while questions are open answers them, though it reads like a request: "But let users pick the columns". */
+export function answersOpenQuestions(message: string, lane: TriageLane): boolean {
+  const text = message.trim().replace(ACKNOWLEDGES, "") || message.trim();
+  // "Make it nicer" says too little to be an answer; "Just add it to the orders page" is one.
+  const own = OPENS_A_REQUEST.test(text) && (lane === "clarify" || !new RegExp(ABOUT_IT, "i").test(text));
+  if (DELEGATES.test(text) && !own) return true;
+  return (lane === "spec" || lane === "clarify") && (GOES_ON.test(text) || !own);
+}
 const RENAME_OR_REFACTOR = /\b(?:rename|refactor|restructure|extract|move|split|merge|reorganize)\b/i;
 
 export interface TriageOptions {

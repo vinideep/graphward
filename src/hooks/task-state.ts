@@ -34,13 +34,11 @@ export async function taskStateNote(root: string, session: string | undefined, i
       const run = last.commands.find(item => item.exitCode !== 0 || item.timedOut || item.error);
       lines.push(`Verification: the last run FAILED on these files${run ? ` (\`${clip(run.command, 120)}\` exited ${run.exitCode})` : ""}. Fix it before finishing.`);
     } else lines.push("Verification: not verified yet; Stop runs the affected tests when you finish.");
-    const { staleCallSites } = await import("./signature-guard.js");
+    const { staleCallNotes } = await import("./signature-guard.js");
     const { loadGraph } = await import("./edit-context.js");
     const graph = await loadGraph(root).catch(() => undefined);
-    for (const file of changed.filter(item => /\.(?:[cm]?[jt]sx?|py)$/.test(item)).slice(0, 6)) {
-      const note = await staleCallSites(root, file, graph as never).catch(() => undefined);
-      if (note) lines.push(note);
-    }
+    const notes = await staleCallNotes(root, changed.filter(item => /\.(?:[cm]?[jt]sx?|py)$/.test(item)).slice(0, 6), graph as never).catch(() => undefined);
+    lines.push(...[...notes?.values() ?? []].map(({ text }) => text));
   }
   if (!lines.length) return undefined;
   return ["GraphWard task state, restored after the conversation was compacted (from GraphWard's records, not from memory):", ...lines].join("\n");

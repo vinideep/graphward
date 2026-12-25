@@ -14,7 +14,7 @@ import { runProcess } from "../process/index.js";
 import { scanContent } from "../manifest/secrets-scan.js";
 import { TracePrivacyPolicy } from "../runtime/privacy-policy.js";
 import { readUserWords } from "../spec/answers.js";
-import { changedFiles, hashContent, hashFiles, isGitWorkTree, readRecords } from "../verify/index.js";
+import { changedFiles, describeUncovered, hashContent, hashFiles, isGitWorkTree, readRecords } from "../verify/index.js";
 
 export interface HandoffCheck {
   verdict: "pass" | "fail";
@@ -24,6 +24,8 @@ export interface HandoffCheck {
   commit: string | null;
   /** The files that differed from that commit, with the sha256 of the bytes that were checked. */
   files: Record<string, string>;
+  /** Set when the check passed for part of the change only: what it says nothing about. */
+  notCovered?: string;
 }
 
 export interface PortableHandoff {
@@ -158,6 +160,7 @@ export async function createPortableHandoff(root: string, options: PortableOptio
     ranAt: record.createdAt,
     commit: record.head,
     files: Object.fromEntries(Object.entries(record.files).map(([file, value]) => [file, typeof value === "string" ? value : value.hash])),
+    ...(record.affectedSelection?.uncovered ? { notCovered: clip(describeUncovered(record.affectedSelection.uncovered), 400) } : {}),
   }));
   const createdAt = new Date().toISOString();
   return {
@@ -285,7 +288,7 @@ export async function loadPortableHandoff(root: string, file: string): Promise<L
   return { handoff, applied, checks: await checkStatuses(root, handoff.checks, source), review: applied.filter(item => RUNS_ON_ITS_OWN.test(item)) };
 }
 
-const checkLine = (check: HandoffCheck & Partial<CheckStatus>) => `${check.verdict === "pass" ? "passed" : "FAILED"}: \`${clip(check.commands.join(" && "), 300) || "no command"}\`${check.commit ? ` on ${check.commit.slice(0, 7)}` : ""}${check.status === "stale" ? ` (stale here: ${check.reason})` : ""}`;
+const checkLine = (check: HandoffCheck & Partial<CheckStatus>) => `${check.verdict !== "pass" ? "FAILED" : check.notCovered ? `passed for part of the change (not covered: ${clip(check.notCovered, 400)})` : "passed"}: \`${clip(check.commands.join(" && "), 300) || "no command"}\`${check.commit ? ` on ${check.commit.slice(0, 7)}` : ""}${check.status === "stale" ? ` (stale here: ${check.reason})` : ""}`;
 
 /** For a pull request description: no patch and none of the user's own messages. */
 export function renderHandoffMarkdown(handoff: PortableHandoff, statuses?: CheckStatus[]): string {

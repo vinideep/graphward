@@ -864,7 +864,8 @@ export async function main(): Promise<void> {
       while ((await runningVerification(options.root))?.token === live.token) await new Promise(resolve => setTimeout(resolve, 1000));
       const finished = (await readRecords(options.root))[0];
       if (!options.full && !options.impactOnly && finished && Date.parse(finished.createdAt) >= Date.parse(live.startedAt)
-        && JSON.stringify(finished.plannedCommands) === JSON.stringify(await requiredCheckCommands(options.root)) && !(await differingFiles(options.root, Object.keys(live.files), live.files)).length) {
+        // A run that vouches for part of the change only is not what was asked for here.
+        && !finished.affectedSelection?.uncovered && JSON.stringify(finished.plannedCommands) === JSON.stringify(await requiredCheckCommands(options.root)) && !(await differingFiles(options.root, Object.keys(live.files), live.files)).length) {
         progress("Using its result.");
         joined = { record: finished, receipt: finished, noCommands: finished.commands.length === 0 };
       }
@@ -879,7 +880,8 @@ export async function main(): Promise<void> {
       mode: options.impactOnly && !options.full ? "impact" : "baseline",
       affected: !options.full && !options.impactOnly && config.verifyScope === "affected",
       changedFiles: cf,
-      ...(process.env[VERIFY_ORIGIN_ENV] === "background" ? { origin: "background" as const } : {}),
+      // The wider affected tests Stop left for later; they never grow into the whole suite.
+      ...(process.env[VERIFY_ORIGIN_ENV] === "background" ? { origin: "background" as const, affectedOnly: true, affectedPartial: true } : {}),
       provenance: options.provenance ?? "unknown",
       resume: !options.full,
       signal: interrupt.signal,
@@ -1254,7 +1256,7 @@ export async function main(): Promise<void> {
         output.write(`Loaded ${loaded.handoff.id} (from ${loaded.handoff.base.commit.slice(0, 7)}${loaded.handoff.base.branch ? ` on ${loaded.handoff.base.branch}` : ""}).\n`);
         output.write(loaded.applied.length ? `  Applied, not committed: ${loaded.applied.join(", ")}\n` : "  It carries no uncommitted changes.\n");
         for (const item of loaded.handoff.leftOut) output.write(`  Not in it: ${item.path} (${item.reason})\n`);
-        for (const check of loaded.checks) output.write(`  Check ${check.verdict === "pass" ? "passed" : "FAILED"}: ${check.commands.join(" && ")}${check.status === "stale" ? ` — stale: ${check.reason}` : " — recorded on these exact files"}\n`);
+        for (const check of loaded.checks) output.write(`  Check ${check.verdict !== "pass" ? "FAILED" : check.notCovered ? `passed for part of the change (not covered: ${check.notCovered})` : "passed"}: ${check.commands.join(" && ")}${check.status === "stale" ? ` — stale: ${check.reason}` : " — recorded on these exact files"}\n`);
         if (loaded.review.length) output.write(`  Look at these before you start an agent or install; they change what runs on its own: ${loaded.review.join(", ")}\n`);
         output.write("  The next agent session here is told about it.\n");
       }

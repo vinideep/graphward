@@ -78,12 +78,15 @@ export interface AffectedSelection {
   maxDepth: number;
 }
 
+/** A build, compiler or test configuration file: it can change how every test comes out. */
+export const affectsEveryTest = (file: string) => GLOBAL_INPUT.test(file);
 const SOURCE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|java|rb|php|c|h|cc|cpp|hpp|cs|swift|kt|scala|sql|vue|svelte)$/;
 /** Changes to these can alter any test's behaviour, so they always require the full baseline. */
 const GLOBAL_INPUT = /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig[^/]*\.json|jsconfig\.json|babel\.config\.[cm]?js|\.babelrc|(?:vite|vitest|jest|webpack|rollup|esbuild)\.config\.[cm]?[jt]s|\.mocharc\.[^/]+|conftest\.py|__init__\.py|setup\.py|setup\.cfg|pytest\.ini|tox\.ini|pyproject\.toml|requirements[^/]*\.txt|Pipfile(?:\.lock)?|poetry\.lock|uv\.lock)$/;
 /** What pytest collects. A helper module under `tests/` is not a test: its importers are. */
 const PYTHON_TEST = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/;
 const RUNTIME_RELATIONS = new Set(["imports", "re_exports"]);
+export const isTestFile = (file: string) => file.endsWith(".py") ? PYTHON_TEST.test(file) : /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/.test(file);
 
 /**
  * Tests that exercise the changed files, following only runtime module edges up to
@@ -95,8 +98,7 @@ const RUNTIME_RELATIONS = new Set(["imports", "re_exports"]);
 export function selectAffectedTests(changedFiles: string[], graph: DependencyGraph, options: { maxDepth?: number; testPattern?: RegExp; isExcluded?: (file: string) => boolean } = {}): AffectedSelection {
   const maxDepth = Math.max(1, Math.floor(options.maxDepth ?? 2));
   const custom = options.testPattern;
-  const generic = /(?:\.test\.|\.spec\.|(?:^|\/)tests?\/)/;
-  const isTest = (file: string) => custom ? custom.test(file) : file.endsWith(".py") ? PYTHON_TEST.test(file) : generic.test(file);
+  const isTest = (file: string) => custom ? custom.test(file) : isTestFile(file);
   const reverse = new Map<string, string[]>();
   for (const edge of graph.edges) {
     if (!RUNTIME_RELATIONS.has(edge.relation)) continue;

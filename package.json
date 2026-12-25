@@ -34,6 +34,7 @@
     "test:integration": "npm run build && node --test --test-concurrency=1 test/install-integration.test.mjs test/mcp.test.mjs test/shiplogic-integration.test.mjs",
     "test:benchmark": "node scripts/benchmark-runner.mjs",
     "test:provider-smoke": "npm run build && node scripts/provider-smoke.mjs",
+    "test:newcomer": "npm run build && node scripts/newcomer.mjs",
     "test:graph": "npm run build && node --test test/graph.test.mjs",
     "test:mcp": "npm run build && node --test test/mcp.test.mjs",
     "benchmark:gate1": "npm run build && node --experimental-strip-types benchmarks/phase1-graph-accuracy.ts",
