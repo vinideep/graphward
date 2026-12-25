@@ -15,7 +15,8 @@ import { triageRequest, triageInstruction } from '../dist/aidlc/triage.js';
 
 async function project(t, hooks = { taskGate: 'auto' }) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'gw-auto-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // Windows deletes no folder while a Git call of the background graph build runs in it.
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   await mkdir(path.join(root, 'src'), { recursive: true });
   await mkdir(path.join(root, '.github'), { recursive: true });
   await mkdir(path.join(root, '.graphward'), { recursive: true });
