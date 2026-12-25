@@ -27,7 +27,8 @@ function copyRepositorySource(source) {
   const relative = path.relative(repoRoot, source).replace(/\\/g, "/");
   if (!relative) return true;
   const first = relative.split("/")[0];
-  return !generatedRoots.has(first) && ![".git", "dist", "node_modules", "benchmark"].includes(first);
+  // The repository's own AGENTS.md and the like belong to its owner; the new project gets fresh ones.
+  return !generatedRoots.has(first) && !generatedFiles.has(relative) && ![".git", "dist", "node_modules", "benchmark"].includes(first);
 }
 
 function runCli(args) {
@@ -82,7 +83,9 @@ try {
   assert.equal(context.providers.graphify.fallback, false, "Graphify evidence must be available");
   assert.equal(context.providers.cce.fallback, false, "CCE retrieval must not fall back");
   assert.ok(chunks.length > 0, "ContextPackV2 must contain code evidence");
-  assert.ok(chunks.every((chunk) => chunk.provider === "cce" && chunk.current === true), "all provider smoke spans must be current CCE evidence");
+  // Search combines CCE with GraphWard's own text search, so CCE has to be there but not alone.
+  assert.ok(chunks.some((chunk) => chunk.provider === "cce"), "provider smoke must contain CCE evidence");
+  assert.ok(chunks.every((chunk) => chunk.current === true), "all provider smoke spans must be current");
   assert.ok(context.evidence.every((item) => !/(^|\/)(?:dist|benchmark|node_modules|\.graphward|\.agent|\.agents|\.claude|\.cursor)(?:\/|$)/.test(item.path.replace(/\\/g, "/"))), "context must not leak disallowed paths");
   assert.ok(context.tokenAllocation.used <= context.tokenAllocation.budget, "context must obey its token budget");
 

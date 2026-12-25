@@ -12,7 +12,7 @@
 - **Fixed:** edits reported at the same moment could lose each other. A hook that was stopped while it took its lock slowed down every later one.
 - CI installs the packed package into an empty home folder and works through a new project, a clone on another machine, a worktree and a Python project with its own `.venv`.
 
-## 1.7.2 - Unreleased
+## 1.7.2 - 2026-12-25
 
 Run `graphward update` in every existing project, in your own terminal. The first two fixes below only arrive that way.
 
