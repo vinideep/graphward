@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.7.2 - Unreleased
+## 1.7.2 - 2026-12-25
 
 Run `graphward update` in every existing project, in your own terminal. The first two fixes below only arrive that way.
 
