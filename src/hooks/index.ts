@@ -13,9 +13,10 @@
  * managed mutation errors deny the operation. Host-specific coverage limits remain explicit.
  */
 
-import { mkdir, readFile, readdir, writeFile, rename, stat, lstat, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile, stat, lstat, rm } from "node:fs/promises";
 import path from "node:path";
 import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { readSharedFile, replaceFile } from "../process/replace-file.js";
 import { recordEvent, type HookFacts } from "./activity.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { resolveRuntimeInvocation, quoteShellArgument } from "../runtime/invocation.js";
@@ -1147,7 +1148,7 @@ async function saveReadOnlyState(root: string, identity: string, state: ReadOnly
   await mkdir(path.join(root, STATE_DIR), { recursive: true });
   await ensureStateGitignored(root);
   const location = readOnlyPath(root, identity); const temporary = `${location}.${randomUUID()}.tmp`;
-  try { await writeFile(temporary, JSON.stringify({ ...state, checksum: digest(JSON.stringify(state)) })); await rename(temporary, location); }
+  try { await writeFile(temporary, JSON.stringify({ ...state, checksum: digest(JSON.stringify(state)) })); await replaceFile(temporary, location); }
   finally { await rm(temporary, { force: true }); }
 }
 
@@ -1242,7 +1243,7 @@ function statePath(root: string, input: HookInput): string {
 
 async function readState(root: string, input: HookInput): Promise<SessionState> {
   try {
-    const raw = await readFile(statePath(root, input), "utf8");
+    const raw = await readSharedFile(statePath(root, input));
     const parsed = JSON.parse(raw) as Partial<SessionState>;
     return {
       changedFiles: Array.isArray(parsed.changedFiles) ? parsed.changedFiles : [],
@@ -1521,7 +1522,7 @@ async function writeState(root: string, input: HookInput, state: SessionState): 
   await ensureStateGitignored(root);
   // Written aside and moved into place: a hook reading at this moment must not find half a file.
   const aside = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
-  try { await writeFile(aside, JSON.stringify(state), "utf8"); await rename(aside, file); }
+  try { await writeFile(aside, JSON.stringify(state), "utf8"); await replaceFile(aside, file); }
   catch { await rm(aside, { force: true }).catch(() => {}); await writeFile(file, JSON.stringify(state), "utf8"); }
 }
 

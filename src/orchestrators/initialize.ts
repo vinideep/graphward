@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import { deriveClaims, verifyClaims } from "../claims/index.js";
 import { loadGwConfig, migrateGwConfig, updateProviderConfig, type ProviderPolicy } from "../config/index.js";
 import { checkEvidenceHashes, recordEvidenceHashes } from "../evidence/index.js";
@@ -73,7 +74,7 @@ async function writeAtomic(location: string, content: string): Promise<void> {
   const temporary = `${location}.tmp-${randomUUID()}`;
   await mkdir(path.dirname(location), { recursive: true });
   await writeFile(temporary, content, "utf8");
-  await rename(temporary, location);
+  await replaceFile(temporary, location);
 }
 
 async function gitHead(root: string, runner?: ProcessRunner): Promise<string | undefined> {

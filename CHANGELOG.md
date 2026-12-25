@@ -11,6 +11,7 @@
 - **Fixed at the end of a turn:** an earlier test failure was repeated after only a configuration file had been corrected, or after a missing package had been installed and the tests had passed. A renamed or deleted test file kept all others from running. In a project that is a subfolder of its repository, no tests ran at all.
 - **Fixed:** edits reported at the same moment could lose each other. A hook that was stopped while it took its lock slowed down every later one.
 - **Fixed:** `graphward update` and `graphward uninstall` left empty folders behind, for example 24 when a project from before 1.6.0 was updated; the next update clears those too. `WORKFLOW-ROUTING.md` listed nine workflows that are not installed by default.
+- **Fixed on Windows:** a file that another program had open for a moment, such as a virus scanner or a second hook, could not be replaced. The result of a test run was then lost, or a finished run still counted as running. GraphWard now tries again for up to two seconds.
 - CI installs the packed package into an empty home folder and works through a new project, a clone on another machine, a worktree and a Python project with its own `.venv`.
 
 ## 1.7.2 - 2026-12-25

@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { replaceFile } from "../process/replace-file.js";
 import path from "node:path";
 
 export const GW_CONFIG_PATH = ".graphward/gw.config.json";
@@ -165,7 +166,7 @@ export async function migrateGwConfig(root: string): Promise<{ changed: boolean;
   await mkdir(path.dirname(configPath), { recursive: true });
   const temporary = `${configPath}.tmp-${process.pid}`;
   await writeFile(temporary, desired, "utf8");
-  await rename(temporary, configPath);
+  await replaceFile(temporary, configPath);
   return { changed: true, path: GW_CONFIG_PATH, config, ...(gateRemoved ? { gateRemoved } : {}) };
 }
 export const migrateEiConfig = migrateGwConfig;
@@ -196,7 +197,7 @@ export async function chooseRecommendedHookSettings(root: string, accept: boolea
   const temporary = `${configPath}.tmp-${process.pid}`;
   await mkdir(path.dirname(configPath), { recursive: true });
   await writeFile(temporary, `${JSON.stringify({ ...config, hooks }, null, 2)}\n`, "utf8");
-  await rename(temporary, configPath);
+  await replaceFile(temporary, configPath);
 }
 
 export async function setProviderExpertMode(root: string, enabled: boolean): Promise<GwConfig> {
@@ -210,6 +211,6 @@ export async function updateProviderConfig(root: string, patch: Partial<Provider
   const temporary = `${configPath}.tmp-${process.pid}`;
   await mkdir(path.dirname(configPath), { recursive: true });
   await writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
-  await rename(temporary, configPath);
+  await replaceFile(temporary, configPath);
   return updated;
 }

@@ -12,8 +12,9 @@
  * failure or a timeout leaves the graph as it was.
  */
 import { constants, existsSync } from "node:fs";
-import { access, mkdir, rename, rm, stat } from "node:fs/promises";
+import { access, mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import { runProcess } from "../process/index.js";
 import { hostEnv } from "../process/host-env.js";
 import { quoteFileArguments } from "../runtime/invocation.js";
@@ -77,7 +78,7 @@ export async function runScipIndexers(root: string, files: string[], options: { 
     const wroteFallback = async () => { try { return (await stat(fallback)).mtimeMs >= started; } catch { return false; } };
     const written = existsSync(partial) ? partial : (await wroteFallback()) ? fallback : undefined;
     if (result.exitCode === 0 && written) {
-      await rename(written, output);
+      await replaceFile(written, output);
       runs.push({ tool: indexer.tool, output, ok: true, elapsedMs: Date.now() - started });
     } else {
       await rm(partial, { force: true });

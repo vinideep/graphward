@@ -1,7 +1,8 @@
 /** Observed host usage only. Missing accounting is unavailable, never zero evidence. */
-import { readFile, writeFile, mkdir, realpath, rename, unlink } from "node:fs/promises";
+import { readFile, writeFile, mkdir, realpath, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { replaceFile } from "../process/replace-file.js";
 import { withLock } from "../manifest/lock.js";
 
 export type TranscriptHost = "claude" | "codex" | "openai" | "unsupported";
@@ -271,7 +272,7 @@ export async function recordFromTranscript(root: string, transcriptPath: string,
       const temporary = path.join(root, DIR, `sessions-${randomUUID()}.tmp`);
       try {
         await writeFile(temporary, [...samples.values()].map(row => JSON.stringify(row)).join("\n") + "\n", "utf8");
-        await rename(temporary, path.join(root, LOG));
+        await replaceFile(temporary, path.join(root, LOG));
       } finally { await unlink(temporary).catch(() => undefined); }
       return sample;
     }, { name: "telemetry.lock", timeoutMs: 1000, retryIntervalMs: 20 });
