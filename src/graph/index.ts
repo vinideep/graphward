@@ -69,12 +69,17 @@ const GRAPH_INPUT_RE = /(?:^|\/)(?:tsconfig(?:\.[^/]+)?\.json|package\.json|requ
  */
 export const GRAPH_REBUILD_MARKER = ".graphward/.hooks-state/graph-rebuild.json";
 
-/** Bump when extraction changes edges for files whose bytes did not change. 2: Python project imports resolve to files. */
-export const GRAPH_BUILDER = 2;
+/** Bump when extraction changes edges for files whose bytes did not change. 2: Python project imports resolve to files. 3: JavaScript and TypeScript functions are read with a parser. */
+export const GRAPH_BUILDER = 3;
 
-/** True for a graph whose Python edges predate project-import resolution: extending it would keep the gaps. */
+/** True for a graph an older builder made of files it read differently: extending it would keep the gaps. */
 export function graphNeedsRebuild(graph: { builder?: number; nodes: Array<{ path?: string }> }): boolean {
-  return (graph.builder ?? 1) < GRAPH_BUILDER && graph.nodes.some(node => node.path?.endsWith(".py"));
+  return (graph.builder ?? 1) < 3 && graph.nodes.some(node => /\.[cm]?[jt]sx?$/.test(node.path ?? "")) || graphImportsOutdated(graph);
+}
+
+/** True for a graph whose Python imports predate project-import resolution: tests chosen from it would be too few. */
+export function graphImportsOutdated(graph: { builder?: number; nodes: Array<{ path?: string }> }): boolean {
+  return (graph.builder ?? 1) < 2 && graph.nodes.some(node => node.path?.endsWith(".py"));
 }
 
 /**
@@ -373,7 +378,7 @@ export async function ensureFreshGraph(root: string, options: { deferFull?: bool
       await buildGraph(root, { write: true });
       return { refreshed: true, mode: "full" };
     } catch (e) {
-      return { refreshed: false, staleWarning: `graph predates Python import resolution and could not be rebuilt: ${e instanceof Error ? e.message : String(e)}` };
+      return { refreshed: false, staleWarning: `graph was built by an older version and could not be rebuilt: ${e instanceof Error ? e.message : String(e)}` };
     }
   }
 
@@ -621,6 +626,8 @@ export async function findSymbol(root: string, name: string): Promise<SymbolMatc
     ? exact
     : symbols.filter((n) => n.label.toLowerCase() === name.toLowerCase() || n.label.split(".").pop()?.toLowerCase() === name.toLowerCase());
 
+  // The definition other files can reach comes before private helpers of the same name.
+  pool.sort((a, b) => Number(!!a.metadata.fileLocal) - Number(!!b.metadata.fileLocal));
   const policy = await ProjectFilePolicy.load(root);
   return Promise.all(pool.map(async (n) => ({
     id: n.id,

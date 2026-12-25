@@ -1,3 +1,4 @@
+import { reachableDefinitions } from "./definitions.js";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -192,7 +193,7 @@ export async function impactList(root: string, prompt: string, graph: GraphFile)
     // A definition in a file the prompt names wins ("computeFreshness … (in src/freshness/index.ts)");
     // `writeFreshnessReport` is also a local binding in src/cli/app.ts, where it is imported.
     const inNamed = definitions.filter(node => namedFiles.has(node.metadata!.sourcePath!));
-    const chosen = inNamed.length ? inNamed : definitions.filter(node => !TEST_PATH.test(node.metadata!.sourcePath!));
+    const chosen = inNamed.length ? inNamed : reachableDefinitions(definitions.filter(node => !TEST_PATH.test(node.metadata!.sourcePath!)));
     // A name defined in many places (`load`, `index`) points nowhere in particular.
     if (!chosen.length || chosen.length > 2) continue;
     for (const file of new Set(chosen.map(node => node.metadata!.sourcePath!))) {

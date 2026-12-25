@@ -6,6 +6,7 @@
 - **Far fewer files in your project.** A new project gets 12 files with Claude Code instead of 116, 18 with Cursor instead of 68 and 25 with Codex instead of 75. The internal guides stay in the package: `graphward skill <name>` prints one and `graphward skill` lists them. `graphward update` removes the old copies, except files you edited. To keep them as files, set `"instructions": "full"` in `.graphward/gw.config.json`.
 - **Fixed:** your own `git add` or `git commit` could fail with "index.lock: File exists" while GraphWard ran a check in the background.
 - **Fixed:** when indexing for the semantic search ran into its time limit, the message was "unknown error". It now says that it was stopped, after how long, and why that happens.
+- **Fixed:** `find_symbol` and `who_calls` missed many JavaScript and TypeScript functions: arrow functions without braces (`const price = n => n * 2`), function expressions, arrow functions in classes, components in `memo` or `forwardRef`, `exports.name = …`, and everything in `.jsx`, `.mts` and `.cts` files. The calls those functions make were missing too. Calls are no longer linked to a function of the same name that another file keeps to itself. The code graph of an existing project is rebuilt once.
 
 ## 1.8.0 - 2026-12-25
 
