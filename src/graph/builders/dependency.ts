@@ -196,7 +196,7 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
       : node.id;
     return !changedModuleIds.has(moduleId);
   });
-  const globalSymbols = buildGlobalSymbolTable([...unchangedSymbols.filter(node => node.metadata.extraction !== "typescript-compiler"), ...symbolNodes]);
+  const globalSymbols = buildGlobalSymbolTable([...unchangedSymbols.filter(node => node.metadata.extraction !== "typescript-compiler"), ...symbolNodes].filter(node => !node.metadata.fileLocal));
   const symbolSources = new Map<string, string>();
   for (const node of [...unchangedSymbols, ...symbolNodes]) {
     const source = typeof node.metadata.sourcePath === "string" ? node.metadata.sourcePath : node.path;

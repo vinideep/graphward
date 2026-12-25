@@ -809,11 +809,11 @@ async function planWith(root: string, commands: string[], changed: string[], loa
     // concluding a change is unmapped and paying for the full suite. A graph that predates Python
     // import resolution would silently select too few tests, so it is never used as it is. A test
     // file that was renamed is found under its new name.
-    const { buildGraph, graphNeedsRebuild } = await import("../graph/index.js");
+    const { buildGraph, graphImportsOutdated } = await import("../graph/index.js");
     // A file whose tests are only further away than `depth` is not a gap in the graph.
     // A partial plan follows a complete one that failed, so the graph was rebuilt a moment ago.
     const incomplete = () => !partial && selection.unmapped.length > 0 && (selection.maxDepth >= plan.fullDepth || select(plan.fullDepth).unmapped.length > 0);
-    if (!plan.rebuilt && (incomplete() || graphNeedsRebuild(plan.graph) || (await absent(selection.tests)).length)) {
+    if (!plan.rebuilt && (incomplete() || graphImportsOutdated(plan.graph) || (await absent(selection.tests)).length)) {
       plan.rebuilt = true;
       await buildGraph(root, { write: true });
       plan.graph = JSON.parse(await readFile(path.join(root, GRAPH_FILE), "utf8"));

@@ -7,6 +7,7 @@
 - **GraphWard is a Claude Code plugin.** `/plugin install graphward --marketplace vinideep/graphward`, then `/graphward:setup` in a project. The hooks, workflows and MCP server stay in the plugin, so the project gets 4 files instead of 12. In a project that is not set up it does nothing, and it stands back where the project has its own GraphWard hooks. `graphward --plugin` moves a project over. To move back, remove `"claudeCode": "plugin"` from `.graphward/gw.config.json` and run `graphward update`.
 - **Fixed:** your own `git add` or `git commit` could fail with "index.lock: File exists" while GraphWard ran a check in the background.
 - **Fixed:** when indexing for the semantic search ran into its time limit, the message was "unknown error". It now says that it was stopped, after how long, and why that happens.
+- **Fixed:** `find_symbol` and `who_calls` missed many JavaScript and TypeScript functions: arrow functions without braces (`const price = n => n * 2`), function expressions, arrow functions in classes, components in `memo` or `forwardRef`, `exports.name = …`, and everything in `.jsx`, `.mts` and `.cts` files. The calls those functions make were missing too. Calls are no longer linked to a function of the same name that another file keeps to itself. The code graph of an existing project is rebuilt once.
 
 ## 1.8.0 - 2026-12-25
 
