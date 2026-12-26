@@ -2,6 +2,11 @@ import { readFile, writeFile, readdir, stat, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { ProjectFilePolicy, containedFilePath } from "../project-files/index.js";
+import { BRIEF_DOCUMENT } from "../brief/index.js";
+import { MODULE_MAP_DOCUMENT } from "../brief/module-map.js";
+
+/** Rewritten by every refresh of the graph: a document that cites one is not outdated by that. */
+const isGenerated = (file: string) => file === MODULE_MAP_DOCUMENT || file === BRIEF_DOCUMENT;
 
 // ---------------------------------------------------------------------------
 // Evidence hashing — self-invalidating knowledge ("memory with records").
@@ -446,7 +451,7 @@ export async function checkEvidenceHashes(root: string): Promise<EvidenceReport>
       const prev = recorded.get(c.citation);
       if (prev === undefined) {
         status = "unrecorded";
-      } else if (prev === current) {
+      } else if (prev === current || isGenerated(c.file)) {
         status = "ok";
       } else {
         const lines = cache.get(c.file);
@@ -486,6 +491,7 @@ export async function checkEvidenceHashes(root: string): Promise<EvidenceReport>
       if (!result && citation.startsWith("e:invalid:")) continue;
       if (!result || result.status !== "ok") { reason = `Citation ${citation} is ${result?.status ?? "missing"}.`; break; }
       if (!recordedDoc.sourceHashes?.[result.file]) { reason = `Snapshot lacks a hash for cited source ${result.file}; run \`gw evidence-record .\`.`; break; }
+      if (isGenerated(result.file)) continue;
       if (!checkedSourceHashes.has(result.file)) checkedSourceHashes.set(result.file, await access.hash(result.file));
       const current = checkedSourceHashes.get(result.file);
       if (recordedDoc.sourceHashes[result.file] !== current) { reason = `Cited source ${result.file} changed since the snapshot.`; break; }

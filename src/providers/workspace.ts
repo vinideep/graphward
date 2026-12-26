@@ -97,6 +97,30 @@ export async function computeProviderSourceSnapshot(root: string): Promise<Provi
   };
 }
 
+export interface IndexedSources {
+  /** Files whose indexed content is known; readers check every hit against these hashes. */
+  sourceHashes: Record<string, string>;
+  workspaceHash: string;
+  /** Edited, added or deleted while the tool ran. */
+  changed: string[];
+}
+
+/**
+ * What a finished index run covers. A file that changed meanwhile may have been indexed before or
+ * after the edit, so it gets no hash and no reader accepts it, even if the edit is undone. Throwing
+ * the whole run away instead cost minutes, for as little as one note saved by another session.
+ */
+export async function indexedSources(root: string, workspace: ProviderWorkspaceResult): Promise<IndexedSources> {
+  const manifest = JSON.parse(await readFile(workspace.manifestPath, "utf8")) as SourceManifest;
+  const before = Object.fromEntries(manifest.files.map(file => [file.path, file.hash]));
+  const now = await computeProviderSourceSnapshot(root);
+  if (now.workspaceHash === workspace.workspaceHash) return { sourceHashes: before, workspaceHash: workspace.workspaceHash, changed: [] };
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(now.sourceHashes)])].filter(file => before[file] !== now.sourceHashes[file]).sort();
+  for (const file of changed) delete before[file];
+  // Matches no source state, so the next update indexes the changed files.
+  return { sourceHashes: before, workspaceHash: `${workspace.workspaceHash}+changed`, changed };
+}
+
 export interface ProviderWorkspaceResult {
   path: string;
   manifestPath: string;
@@ -146,7 +170,9 @@ export async function syncProviderWorkspace(root: string, workspaceRelative = PR
     // A pruned mirror (see pruneProviderWorkspace) keeps its manifest but not the files.
     if (old?.hash === entry.hash && existsSync(destination)) continue;
     await mkdir(path.dirname(destination), { recursive: true });
-    await copyFile(absolute, destination);
+    try { await copyFile(absolute, destination); }
+    // Deleted since it was listed: indexedSources() sees that when the run ends.
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT" && !existsSync(absolute)) continue; throw error; }
     copied += 1;
   }
 

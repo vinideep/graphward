@@ -1,3 +1,4 @@
+import { languageLimits, mostlyLimited, projectLanguages } from "../languages.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { clineSetupStep } from "../adapters/cline-setup.js";
@@ -112,6 +113,7 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
   ui.note([
     `${ui.dim("Agents")}     ${result.setup.ides.map(id => IDE_LABELS[id] ?? id).join(", ")}`,
     `${ui.dim("Code graph")} ${result.setup.graph ? `${plural(result.setup.graph.fileCount, "file")}, ${plural(result.setup.graph.edgeCount, "link")}` : "not built"}`,
+    ...languageLimits(await projectLanguages(options.root)).map(limit => `${ui.dim("Languages")}  ${limit}`),
     `${ui.dim("Search")}     ${profile === "lightweight" ? `built-in ${ui.dim("(graphward --full adds search by meaning)")}` : providers.join(" · ") || "built-in"}`,
     ...(indexing ? [`${ui.dim("           ")}semantic index is building in the background; built-in search is used until it is ready`] : []),
     ...result.providers.statuses.flatMap(status => failed.includes(status) ? [searchProblem(ui, status.displayName, status.name === "cce" ? result.cce : result.graphify)]
@@ -127,6 +129,27 @@ async function runSetupFlow(ui: Ui, options: FlowOptions): Promise<number> {
 function searchProblem(ui: Ui, name: string, result: { message: string; reason?: string; retry?: boolean }, command = "graphward update"): string {
   const reason = result.reason ?? result.message.split(";")[0].slice(0, 200);
   return `${ui.yellow("▲")} ${name}: ${reason}${/[.!?]$/.test(reason) ? "" : "."} Built-in search is used.${result.retry === false ? "" : ` ${ui.cyan(command)} tries again.`}`;
+}
+
+const listed = (files: string[]) => files.length > 3 ? `${files.slice(0, 3).join(", ")} and ${files.length - 3} more` : files.join(", ");
+
+/** Files saved while the update ran. The rest of the index is good, so this is no warning. */
+export function changedDuringUpdate(files: string[]): string {
+  return `Changed during the update: ${listed(files)}. Built-in search covers ${files.length === 1 ? "it" : "them"} until the next update.`;
+}
+
+/** What "no longer match" counts: references in the knowledge documents, not documents. */
+export function outdatedReferences(knowledge: { drift: number }, evidence: { checked: number; stale: number; results: Array<{ file: string; status: string }> }): string {
+  const parts: string[] = [];
+  if (evidence.stale) {
+    const files = new Map<string, number>();
+    for (const { file, status } of evidence.results) if (status !== "ok" && status !== "relocated") files.set(file, (files.get(file) ?? 0) + 1);
+    const [file, count] = [...files].sort((a, b) => b[1] - a[1])[0] ?? [];
+    const where = !file ? "" : files.size === 1 ? ` (${file})` : count! > 1 ? ` (${count} of them to ${file})` : "";
+    parts.push(`${evidence.stale.toLocaleString()} of ${evidence.checked.toLocaleString()} code references in the knowledge documents no longer match the code${where}`);
+  }
+  if (knowledge.drift) parts.push(`${plural(knowledge.drift, "file")} named in the knowledge documents no longer exist${knowledge.drift === 1 ? "s" : ""}`);
+  return `${parts.join("; ")}. Ask your agent to "sync GraphWard".`;
 }
 
 /** What the user does next, in their agent's words. */
@@ -185,13 +208,15 @@ export async function runUpdate(ui: Ui, options: FlowOptions & { force?: boolean
   const suggestions = unset.length ? [`${ui.yellow("▲")} Recommended settings not chosen yet: ${unset.map(setting => setting.key).join(", ")}. Run ${ui.cyan("graphward update")} in a terminal to turn them on or off.`] : [];
   const issues = [
     ...(installed.conflicts ? [`${installed.conflicts} file(s) you edited were left as they are; ${ui.cyan("graphward update --force")} replaces them.`] : []),
-    ...(sync.knowledge.drift + sync.evidence.stale ? [`${sync.knowledge.drift + sync.evidence.stale} knowledge note(s) no longer match the code; ask your agent to "sync GraphWard".`] : []),
+    ...(sync.knowledge.drift + sync.evidence.stale ? [outdatedReferences(sync.knowledge, sync.evidence)] : []),
   ];
   // A search tool that is installed but failed again is not "up to date".
   const building = "background" in sync.cce && sync.cce.background === true;
   const problems = sync.providers.statuses.filter(status => status.health === "healthy" && !(status.name === "cce" ? sync.cce.ok || building : sync.graphify.ok))
     .map(status => searchProblem(ui, status.displayName, status.name === "cce" ? sync.cce : sync.graphify));
   if (building) ui.note([ui.dim("The semantic index is still being built in the background; built-in search is used until it is ready.")]);
+  const changed = [...new Set([sync.graphify, sync.cce].flatMap(result => (result as { changed?: string[] }).changed ?? []))];
+  if (changed.length) ui.note([ui.dim(changedDuringUpdate(changed))]);
   // The summary line keeps the wording scripts already match ("Update complete", "N conflict(s)").
   const summary = `Update complete: ${installed.changed} file(s) refreshed, ${installed.conflicts} conflict(s).`;
   ui.outro([...suggestions, ...problems, ...issues.map(issue => `${ui.yellow("▲")} ${issue}`), issues.length + problems.length ? summary : `${summary} Everything is up to date.`]);
@@ -210,6 +235,12 @@ export async function runStatus(ui: Ui, root: string, display: { framed?: boolea
     else if (text.startsWith("✗ ")) ui.result("fail", text.slice(2));
     else ui.note([ui.dim(text.trim())]);
   }
+  const languages = await projectLanguages(root);
+  const limits = languageLimits(languages).map(limit => `Languages: ${limit}`);
+  const { requiredCheckCommands } = await import("../verify/index.js");
+  if (languages.length && !(await requiredCheckCommands(root)).length) limits.push("Tests: no test command found. Name yours in hooks.verifyCommands in .graphward/gw.config.json");
+  if (limits.length) ui.note(limits);
+  const limited = mostlyLimited(languages);
   const versionDrift = /differs from canonical/.test(health.text);
   // A stale index is normal after an edit; a tool that is missing or broken is not "all good".
   type Tools = { policy?: string; statuses?: Array<{ name: string; displayName: string; health: string }>; projectRuns?: Array<{ name: string; health: string }> };
@@ -220,7 +251,7 @@ export async function runStatus(ui: Ui, root: string, display: { framed?: boolea
   const retry = missing.some(status => status.health !== "healthy") ? "graphward providers install" : "graphward update";
   const healthy = missing.length
     ? `${ui.green("Working")} with built-in search. Not ready: ${missing.map(status => status.displayName).join(", ")}; ${ui.cyan(retry)} sets ${missing.length === 1 ? "it" : "them"} up.`
-    : building ? `${ui.green("Working")}. The semantic index is still being built in the background; built-in search is used until it is ready.` : ui.green("All good.");
+    : building ? `${ui.green("Working")}. The semantic index is still being built in the background; built-in search is used until it is ready.` : limited.length ? `${ui.green("Working")}, with limited support for ${limited.join(", ")}.` : ui.green("All good.");
   ui.outro([health.ok ? healthy : versionDrift ? `Needs attention: run ${ui.cyan("graphward update")}.` : `Needs attention: see the ${ui.red("✖")} lines above; ${ui.cyan("graphward update")} fixes most of them.`]);
   return health.ok ? 0 : 1;
 }
