@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.8.0 - Unreleased
+## 1.9.0 - 2026-12-25
+
+- **Setup takes seconds.** The built-in search is now the default for new projects, and nothing is downloaded. The semantic search is an option: `graphward --full` adds it, also where GraphWard is set up already, and `graphward --lightweight` removes it again. Projects that use the semantic search keep it on `graphward update`. In our test on 180 files, setup went from almost 7 minutes to 2 seconds. Both searches put the right file first equally often; the semantic search has it in the first ten more often (116 against 102 of 120 questions).
+- **Far fewer files in your project.** A new project gets 12 files with Claude Code instead of 116, 18 with Cursor instead of 68 and 25 with Codex instead of 75. The internal guides stay in the package: `graphward skill <name>` prints one and `graphward skill` lists them. `graphward update` removes the old copies, except files you edited. To keep them as files, set `"instructions": "full"` in `.graphward/gw.config.json`.
+- **GraphWard is a Claude Code plugin.** `/plugin install graphward --marketplace vinideep/graphward`, then `/graphward:setup` in a project. The hooks, workflows and MCP server stay in the plugin, so the project gets 4 files instead of 12. In a project that is not set up it does nothing, and it stands back where the project has its own GraphWard hooks. `graphward --plugin` moves a project over. To move back, remove `"claudeCode": "plugin"` from `.graphward/gw.config.json` and run `graphward update`.
+- **Fixed:** your own `git add` or `git commit` could fail with "index.lock: File exists" while GraphWard ran a check in the background.
+- **Fixed:** when indexing for the semantic search ran into its time limit, the message was "unknown error". It now says that it was stopped, after how long, and why that happens.
+- **Fixed:** `find_symbol` and `who_calls` missed many JavaScript and TypeScript functions: arrow functions without braces (`const price = n => n * 2`), function expressions, arrow functions in classes, components in `memo` or `forwardRef`, `exports.name = …`, and everything in `.jsx`, `.mts` and `.cts` files. The calls those functions make were missing too. Calls are no longer linked to a function of the same name that another file keeps to itself. The code graph of an existing project is rebuilt once.
+
+## 1.8.0 - 2026-12-25
 
 - **Edits made through the shell are seen.** Agents make many edits with `sed`, scripts and heredocs. These now get the caller note, the edit audit and the early test run, like any other edit. This works in a folder that holds several repositories too. A file another session wrote in the meantime is not taken for this one's, and what a command wrote before it failed is found with the next step.
 - **One config file or untested file no longer stops the end-of-turn tests.** The tests that can be found run, a failure goes back to the agent, and what they do not cover is said once per session. A command-line tool that a test starts as a program counts as tested by it. Such a run is never recorded or passed on as a full pass, not by `graphward verify` and not in a handoff.

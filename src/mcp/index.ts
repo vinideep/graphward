@@ -386,7 +386,8 @@ function currentGenerationDelegate(projectRoot: string): () => Promise<Client> {
   };
 }
 
-export async function startMcpServer(projectRoot: string): Promise<void> {
+/** `idle`: offer no tools (the plugin in a project that is not set up, or that has its own server). */
+export async function startMcpServer(projectRoot: string, options: { idle?: boolean } = {}): Promise<void> {
   const consolidated = await createConsolidatedRegistry(projectRoot);
   const server = new Server(
     { name: "graphward", version: await packageVersion() },
@@ -406,6 +407,7 @@ export async function startMcpServer(projectRoot: string): Promise<void> {
   // are intentionally absent from discovery so the model does not have to
   // orchestrate GraphWard, Graphify, and CCE primitives itself.
   server.setRequestHandler(ListToolsRequestSchema, async () => {
+    if (options.idle) return { tools: [] };
     if (!runtimeIdentityStatus().current) {
       try { return await (await delegate()).listTools(); } catch { /* invalid build: calls will report it */ }
     }

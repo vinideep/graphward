@@ -57,6 +57,9 @@ test("all providers select concise instructions consistently without changing ab
   assert.deepEqual(await renderAdapters(ides, root), absent);
   await writeFile(configPath, JSON.stringify({ workflow: { mode: "strict" } }));
   assert.deepEqual(await renderAdapters(ides, root), absent);
+  // Engine texts are files only in a project that asks for the full process.
+  await writeFile(configPath, JSON.stringify({ workflow: { mode: "strict" }, aidlc: "on" }));
+  const strict = await renderAdapters(ides, root);
   // The mode-specific text lives in the full instruction block (lean is the default).
   await writeFile(configPath, JSON.stringify({ workflow: { mode: "concise" }, instructions: "full", aidlc: "on" }));
   const concise = await renderAdapters(ides, root);
@@ -66,7 +69,7 @@ test("all providers select concise instructions consistently without changing ab
     ".claude/skills/graphward/SKILL.md",
     ".claude/skills/graphward-skill/SKILL.md",
   ];
-  for (const [mode, rendered, requiredRuns] of [["strict", absent, 2], ["concise", concise, 1]]) {
+  for (const [mode, rendered, requiredRuns] of [["strict", strict, 2], ["concise", concise, 1]]) {
     for (const name of claudeVerificationPaths) {
       const content = rendered.find(item => item.path === name)?.content ?? "";
       const label = `${mode} ${name}`;

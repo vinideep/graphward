@@ -71,7 +71,7 @@ export const DERIVED_FACTS_CACHE = ".graphward/providers/.derived-facts-cache.js
 /** Identifies the deriving code itself, so a GraphWard upgrade or rebuild never reuses stale facts. */
 async function deriverKey(): Promise<string> {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const files = [fileURLToPath(import.meta.url), path.join(here, "../graph/builders/dependency.js"), path.join(here, "../graph/parsers/typescript-compiler.js"), path.join(here, "../graph/parsers/imports.js"), path.join(here, "../graph/parsers/symbols.js")];
+  const files = [fileURLToPath(import.meta.url), path.join(here, "../graph/builders/dependency.js"), path.join(here, "../graph/parsers/typescript-compiler.js"), path.join(here, "../graph/parsers/imports.js"), path.join(here, "../graph/parsers/symbols.js"), path.join(here, "../graph/parsers/js-definitions.js")];
   const stamps = await Promise.all(files.map(file => stat(file).then(info => `${info.size}:${info.mtimeMs}`, () => "-")));
   return stamps.join("|");
 }

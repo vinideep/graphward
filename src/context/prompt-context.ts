@@ -1,3 +1,4 @@
+import { reachableDefinitions } from "./definitions.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { nativeScopedSearch, searchCodeContext } from "../providers/cce.js";
@@ -88,7 +89,7 @@ async function pinnedSpans(root: string, prompt: string, query: string, graph: G
     const names = new Set<string>();
     for (const match of prompt.matchAll(NAMED_SYMBOL)) names.add(match[1] ?? match[2]);
     for (const name of [...names].slice(0, 6)) {
-      const definitions = graph.nodes.filter(node => node.kind === "symbol" && node.label === name && node.metadata?.sourcePath && node.metadata.line);
+      const definitions = reachableDefinitions(graph.nodes.filter(node => node.kind === "symbol" && node.label === name && node.metadata?.sourcePath && node.metadata.line));
       // A name defined in many places (`load`, `index`) points nowhere in particular.
       if (!definitions.length || definitions.length > 2) continue;
       for (const node of definitions.sort((a, b) => Number(TEST_PATH.test(a.metadata!.sourcePath!)) - Number(TEST_PATH.test(b.metadata!.sourcePath!))).slice(0, 1)) {

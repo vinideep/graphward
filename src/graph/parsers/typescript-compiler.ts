@@ -1,3 +1,4 @@
+import { functionValue } from "./js-definitions.js";
 import { existsSync, readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -425,7 +426,7 @@ export class TypeScriptCompilerResolver {
 
       // Variable Declarations (const / let arrow functions and expressions)
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-        if (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)) {
+        if (functionValue(ts, node.initializer)) {
           const name = node.name.text;
           const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
           let typeStr = "unknown";

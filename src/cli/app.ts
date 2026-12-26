@@ -15,9 +15,9 @@ export { createPromptOverwrite };
 import type { ProviderName } from "../providers/types.js";
 import type { ProviderPolicy } from "../config/index.js";
 
-type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources" | "audit";
+type Command = "initialize" | "providers" | "install" | "update" | "sync" | "doctor" | "uninstall" | "visualize" | "create" | "map" | "mcp" | "freshness" | "git-analysis" | "user-profile" | "hook" | "gate" | "snapshot" | "verify" | "claims" | "context" | "telemetry" | "setup" | "ask" | "guard" | "health" | "impact" | "who-calls" | "preflight" | "postflight" | "evidence-record" | "evidence-check" | "experiment" | "aidlc" | "handoff" | "learn" | "prune" | "resources" | "audit" | "skill";
 
-const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources", "audit"];
+const COMMANDS: Command[] = ["initialize", "providers", "install", "create", "update", "sync", "doctor", "uninstall", "visualize", "map", "mcp", "freshness", "git-analysis", "user-profile", "hook", "gate", "snapshot", "verify", "claims", "context", "telemetry", "setup", "ask", "guard", "health", "impact", "who-calls", "preflight", "postflight", "evidence-record", "evidence-check", "experiment", "aidlc", "handoff", "learn", "prune", "resources", "audit", "skill"];
 
 interface Options {
   command: Command;
@@ -91,9 +91,11 @@ Usage:
   graphward uninstall       Remove GraphWard from this project
 
 Options:
-  --yes                     Don't ask; use detected agents and the full setup
+  --yes                     Don't ask; use detected agents and the built-in search
   --ide <id>                Choose agents yourself (repeatable): ${IDE_IDS.join(", ")}
-  --lightweight             Built-in search only; download nothing
+  --full                    Add the semantic search: downloads tools once, takes minutes to index
+  --lightweight             Built-in search only (the default); download nothing
+  --plugin                  For the Claude Code plugin: keep its hooks, skills and MCP server out of the project
   --json                    Machine-readable output (status, verify)
   --version, --help         Show the version or this help
 
@@ -150,6 +152,7 @@ Advanced commands (the 4 verbs above orchestrate these; use directly if you want
   freshness [path] [--threshold 60]    git-analysis [path] [--window 90]
   experiment candidates|history [path] [--json]
   aidlc gate|clarify|state [phase|prompt] [path] [--json]
+  skill [name] [path]                  print an internal skill that a workflow names, or list them
   user-profile [path] [--json]         prune [path] [--ttl-days 30] [--json]
 `;
 }
@@ -425,7 +428,7 @@ function parseArgs(args: string[]): Options {
       hookEvent = arg;
     } else if (command === "gate" && gateName === undefined) {
       gateName = arg;
-    } else if ((command === "claims" || command === "context" || command === "experiment" || command === "aidlc" || command === "handoff" || command === "learn" || command === "snapshot") && positional === undefined) {
+    } else if ((command === "claims" || command === "context" || command === "experiment" || command === "aidlc" || command === "handoff" || command === "learn" || command === "snapshot" || command === "skill") && positional === undefined) {
       positional = arg;
     } else if (command === "providers" && providerAction === undefined) {
       if (!["status", "install", "repair", "upgrade", "expose", "hide", "purge", "index"].includes(arg)) throw new Error(`Unknown providers action "${arg}".`);
@@ -549,13 +552,18 @@ async function readStdin(): Promise<string> {
 }
 
 /** Flags `graphward` accepts without a command (the setup flow). */
-function startInvocation(args: string[]): { yes: boolean; ides: IdeId[]; lightweight: boolean; offline: boolean } | undefined {
-  const parsed = { yes: false, ides: [] as IdeId[], lightweight: false, offline: false };
+function startInvocation(args: string[]): { yes: boolean; ides: IdeId[]; profile?: "full" | "lightweight"; offline: boolean; plugin?: boolean } | undefined {
+  const parsed: ReturnType<typeof startInvocation> & object = { yes: false, ides: [], offline: false };
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "--yes" || arg === "-y") parsed.yes = true;
-    else if (arg === "--lightweight") parsed.lightweight = true;
+    else if (arg === "--lightweight" || arg === "--full") {
+      const profile = arg === "--full" ? "full" : "lightweight";
+      if (parsed.profile && parsed.profile !== profile) throw new Error("Choose one: --full or --lightweight.");
+      parsed.profile = profile;
+    }
     else if (arg === "--offline") parsed.offline = true;
+    else if (arg === "--plugin") parsed.plugin = true;
     else if (arg === "--ide" || arg.startsWith("--ide=")) {
       const value = arg === "--ide" ? args[++index] : arg.slice("--ide=".length);
       if (!value) throw new Error("--ide requires a value.");
@@ -589,7 +597,7 @@ export async function main(): Promise<void> {
     if (!args.length && !ui.interactive) { output.write(usage()); return; }
     if (!ui.interactive && !start.yes) throw new Error("No terminal to ask in: run `graphward --yes` to set up with the detected agents, or see `graphward --help`.");
     const { runStart } = await import("./setup-flow.js");
-    process.exitCode = await runStart(ui, { root: process.cwd(), version: await packageVersion(), yes: start.yes, ides: start.ides, profile: start.lightweight ? "lightweight" : undefined, offline: start.offline });
+    process.exitCode = await runStart(ui, { root: process.cwd(), version: await packageVersion(), yes: start.yes, ides: start.ides, profile: start.profile, offline: start.offline, plugin: start.plugin });
     return;
   }
   if (args[0] === "status") {
@@ -824,6 +832,16 @@ export async function main(): Promise<void> {
     }
     if (options.strict && !result.ok) process.exitCode = 1;
     if (readline) readline.close();
+    return;
+  }
+
+  if (options.command === "skill") {
+    const { engineList, engineText } = await import("../adapters/index.js");
+    const name = options.positional;
+    if (!name) { output.write(engineList()); return; }
+    const text = await engineText(options.root, name);
+    if (text === undefined) throw new Error(`No skill named "${name}". Run graphward skill for the list.`);
+    output.write(text);
     return;
   }
 

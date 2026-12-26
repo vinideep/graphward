@@ -1,0 +1,12 @@
+{
+  "name": "graphward",
+  "owner": { "name": "GraphWard" },
+  "description": "GraphWard for Claude Code",
+  "plugins": [
+    {
+      "name": "graphward",
+      "description": "Gives Claude Code a map of your codebase: relevant files, callers, and the affected tests.",
+      "source": { "source": "npm", "package": "graphward" }
+    }
+  ]
+}

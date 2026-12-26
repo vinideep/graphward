@@ -4,6 +4,16 @@ import { routeRequest, WORKFLOW_CATALOG, workflowCatalogErrors } from "../dist/r
 import { renderAdapters } from "../dist/adapters/index.js";
 import { SKILL_NAMES } from "../dist/templates.js";
 import { GATE_NAMES } from "../dist/gates/index.js";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+// The internal engines are files only in a project that asks for the full process.
+const fullRoot = await mkdtemp(path.join(tmpdir(), "gw-routing-full-"));
+await mkdir(path.join(fullRoot, ".graphward"));
+await writeFile(path.join(fullRoot, ".graphward/gw.config.json"), JSON.stringify({ aidlc: "on" }));
+process.on("exit", () => rmSync(fullRoot, { recursive: true, force: true }));
 
 const CORPUS = [
   ["Implement account lockout", "graphward"], ["Fix the parser bug", "graphward"],
@@ -30,7 +40,7 @@ test("routing corpus reaches at least 95% precision and preserves read-only safe
 
 test("provider bundles expose entry skills and host-supported internal resources", async () => {
   for (const ide of ["claude-code", "cursor", "github-copilot", "gemini-cli", "codex"]) {
-    const files = await renderAdapters([ide]);
+    const files = await renderAdapters([ide], fullRoot);
     const internal = files.filter(file => /(?:skills|engines)\/[^/]+\/SKILL\.md$/.test(file.path) && SKILL_NAMES.some(name => file.path.endsWith(`/${name}/SKILL.md`)));
     assert.equal(internal.length, SKILL_NAMES.length);
     assert.ok(files.some(file => /\/skills\/graphward\/SKILL\.md$/.test(file.path)));
@@ -41,7 +51,7 @@ test("provider bundles expose entry skills and host-supported internal resources
 
 test("provider routing never requires missing skill briefs", async () => {
   for (const ide of ["cursor", "github-copilot", "gemini-cli", "codex"]) {
-    const files = await renderAdapters([ide]);
+    const files = await renderAdapters([ide], fullRoot);
     const routing = files.find((file) => file.path.endsWith("WORKFLOW-ROUTING.md"));
     assert.ok(routing, `${ide} routing exists`);
     assert.doesNotMatch(routing.content, /load `SKILL-BRIEF\.md`/);

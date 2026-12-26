@@ -75,7 +75,7 @@ function counter(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 function contextTool(name: unknown): boolean {
-  return typeof name === "string" && /^(?:mcp__graphward__)?(?:get_context|get_engineering_context)$/.test(name);
+  return typeof name === "string" && /^(?:mcp__(?:plugin_graphward_)?graphward__)?(?:get_context|get_engineering_context)$/.test(name);
 }
 function hasContextTool(value: ObjectValue): boolean {
   if (Array.isArray(value.content) && value.content.some(item => {

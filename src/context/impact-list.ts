@@ -1,7 +1,8 @@
+import { reachableDefinitions } from "./definitions.js";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { hostEnv } from "../process/host-env.js";
+import { gitEnv } from "../process/host-env.js";
 
 /**
  * The complete list of files that import or call what an impact question names ("I want to
@@ -78,7 +79,7 @@ const MAX_RECHECK = 1500;
 /** Files whose text has one of `names` as a whole word, from git's index; undefined outside git or when slow. */
 function gitGrep(root: string, names: string[]): Promise<string[] | undefined> {
   return new Promise(resolve => {
-    execFile("git", ["grep", "--untracked", "-l", "-I", "-w", "-F", ...names.flatMap(name => ["-e", name]), "--", "."], { cwd: root, env: hostEnv(), timeout: 2_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    execFile("git", ["grep", "--untracked", "-l", "-I", "-w", "-F", ...names.flatMap(name => ["-e", name]), "--", "."], { cwd: root, env: gitEnv(), timeout: 2_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       // Exit status 1 is "no match".
       if (error && (error as { code?: unknown }).code !== 1) return resolve(undefined);
       resolve(String(stdout ?? "").split("\n").map(line => line.trim()).filter(Boolean));
@@ -192,7 +193,7 @@ export async function impactList(root: string, prompt: string, graph: GraphFile)
     // A definition in a file the prompt names wins ("computeFreshness … (in src/freshness/index.ts)");
     // `writeFreshnessReport` is also a local binding in src/cli/app.ts, where it is imported.
     const inNamed = definitions.filter(node => namedFiles.has(node.metadata!.sourcePath!));
-    const chosen = inNamed.length ? inNamed : definitions.filter(node => !TEST_PATH.test(node.metadata!.sourcePath!));
+    const chosen = inNamed.length ? inNamed : reachableDefinitions(definitions.filter(node => !TEST_PATH.test(node.metadata!.sourcePath!)));
     // A name defined in many places (`load`, `index`) points nowhere in particular.
     if (!chosen.length || chosen.length > 2) continue;
     for (const file of new Set(chosen.map(node => node.metadata!.sourcePath!))) {

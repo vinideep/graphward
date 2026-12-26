@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readdir, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, realpath } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -87,6 +87,36 @@ test('advanced commands keep working as hidden aliases', async t => {
   assert.ok(JSON.parse(freshness.stdout).scores);
   const health = run(root, ['health', '.', '--json']);
   assert.ok(JSON.parse(health.stdout).install);
+});
+
+test('setup without questions downloads nothing and puts few files into the project', async t => {
+  const root = await project(t);
+  const setup = run(root, ['--yes', '--ide', 'claude-code']);
+  assert.equal(setup.status, 0, setup.stdout + setup.stderr);
+  assert.match(setup.stdout, /Search\s+built-in/);
+  assert.doesNotMatch(setup.stdout, /download/i);
+  const config = JSON.parse(await readFile(path.join(root, '.graphward/gw.config.json'), 'utf8'));
+  assert.equal(config.providers.policy, 'native');
+  const added = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).trim().split('\n');
+  assert.ok(added.length <= 12, added.join('\n'));
+  const skill = run(root, ['skill', 'impact-analysis-engine']);
+  assert.match(skill.stdout, /^# Impact Analysis Engine/);
+  assert.match(run(root, ['skill']).stdout, /^graph-engine /m);
+  assert.notEqual(run(root, ['skill', 'no-such-skill']).status, 0);
+});
+
+test('the search of a project that is set up can be switched, and nothing else in its settings changes', async t => {
+  const root = await project(t), config = path.join(root, '.graphward/gw.config.json');
+  assert.equal(run(root, ['--yes', '--ide', 'claude-code']).status, 0);
+  const before = JSON.parse(await readFile(config, 'utf8'));
+  await writeFile(config, JSON.stringify({ ...before, providers: { ...before.providers, policy: 'auto' }, mine: 1 }));
+  const switched = run(root, ['--yes', '--lightweight']);
+  assert.equal(switched.status, 0, switched.stdout + switched.stderr);
+  assert.match(switched.stdout, /Search: built-in only/);
+  const after = JSON.parse(await readFile(config, 'utf8'));
+  assert.equal(after.providers.policy, 'native');
+  assert.deepEqual({ ...after, providers: { ...after.providers, policy: 'auto' } }, { ...before, providers: { ...before.providers, policy: 'auto' }, mine: 1 });
+  assert.match(run(root, ['--yes', '--full', '--lightweight']).stderr, /Choose one/);
 });
 
 test('graphward without a terminal and without --yes refuses to guess', async t => {

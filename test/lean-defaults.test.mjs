@@ -120,16 +120,43 @@ test('installs only the core workflows and no agents unless the project sets aid
   await mkdir(path.join(root, '.graphward'));
   const paths = async () => new Set((await renderAdapters(['claude-code', 'codex'], root)).map(file => file.path));
   const core = await paths();
-  for (const name of CORE_WORKFLOW_NAMES) assert.ok(core.has(`.claude/commands/${name}.md`), name);
-  assert.ok(!core.has('.claude/commands/deliver-backlog.md'));
+  for (const name of CORE_WORKFLOW_NAMES) assert.ok(core.has(`.claude/skills/${name}/SKILL.md`), name);
+  // The skill of the same name is the slash command: one file for it, not two.
+  assert.ok(![...core].some(file => file.startsWith('.claude/commands/')));
   assert.ok(!core.has('.claude/skills/tdd/SKILL.md'));
   assert.ok(![...core].some(file => file.startsWith('.claude/agents/') || file.startsWith('.codex/agents/engineering-')));
-  // Internal engines stay installed (hidden from the model) so the core workflows can route to them.
-  assert.ok(core.has('.claude/skills/impact-analysis-engine/SKILL.md'));
+  // Internal engines stay in the package: `graphward skill <name>` prints the one a workflow names.
+  assert.ok(![...core].some(file => /-engine\/|\/engines\/|SKILLS-INDEX|WORKFLOW-ROUTING|SKILL-BRIEF/.test(file)));
   await writeFile(path.join(root, '.graphward/gw.config.json'), JSON.stringify({ aidlc: 'on' }));
   const full = await paths();
   for (const name of WORKFLOW_NAMES) assert.ok(full.has(`.claude/commands/${name}.md`), name);
+  assert.ok(full.has('.claude/skills/impact-analysis-engine/SKILL.md') && full.has('.graphward/engines/impact-analysis-engine/SKILL.md'));
   for (const name of AGENT_NAMES) assert.ok(full.has(`.claude/agents/${name}.md`), name);
+});
+
+test('every internal skill a default workflow names can be read, and nothing points at a missing file', async t => {
+  const { renderAdapters, engineList, engineText } = await import('../dist/adapters/index.js');
+  const { SKILL_NAMES } = await import('../dist/templates.js');
+  const { IDE_IDS } = await import('../dist/types.js');
+  const root = await temp(t);
+  const files = await renderAdapters(IDE_IDS, root);
+  for (const file of files) assert.doesNotMatch(file.content, /SKILLS-INDEX|WORKFLOW-ROUTING|SKILL-BRIEF|\.graphward\/engines|engines live in/, file.path);
+  const claude = files.filter(file => /^\.claude\/skills\//.test(file.path));
+  assert.equal(claude.length, 6);
+  for (const file of claude) {
+    assert.match(file.content, /skill <name>` prints one/);
+    assert.doesNotMatch(file.content, /npx graphward/, 'the command runs as written');
+  }
+  const input = claude.find(file => file.path.includes('/analyze-impact/')).content;
+  assert.match(input, /^---\n[\s\S]*?argument-hint: [\s\S]*?\n---\n/);
+  assert.match(input, /\$ARGUMENTS/);
+  for (const name of SKILL_NAMES) {
+    assert.match(engineList(), new RegExp(`^${name} `, 'm'));
+    const text = await engineText(root, name);
+    assert.ok(text.startsWith('# '), name);
+  }
+  assert.match(await engineText(root, 'tdd'), /^# /, 'a workflow that is not installed can be read too');
+  assert.equal(await engineText(root, '../package'), undefined);
 });
 
 test('a fresh setup writes the recommended config, not the bare migration default', async t => {

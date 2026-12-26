@@ -149,7 +149,7 @@ test("update preserves locally modified managed files unless forced", async () =
 });
 
 test("doctor reports legacy folders and locally edited managed content", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   await install(root, ["generic"], options);
   await writeFile(path.join(root, ".graphward/engines/graphward-skill/SKILL.md"), "changed\n");
   await writeFile(path.join(root, ".agent"), "legacy marker");
@@ -183,7 +183,7 @@ test("doctor flags Claude Code files that Claude Code would silently skip or hid
 });
 
 test("doctor detects package drift and canonical files omitted from the install manifest", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   await install(root, ["generic"], options);
   const manifestPath = path.join(root, ".graphward/install-manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -274,8 +274,9 @@ test("uninstall leaves no empty folders, and keeps a linked folder", async () =>
 });
 
 test("the workflow overview lists the installed workflows only", async () => {
+  const fullInstructions = async () => { const root = await project(); await mkdir(path.join(root, ".graphward")); await writeFile(path.join(root, ".graphward/gw.config.json"), JSON.stringify({ instructions: "full" })); return root; };
   const commands = text => [...text.matchAll(/^\| `([a-z-]+)` \|/gm)].map(match => match[1]).sort();
-  for (const [root, expected] of [[await project(), CORE_WORKFLOW_NAMES], [await aidlcProject(), WORKFLOW_NAMES]]) {
+  for (const [root, expected] of [[await fullInstructions(), CORE_WORKFLOW_NAMES], [await aidlcProject(), WORKFLOW_NAMES]]) {
     const overviews = (await renderAdapters(IDE_IDS, root)).filter(file => file.path.endsWith("WORKFLOW-ROUTING.md"));
     assert.ok(overviews.length >= 6);
     for (const file of overviews) assert.deepEqual(commands(file.content), [...expected].sort(), file.path);
@@ -320,7 +321,7 @@ test("update migrates legacy Antigravity JSON agents and preserves edited legacy
 });
 
 test("update upgrades a V1-shaped installation with V2 graph and impact assets", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   await install(root, ["antigravity", "generic"], options);
   const manifestPath = path.join(root, ".graphward/install-manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -351,7 +352,7 @@ test("update upgrades a V1-shaped installation with V2 graph and impact assets",
 });
 
 test("upgrade installs new V2 files while preserving edited managed instructions", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   await install(root, ["generic"], options);
   const manifestPath = path.join(root, ".graphward/install-manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -383,7 +384,7 @@ test("uninstall removes templates but preserves runtime graph and report artifac
 });
 
 test("update prompts to overwrite and respects user choice on conflict", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   await install(root, ["generic"], options);
   const relative = ".graphward/engines/graph-engine/SKILL.md";
   await writeFile(path.join(root, relative), "locally modified skill content\n");
@@ -457,7 +458,7 @@ test("createPromptOverwrite correctly handles yes, no, accept all, and skip all"
 });
 
 test("update with createPromptOverwrite resolves multiple conflicts with Accept all ('a')", async () => {
-  const root = await project();
+  const root = await aidlcProject();
   await install(root, ["generic"], options);
 
   const file1 = ".graphward/engines/graph-engine/SKILL.md";
