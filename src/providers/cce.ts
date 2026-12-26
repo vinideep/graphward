@@ -1,3 +1,4 @@
+import { LANGUAGE_EXTENSIONS } from "../languages.js";
 import { replaceFile } from "../process/replace-file.js";
 import { ensureWorker, queryWorker, workerSocket } from "./cce-worker.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -19,7 +20,7 @@ export const CCE_DIR = `${PROVIDER_DIR}/cce`;
 export const CCE_RUN_PATH = `${CCE_DIR}/run.json`;
 const CCE_PROJECT = `${CCE_DIR}/project`;
 const CCE_INITIALIZED = `${CCE_DIR}/initialized.json`;
-const SEARCHABLE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".rb", ".java", ".kt", ".sql", ".graphql", ".proto", ".json", ".yaml", ".yml", ".toml"]);
+const SEARCHABLE_EXTENSIONS = new Set([...LANGUAGE_EXTENSIONS, ".sql", ".graphql", ".proto", ".json", ".yaml", ".yml", ".toml"]);
 
 export interface CceRunManifest {
   schemaVersion: 1;
