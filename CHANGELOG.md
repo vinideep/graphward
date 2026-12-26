@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.10.0 - 2026-12-26
 
 - **C#, PHP, C, C++, Swift, Scala, Vue and Svelte files are found.** The note with your request and the built-in search left them out, so those projects got no files at all.
 - **Setup and `graphward status` say what your languages do not get.** A Java or Go project was "All good", though GraphWard lists no callers there and runs no tests at the end of a turn. `status` also says when it finds no test command. In a project whose code graph is empty, it no longer reports errors that no command can repair.
