@@ -4,6 +4,9 @@
 
 - **C#, PHP, C, C++, Swift, Scala, Vue and Svelte files are found.** The note with your request and the built-in search left them out, so those projects got no files at all.
 - **Setup and `graphward status` say what your languages do not get.** A Java or Go project was "All good", though GraphWard lists no callers there and runs no tests at the end of a turn. `status` also says when it finds no test command. In a project whose code graph is empty, it no longer reports errors that no command can repair.
+- **A file saved during `graphward update` no longer throws the new index away.** One Markdown note saved by another session was enough to discard minutes of work by both search tools and report them as failed. The finished index is kept, the changed files are named and left out of it, and the next update adds them.
+- **"142 knowledge notes no longer match" says what it counts:** references to code in the knowledge documents, and the file most of them point to. References to the module map and the repository brief, which GraphWard rewrites itself, no longer count.
+- **Copies of the sources left by a killed Graphify run are removed** once they are a day old.
 - **The README fits on one screen**, with a table of languages and test runners. The details moved to `docs/reference.md`.
 
 ## 1.9.0 - 2026-12-25

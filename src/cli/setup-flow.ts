@@ -131,6 +131,27 @@ function searchProblem(ui: Ui, name: string, result: { message: string; reason?:
   return `${ui.yellow("▲")} ${name}: ${reason}${/[.!?]$/.test(reason) ? "" : "."} Built-in search is used.${result.retry === false ? "" : ` ${ui.cyan(command)} tries again.`}`;
 }
 
+const listed = (files: string[]) => files.length > 3 ? `${files.slice(0, 3).join(", ")} and ${files.length - 3} more` : files.join(", ");
+
+/** Files saved while the update ran. The rest of the index is good, so this is no warning. */
+export function changedDuringUpdate(files: string[]): string {
+  return `Changed during the update: ${listed(files)}. Built-in search covers ${files.length === 1 ? "it" : "them"} until the next update.`;
+}
+
+/** What "no longer match" counts: references in the knowledge documents, not documents. */
+export function outdatedReferences(knowledge: { drift: number }, evidence: { checked: number; stale: number; results: Array<{ file: string; status: string }> }): string {
+  const parts: string[] = [];
+  if (evidence.stale) {
+    const files = new Map<string, number>();
+    for (const { file, status } of evidence.results) if (status !== "ok" && status !== "relocated") files.set(file, (files.get(file) ?? 0) + 1);
+    const [file, count] = [...files].sort((a, b) => b[1] - a[1])[0] ?? [];
+    const where = !file ? "" : files.size === 1 ? ` (${file})` : count! > 1 ? ` (${count} of them to ${file})` : "";
+    parts.push(`${evidence.stale.toLocaleString()} of ${evidence.checked.toLocaleString()} code references in the knowledge documents no longer match the code${where}`);
+  }
+  if (knowledge.drift) parts.push(`${plural(knowledge.drift, "file")} named in the knowledge documents no longer exist${knowledge.drift === 1 ? "s" : ""}`);
+  return `${parts.join("; ")}. Ask your agent to "sync GraphWard".`;
+}
+
 /** What the user does next, in their agent's words. */
 export function nextSteps(ui: Ui, ides: IdeId[], root?: string, plugin = false): string[] {
   const lines: string[] = [ui.bold("Next:")];
@@ -187,13 +208,15 @@ export async function runUpdate(ui: Ui, options: FlowOptions & { force?: boolean
   const suggestions = unset.length ? [`${ui.yellow("▲")} Recommended settings not chosen yet: ${unset.map(setting => setting.key).join(", ")}. Run ${ui.cyan("graphward update")} in a terminal to turn them on or off.`] : [];
   const issues = [
     ...(installed.conflicts ? [`${installed.conflicts} file(s) you edited were left as they are; ${ui.cyan("graphward update --force")} replaces them.`] : []),
-    ...(sync.knowledge.drift + sync.evidence.stale ? [`${sync.knowledge.drift + sync.evidence.stale} knowledge note(s) no longer match the code; ask your agent to "sync GraphWard".`] : []),
+    ...(sync.knowledge.drift + sync.evidence.stale ? [outdatedReferences(sync.knowledge, sync.evidence)] : []),
   ];
   // A search tool that is installed but failed again is not "up to date".
   const building = "background" in sync.cce && sync.cce.background === true;
   const problems = sync.providers.statuses.filter(status => status.health === "healthy" && !(status.name === "cce" ? sync.cce.ok || building : sync.graphify.ok))
     .map(status => searchProblem(ui, status.displayName, status.name === "cce" ? sync.cce : sync.graphify));
   if (building) ui.note([ui.dim("The semantic index is still being built in the background; built-in search is used until it is ready.")]);
+  const changed = [...new Set([sync.graphify, sync.cce].flatMap(result => (result as { changed?: string[] }).changed ?? []))];
+  if (changed.length) ui.note([ui.dim(changedDuringUpdate(changed))]);
   // The summary line keeps the wording scripts already match ("Update complete", "N conflict(s)").
   const summary = `Update complete: ${installed.changed} file(s) refreshed, ${installed.conflicts} conflict(s).`;
   ui.outro([...suggestions, ...problems, ...issues.map(issue => `${ui.yellow("▲")} ${issue}`), issues.length + problems.length ? summary : `${summary} Everything is up to date.`]);
