@@ -54,4 +54,4 @@ Claude Code, Codex, Cursor, Antigravity, GitHub Copilot, Gemini CLI and Command 
 
 In scripts, `graphward --yes` sets up without questions. `graphward --full` adds an optional search by meaning. Everything else is in the [reference](https://github.com/vinideep/graphward/blob/develop/docs/reference.md); changes are in the [changelog](https://github.com/vinideep/graphward/blob/develop/CHANGELOG.md).
 
-**Current source candidate — December 25, 2026:** this checkout declares package version `1.9.0`. It names this source code, not a published release.
+**Current source candidate — December 26, 2026:** this checkout declares package version `1.10.0`. It names this source code, not a published release.
