@@ -1,3 +1,4 @@
+import { LANGUAGE_EXTENSIONS, languageOf } from "../languages.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -64,7 +65,7 @@ export interface InitializeResult {
   logs: string[];
 }
 
-const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".rb", ".java", ".kt", ".sql"]);
+const SOURCE_EXTENSIONS = new Set([...LANGUAGE_EXTENSIONS, ".sql"]);
 const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   ".ts": "TypeScript", ".tsx": "TypeScript/React", ".js": "JavaScript", ".jsx": "JavaScript/React", ".mjs": "JavaScript", ".cjs": "JavaScript",
   ".py": "Python", ".go": "Go", ".rs": "Rust", ".rb": "Ruby", ".java": "Java", ".kt": "Kotlin", ".sql": "SQL",
@@ -147,7 +148,7 @@ async function buildInitializationEvidence(root: string, providers: PrepareProvi
   const allFiles = await collectProjectFiles(policy);
   const languages: Record<string, number> = {};
   for (const file of sourceFiles) {
-    const language = LANGUAGE_BY_EXTENSION[path.extname(file).toLowerCase()] ?? path.extname(file).slice(1);
+    const language = LANGUAGE_BY_EXTENSION[path.extname(file).toLowerCase()] ?? languageOf(file)?.name ?? path.extname(file).slice(1);
     languages[language] = (languages[language] ?? 0) + 1;
   }
   const manifestNames = new Set(["package.json", "pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml", "Gemfile", "pom.xml", "build.gradle", "build.gradle.kts"]);

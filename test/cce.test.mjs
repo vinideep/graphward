@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -107,6 +107,34 @@ test("CCE initialization occurs only in the provider sandbox, never in the sourc
   const manifest = JSON.parse(await readFile(path.join(root, ".graphward", "providers", "cce", "run.json"), "utf8"));
   assert.equal(manifest.sourceHashes["src/main.ts"], digest("export const main = true;\n"));
   assert.match(manifest.storagePath, /\.graphward[\\/]providers[\\/]cce[\\/]project[\\/]storage$/);
+});
+
+test("a note saved while CCE indexes does not discard the index", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ei-cce-midrun-"));
+  await mkdir(path.join(root, "src"), { recursive: true });
+  await writeFile(path.join(root, "src", "main.ts"), "export const main = true;\n");
+  await writeFile(path.join(root, "src", "gone.ts"), "export const gone = true;\n");
+  await writeFile(path.join(root, "release.md"), "before\n");
+  let edit = true;
+  const runner = async (request) => {
+    if (request.args?.[0] === "index" && edit) {
+      await writeFile(path.join(root, "release.md"), "after\n");
+      await writeFile(path.join(root, "src", "new.ts"), "export const added = true;\n");
+      await rm(path.join(root, "src", "gone.ts"));
+    }
+    return { command: request.command, args: request.args ?? [], exitCode: 0, stdout: request.args?.[0] === "--version" ? "cce 0.4.25" : "ok", stderr: "", timedOut: false };
+  };
+  await mkdir(path.join(root, ".graphward", "providers", "cce", "project", "storage"), { recursive: true });
+  const run = () => runCceIndex(root, { runner, providerHome: path.join(root, "provider-home") });
+  const recorded = async () => Object.keys(JSON.parse(await readFile(path.join(root, ".graphward", "providers", "cce", "run.json"), "utf8")).sourceHashes).filter(file => !file.startsWith(".")).sort();
+  const first = await run();
+  assert.equal(first.ok, true);
+  assert.deepEqual(first.changed, ["release.md", "src/gone.ts", "src/new.ts"]);
+  assert.deepEqual(await recorded(), ["src/main.ts"]);
+  edit = false;
+  assert.deepEqual((await run()).changed, [], "the next update indexes them");
+  assert.deepEqual(await recorded(), ["release.md", "src/main.ts", "src/new.ts"]);
+  assert.match((await run()).message, /indexing skipped/);
 });
 
 test("the CCE mirror's source copies are removed after indexing and restored for the next index", async () => {

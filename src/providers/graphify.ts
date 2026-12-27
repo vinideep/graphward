@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { replaceFile } from "../process/replace-file.js";
 import { runProcess, type ProcessRunner } from "../process/index.js";
 import { providerStatus } from "./manager.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
-import { PROVIDER_DIR, syncProviderWorkspace, computeProviderSourceSnapshot, toCanonicalPath } from "./workspace.js";
+import { PROVIDER_DIR, syncProviderWorkspace, computeProviderSourceSnapshot, indexedSources, toCanonicalPath } from "./workspace.js";
 import type { ProviderStatus } from "./types.js";
 
 export const GRAPHIFY_DIR = `${PROVIDER_DIR}/graphify`;
@@ -35,17 +35,14 @@ export interface GraphifyExtractionResult {
   reportPath?: string;
   runManifestPath?: string;
   workspaceHash?: string;
+  /** Files that changed during the extraction; readers leave them out. */
+  changed?: string[];
   message: string;
 }
 
 function gitHead(root: string, runner: ProcessRunner): Promise<string | undefined> {
   return runner({ command: "git", args: ["rev-parse", "HEAD"], cwd: root, timeoutMs: 10_000 })
     .then((result) => result.exitCode === 0 ? result.stdout.trim() || undefined : undefined);
-}
-
-async function sourceHashes(manifestPath: string): Promise<Record<string, string>> {
-  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { files?: Array<{ path: string; hash: string }> };
-  return Object.fromEntries((manifest.files ?? []).map((file) => [file.path.replace(/\\/g, "/"), file.hash]));
 }
 
 async function exists(location: string): Promise<boolean> {
@@ -59,6 +56,19 @@ async function writeAtomic(location: string, value: unknown): Promise<void> {
   await replaceFile(temporary, location);
 }
 
+/** An extraction takes 10 minutes at most; a day leaves room for a computer that slept meanwhile. */
+const STAGING_LEFTOVER_MS = 24 * 60 * 60_000;
+
+/** A run that was killed leaves its copy of the sources behind (69 MB in one project). */
+async function removeStagingLeftovers(root: string): Promise<void> {
+  const directory = path.join(root, GRAPHIFY_DIR);
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  await Promise.all(entries.filter(entry => entry.isDirectory() && entry.name.startsWith(".staging-")).map(async entry => {
+    const location = path.join(directory, entry.name);
+    try { if (Date.now() - (await stat(location)).mtimeMs > STAGING_LEFTOVER_MS) await rm(location, { recursive: true, force: true }); } catch { /* the next run tries again */ }
+  }));
+}
+
 /** Run Graphify only against GraphWard's policy-filtered mirror in deterministic code-only mode. */
 export async function runGraphifyExtraction(
   root: string,
@@ -69,6 +79,7 @@ export async function runGraphifyExtraction(
   if (status.health !== "healthy" || !status.executable) {
     return { ok: false, degraded: true, status, message: `${status.message} Native GraphWard graph extraction remains active.` };
   }
+  await removeStagingLeftovers(root);
   if (!options.force) {
     // Re-extracting an unchanged source universe cost ~7 s per sync for identical output.
     const { graphifyState } = await import("./project-status.js");
@@ -137,9 +148,7 @@ export async function runGraphifyExtraction(
   if (!graph || !Array.isArray(graph.nodes) || (!Array.isArray(graph.edges) && !Array.isArray(graph.links))) {
     return { ok: false, degraded: true, status: { ...status, health: "error" }, message: "Graphify graph schema was rejected." };
   }
-  if ((await computeProviderSourceSnapshot(root)).workspaceHash !== workspace.workspaceHash) {
-    return { ok: false, degraded: true, status: { ...status, health: "error" }, message: "Source changed during Graphify extraction; output was not activated." };
-  }
+  const sources = await indexedSources(root, workspace);
   // Persist project-relative paths before deleting the disposable mirror.
   for (const item of [...graph.nodes, ...(Array.isArray(graph.edges) ? graph.edges : graph.links as unknown[])]) {
     if (!item || typeof item !== "object") continue;
@@ -172,8 +181,8 @@ export async function runGraphifyExtraction(
     generatedAt: new Date().toISOString(),
     providerVersion: status.detectedVersion ?? status.requiredVersion,
     sourceCommit: await gitHead(root, runner),
-    workspaceHash: workspace.workspaceHash,
-    sourceHashes: await sourceHashes(workspace.manifestPath),
+    workspaceHash: sources.workspaceHash,
+    sourceHashes: sources.sourceHashes,
     command: [status.executable, ...args],
     graphPath: GRAPHIFY_GRAPH_PATH,
     ...(reportPath ? { reportPath } : {}),
@@ -186,8 +195,10 @@ export async function runGraphifyExtraction(
     graphPath: GRAPHIFY_GRAPH_PATH,
     reportPath,
     runManifestPath: GRAPHIFY_RUN_PATH,
-    workspaceHash: workspace.workspaceHash,
-    message: "Graphify code-only structural evidence is current and ready for GraphWard normalization.",
+    workspaceHash: sources.workspaceHash,
+    changed: sources.changed,
+    message: sources.changed.length ? `Graphify code-only structural evidence built; ${sources.changed.length} file(s) changed meanwhile and are left out until the next refresh.`
+      : "Graphify code-only structural evidence is current and ready for GraphWard normalization.",
   };
   } finally { await rm(staging, { recursive: true, force: true }); }
 }

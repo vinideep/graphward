@@ -103,13 +103,17 @@ export async function runHealth(root: string): Promise<HealthResult> {
     const unverifiedDocuments = (ev.documents ?? []).filter(document => !document.verified);
     const navigationOnlyDocuments = (ev.documents ?? []).filter(document => document.navigationOnly).length;
     json.evidence = { checked: ev.checked, stale: ev.stale, unverifiedDocuments, navigationOnlyDocuments };
-    if (unverifiedDocuments.length) {
+    // Without a file in the graph (C#, PHP, …) the documents have nothing to cite, and no command repairs that.
+    const nothingToCite = !graph?.nodes.some(node => node.kind === "module" && node.path) && ev.checked === 0;
+    if (nothingToCite) lines.push("• Evidence: the code graph has no files, so there is nothing to check");
+    else if (unverifiedDocuments.length) {
       ok = false;
       lines.push(`✗ Evidence documents: ${unverifiedDocuments.length} unverified material document(s)`);
       for (const document of unverifiedDocuments.slice(0, 5)) lines.push(`    ${document.path} — ${document.reason}`);
     }
     if (navigationOnlyDocuments) lines.push(`• Navigation-only guides: ${navigationOnlyDocuments}; no material source claims verified`);
-    if (ev.checked === 0) {
+    if (nothingToCite) { /* said above */ }
+    else if (ev.checked === 0) {
       ok = false;
       lines.push("✗ Evidence hashes: none recorded (run `evidence-record` after validating the knowledge base)");
     } else if (ev.stale > 0) {

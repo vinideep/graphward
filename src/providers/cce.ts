@@ -1,3 +1,4 @@
+import { LANGUAGE_EXTENSIONS } from "../languages.js";
 import { replaceFile } from "../process/replace-file.js";
 import { ensureWorker, queryWorker, workerSocket } from "./cce-worker.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -11,7 +12,7 @@ import { hostEnv } from "../process/host-env.js";
 import { backgroundCwd, backgroundEnv } from "../process/background.js";
 import { PROVIDER_COMPATIBILITY } from "./compatibility.js";
 import { defaultProviderHome, providerStatus } from "./manager.js";
-import { computeProviderSourceSnapshot, PROVIDER_DIR, pruneProviderWorkspace, syncProviderWorkspace, toCanonicalPath } from "./workspace.js";
+import { computeProviderSourceSnapshot, indexedSources, PROVIDER_DIR, pruneProviderWorkspace, syncProviderWorkspace, toCanonicalPath } from "./workspace.js";
 import type { ProviderStatus } from "./types.js";
 import { loadGwConfig } from "../config/index.js";
 
@@ -19,7 +20,7 @@ export const CCE_DIR = `${PROVIDER_DIR}/cce`;
 export const CCE_RUN_PATH = `${CCE_DIR}/run.json`;
 const CCE_PROJECT = `${CCE_DIR}/project`;
 const CCE_INITIALIZED = `${CCE_DIR}/initialized.json`;
-const SEARCHABLE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".rb", ".java", ".kt", ".sql", ".graphql", ".proto", ".json", ".yaml", ".yml", ".toml"]);
+const SEARCHABLE_EXTENSIONS = new Set([...LANGUAGE_EXTENSIONS, ".sql", ".graphql", ".proto", ".json", ".yaml", ".yml", ".toml"]);
 
 export interface CceRunManifest {
   schemaVersion: 1;
@@ -85,6 +86,8 @@ export interface CceIndexResult {
   /** Why the index was not built, for the user; `retry` is false when trying again cannot help. */
   reason?: string;
   retry?: boolean;
+  /** Files that changed while it was built; the index leaves them out. */
+  changed?: string[];
   /** Another process is building it. */
   background?: boolean;
 }
@@ -131,11 +134,6 @@ async function writeTextAtomic(location: string, value: string): Promise<void> {
 
 async function readJson<T>(location: string): Promise<T | undefined> {
   try { return JSON.parse(await readFile(location, "utf8")) as T; } catch { return undefined; }
-}
-
-async function sourceHashes(manifestPath: string): Promise<Record<string, string>> {
-  const manifest = await readJson<{ files?: Array<{ path: string; hash: string }> }>(manifestPath);
-  return Object.fromEntries((manifest?.files ?? []).map((file) => [file.path.replace(/\\/g, "/"), file.hash]));
 }
 
 /**
@@ -278,9 +276,7 @@ export async function runCceIndex(
       : `Indexing failed: ${last}`;
     return { ok: false, degraded: true, reason, status: { ...status, health: "error", message: `CCE indexing failed: ${(index.stderr || index.error || "unknown error").trim().slice(-1000)}` }, workspaceHash: workspace.workspaceHash, message: "CCE index was not refreshed; GraphWard native scoped retrieval remains active." };
   }
-  if ((await computeProviderSourceSnapshot(root)).workspaceHash !== workspace.workspaceHash) {
-    return { ok: false, degraded: true, status: { ...status, health: "error" }, message: "Source changed during CCE indexing; no current receipt was activated." };
-  }
+  const sources = await indexedSources(root, workspace);
   await writeAtomic(path.join(root, CCE_INITIALIZED), { providerVersion: PROVIDER_COMPATIBILITY.cce.version, initializedAt: new Date().toISOString(), mode: "index-only" });
   const manifest: CceRunManifest = {
     schemaVersion: 1,
@@ -288,8 +284,8 @@ export async function runCceIndex(
     provider: "cce",
     providerVersion: PROVIDER_COMPATIBILITY.cce.version,
     generatedAt: new Date().toISOString(),
-    workspaceHash: workspace.workspaceHash,
-    sourceHashes: await sourceHashes(workspace.manifestPath),
+    workspaceHash: sources.workspaceHash,
+    sourceHashes: sources.sourceHashes,
     indexedPath: toCanonicalPath(workspace.path),
     storagePath,
     indexedPathRelative: path.relative(canonicalRoot, toCanonicalPath(workspace.path)).replace(/\\/g, "/"),
@@ -297,7 +293,8 @@ export async function runCceIndex(
     storagePartition: partitionSlug(project),
   };
   await writeAtomic(path.join(root, CCE_RUN_PATH), manifest);
-  return { ok: true, degraded: false, status, workspaceHash: workspace.workspaceHash, manifestPath: CCE_RUN_PATH, message: "CCE local retrieval index is current for GraphWard's approved source universe." };
+  return { ok: true, degraded: false, status, workspaceHash: sources.workspaceHash, manifestPath: CCE_RUN_PATH, changed: sources.changed,
+    message: sources.changed.length ? `CCE local retrieval index built; ${sources.changed.length} file(s) changed meanwhile and use native search until the next refresh.` : "CCE local retrieval index is current for GraphWard's approved source universe." };
 }
 
 /**

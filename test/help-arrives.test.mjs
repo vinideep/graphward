@@ -365,3 +365,31 @@ test('the first index on a machine may download the search model; later ones sta
   assert.deepEqual([second.ok, second.background], [false, true]);
   assert.equal(environments.length, 3);
 });
+
+test('update names the files that changed meanwhile and what no longer matches', async () => {
+  const { changedDuringUpdate, outdatedReferences } = await import('../dist/cli/setup-flow.js');
+  assert.equal(changedDuringUpdate(['docs/release.md']), 'Changed during the update: docs/release.md. Built-in search covers it until the next update.');
+  assert.match(changedDuringUpdate(['a', 'b', 'c', 'd', 'e']), /: a, b, c and 2 more\. .* covers them/);
+  const results = [...Array(3)].map(() => ({ file: 'src/service.py', status: 'stale' })).concat({ file: 'src/b.py', status: 'stale' }, { file: 'src/c.py', status: 'relocated' });
+  assert.equal(outdatedReferences({ drift: 0 }, { checked: 10134, stale: 4, results }), `${(4).toLocaleString()} of ${(10134).toLocaleString()} code references in the knowledge documents no longer match the code (3 of them to src/service.py). Ask your agent to "sync GraphWard".`);
+  assert.equal(outdatedReferences({ drift: 1 }, { checked: 9, stale: 0, results: [] }), '1 file named in the knowledge documents no longer exists. Ask your agent to "sync GraphWard".');
+});
+
+test('a knowledge document that cites the generated module map is not outdated when the map is rewritten', async t => {
+  const { recordEvidenceHashes, checkEvidenceHashes } = await import('../dist/evidence/index.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'gw-unit-generated-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const directory of ['src', '.graphward/knowledge-base', '.graphward/context']) await mkdir(path.join(root, directory), { recursive: true });
+  const map = path.join(root, '.graphward/context/module-map.md'), code = path.join(root, 'src/a.ts');
+  await writeFile(map, 'one\n'); await writeFile(code, 'export const a = 1;\n');
+  await writeFile(path.join(root, '.graphward/knowledge-base/01-structure.md'), '# Structure\n\nSee `.graphward/context/module-map.md` and `src/a.ts:1`.\n');
+  await recordEvidenceHashes(root);
+  const cited = (await checkEvidenceHashes(root)).results.map(result => result.file);
+  assert.ok(cited.includes('.graphward/context/module-map.md') && cited.includes('src/a.ts'), `both are cited: ${cited}`);
+  await writeFile(map, 'two\n');
+  let report = await checkEvidenceHashes(root);
+  assert.equal(report.stale, 0); assert.equal(report.documentDrift, 0);
+  await writeFile(code, 'export const b = 2;\n');
+  report = await checkEvidenceHashes(root);
+  assert.equal(report.stale, 1); assert.equal(report.documentDrift, 1);
+});

@@ -25,11 +25,28 @@ test('repeated Graphify refresh activates only fresh nested output and keeps sta
  const manifest=JSON.parse(await readFile(path.join(root,'.graphward/providers/graphify/run.json'),'utf8'));assert.equal(manifest.projectRoot,root);
  await writeFile(path.join(root,'.graphward/providers/graphify/graph.json'),JSON.stringify({nodes:[],edges:[]}));assert.equal((await inspectProjectProviderRuns(root))[0].health,'invalid');assert.equal((await reconcileGraphifyEvidence(root,native.graph)).rejectedEvidence,1);
 });
-test('source edits during extraction never activate output with a mismatched generation',async t=>{
- const root=await fixture(t);const runner=async request=>{
+test('a file edited during extraction is never trusted, and the rest of the result is kept',async t=>{
+ const root=await fixture(t);const original=await readFile(path.join(root,'src/code.ts'),'utf8');await writeFile(path.join(root,'src/other.ts'),'export const other = true;');
+ const runner=async request=>{
  if(request.args?.[0]==='--version')return response(request,'graphify 0.9.29');
- if(request.args?.[0]==='extract'){const output=request.args[request.args.indexOf('--out')+1];await writeFile(path.join(output,'graph.json'),JSON.stringify({nodes:[],edges:[]}));await writeFile(path.join(root,'src/code.ts'),'export const changed = true;');return response(request);}return response(request,'',1);};
- assert.equal((await runGraphifyExtraction(root,{runner,providerHome:path.join(root,'home'),force:true})).ok,false);await assert.rejects(readFile(path.join(root,'.graphward/providers/graphify/run.json')));
+ if(request.args?.[0]==='extract'){const output=request.args[request.args.indexOf('--out')+1];await writeFile(path.join(output,'graph.json'),JSON.stringify({nodes:[{id:'edited',label:'editedThing',source_file:'src/code.ts'},{id:'kept',label:'keptThing',source_file:'src/other.ts'}],edges:[]}));await writeFile(path.join(root,'src/code.ts'),'export const changed = true;');return response(request);}return response(request,'',1);};
+ const result=await runGraphifyExtraction(root,{runner,providerHome:path.join(root,'home'),force:true});assert.equal(result.ok,true);assert.deepEqual(result.changed,['src/code.ts']);
+ // Undoing the edit does not make the result current: what was indexed for that file is unknown.
+ for(const text of ['export const changed = true;',original]){
+  await writeFile(path.join(root,'src/code.ts'),text);
+  assert.equal((await inspectProjectProviderRuns(root))[0].health,'stale');
+  const {graph}=await reconcileGraphifyEvidence(root,(await buildDependencyGraph(root)).graph);
+  const seen=file=>graph.nodes.some(node=>node.path===file&&(node.metadata?.providers?.includes('graphify')||node.metadata?.provider==='graphify'));
+  assert.equal(seen('src/other.ts'),true);assert.equal(seen('src/code.ts'),false);
+ }
+});
+test('copies left by a killed extraction are removed, a running one is not',async t=>{
+ const root=await fixture(t);const {utimes}=await import('node:fs/promises');const {existsSync}=await import('node:fs');
+ const [old,running]=['.staging-old','.staging-now'].map(name=>path.join(root,'.graphward/providers/graphify',name));
+ for(const directory of [old,running])await mkdir(path.join(directory,'workspace'),{recursive:true});
+ const past=new Date(Date.now()-3*24*60*60_000);await utimes(old,past,past);
+ await runGraphifyExtraction(root,{runner:async request=>request.args?.[0]==='--version'?response(request,'graphify 0.9.29'):response(request,'',1),providerHome:path.join(root,'home')});
+ assert.equal(existsSync(old),false);assert.equal(existsSync(running),true);
 });
 test('required missing providers block recovery and retrieval; cancelled preparation cannot become ready',async t=>{
  const root=await fixture(t,true);let invocations=0;const runner=async request=>{invocations++;return response(request,'',1);};
