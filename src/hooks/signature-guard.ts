@@ -116,7 +116,8 @@ async function staleCallsIn(root: string, files: string[], graph: GraphLike | un
 }
 
 async function jsCallers({ root, repository, graph, deadline }: Project, edited: Edited[]): Promise<Map<string, StaleCalls[]>> {
-  const { parseJs, readModule, findCalls, pathAliases, exportedFiles } = await import("./callers-js.js");
+  const { parseJs, readModule, findCalls, pathAliases } = await import("./callers-js.js");
+  const { packageSourceCandidates } = await import("../workspaces.js");
   type View = ReturnType<typeof readModule>;
   const texts = new Map<string, string | undefined>(edited.map(({ rel, after }) => [rel, after]));
   const textOf = async (file: string) => { if (!texts.has(file)) texts.set(file, await readFile(path.join(root, file), "utf8").catch(() => undefined)); const text = texts.get(file); return text !== undefined && text.length <= MAX_SOURCE ? text : undefined; };
@@ -187,10 +188,7 @@ async function jsCallers({ root, repository, graph, deadline }: Project, edited:
     const name = /^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0], home = name === undefined ? undefined : homes.get(name);
     if (!home) return undefined;
     const { directory, manifest } = home, rest = specifier.slice(name!.length + 1);
-    const named = [...exportedFiles(manifest.exports, rest ? `./${rest}` : "."), ...rest ? [] : [manifest.source, manifest.module, manifest.main].filter((file): file is string => typeof file === "string")];
-    // What `exports` names is often built from the file of the same name in src.
-    const files = [...named.flatMap(file => [file, file.replace(/^(?:\.\/)?(?:dist|build|lib|out)\/(?:(?:esm|cjs|es)\/)?/, "src/")]), ...rest ? [`src/${rest}`, rest, `lib/${rest}`] : ["src/index", "src/main", "index", "main", "lib/index", "lib/main"]];
-    for (const file of files) { const found = present(path.posix.join(directory, file)); if (found && !isGenerated(found)) return found; }
+    for (const file of packageSourceCandidates(manifest, rest)) { const found = present(path.posix.join(directory, file)); if (found && !isGenerated(found)) return found; }
     return undefined;
   };
   /** The project file that `specifier` means in `file`; undefined for a package or anything unknown. */

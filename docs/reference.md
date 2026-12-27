@@ -321,6 +321,17 @@ Security and convention artifacts require completed, dated, attributed reviews w
 
 Failed validation does not guarantee automatic rollback. Repair or report the failure while preserving unrelated local edits. File restoration cannot undo external effects of scripts, tests or agent tools. Local checks, native canaries, measured accuracy and release qualification are distinct evidence.
 
+### Monorepos
+
+A package is a folder, at most three levels down, with a `package.json`, `pyproject.toml` or another manifest of its own. Ignored folders, examples and fixtures do not count.
+
+- **Root script that hands over to the packages** (`turbo`, `nx`, `lerna`, `npm --workspaces`, `pnpm -r`): it stays the required check. At the end of a turn only the affected tests run, each through its package's own `test` script.
+- **No test command in the root:** the packages' test commands are the checks. `graphward verify --full` runs them all.
+- **Packages used as built files:** the edited package's `build` script runs before the tests of other packages, and so does the build of a package they need that has none yet.
+- **A root test command that covers one language only** stays the only check. Name the others in `hooks.verifyCommands`, for example `["npm test", "cd services/api && pytest"]`.
+
+Affected tests in a package whose runner takes no file names are reported, not run.
+
 ## Files, privacy and execution
 
 | Area | Actual behavior |

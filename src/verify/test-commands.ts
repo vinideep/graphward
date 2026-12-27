@@ -75,6 +75,7 @@ export async function narrowableCommand(root: string, command: string): Promise<
     const scripts = (JSON.parse(await readFile(path.join(root, dir, "package.json"), "utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
     const template = scriptTemplate((scripts[script] ?? "").trim());
     if (!template) return undefined;
-    return { dir, accepts: file => inside(file) && JS_FILE.test(file), narrow: files => `${prefix}${template.replace("{files}", () => quoted(files))}` };
+    const before = scripts[`pre${script}`] ? `npm run pre${script} && ` : ""; // npm runs it before the script
+    return { dir, accepts: file => inside(file) && JS_FILE.test(file), narrow: files => `${prefix}${before}${template.replace("{files}", () => quoted(files))}` };
   } catch { return undefined; }
 }
