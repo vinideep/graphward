@@ -7,6 +7,7 @@ import { extractImports } from "../parsers/imports.js";
 import { extractSymbols, resolvePendingCalls, buildGlobalSymbolTable, type PendingCall } from "../parsers/symbols.js";
 import { collectProjectFiles, ProjectFilePolicy } from "../../project-files/index.js";
 import { factualEdge } from "../trust.js";
+import { PackageImports } from "../../workspaces.js";
 
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".rb", ".java", ".kt"]);
 
@@ -114,7 +115,9 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
   // tsconfig discovery walks the tree for include globs: once per build, not once per file.
   const { loadTypeScriptCompiler, discoverTsConfigs } = await import("../parsers/typescript-compiler.js");
   const tsModule = await loadTypeScriptCompiler(root);
-  const tsConfigs = tsModule ? [...discoverTsConfigs(root, tsModule).values()] : undefined;
+  const packages = await PackageImports.load(root);
+  const packageFolders = packages.packages.map(item => item.dir);
+  const tsConfigs = tsModule ? [...discoverTsConfigs(root, tsModule, packageFolders).values()] : undefined;
 
   // Extract imports from all source files in parallel (batched to avoid fd limit)
   const BATCH = 50;
@@ -127,7 +130,7 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
   for (let i = 0; i < sourceFiles.length; i += BATCH) {
     const batch = sourceFiles.slice(i, i + BATCH);
     const [importResults, symbolResults] = await Promise.all([
-      Promise.all(batch.map((f) => extractImports(f, root, policy, tsConfigs))),
+      Promise.all(batch.map((f) => extractImports(f, root, policy, tsConfigs, packages))),
       Promise.all(batch.map((f) => extractSymbols(f, root, policy))),
     ]);
     for (const { nodes, edges, unknowns } of importResults) {
@@ -209,10 +212,9 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
   // is available. Lexical extraction remains explicitly labelled fallback.
   const { TypeScriptCompilerResolver } = await import("../parsers/typescript-compiler.js");
   // An incremental build analyses a few files: root the program at them, not the whole project.
-  const compiler = new TypeScriptCompilerResolver(root, { targetsOnly: !!options.files });
+  const compiler = new TypeScriptCompilerResolver(root, { targetsOnly: !!options.files, packages: packageFolders });
   if (await compiler.initialize() && compiler.getDiscoveredConfigs().length) {
-    const compiled = sourceFiles.filter(file => /\.(?:[cm]?ts|tsx|js|jsx)$/.test(file));
-    compiler.prime(compiled);
+    const groups = compiler.byConfiguration(sourceFiles.filter(file => /\.(?:[cm]?ts|tsx|js|jsx)$/.test(file)));
     // Index lookups: these ran as linear scans per call, quadratic over a repository's calls.
     const builtIds = new Set(allNodes.map(node => node.id));
     const nodeIds = new Set([...builtIds, ...unchangedSymbols.map(node => node.id)]);
@@ -226,14 +228,18 @@ export async function buildDependencyGraph(root: string, options: BuildOptions =
     }
     const superseded = new Set<GraphEdge>();
     const included = new Map<string, boolean>();
-    for (const file of compiled) {
+    for (const group of groups) for (const [at, file] of group.entries()) {
+      if (!at) compiler.getProgram(group);
       const analysis = await compiler.analyzeFile(file);
       const relative = path.relative(root, file).replace(/\\/g, "/");
       for (const call of analysis.calls) {
         const target = call.resolvedTarget;
         // A compiler-resolved external/builtin call must not retain a lexical
         // guess to an unrelated same-named project method.
-        if (target) for (const edge of lexicalCallsAt.get(`${relative}:${call.line}`) ?? []) superseded.add(edge);
+        // Unless it comes from a package of this project: one that is not installed, or is installed
+        // as built files, looks external to the compiler.
+        const ownPackage = (!target?.declarationFile || target.isExternal) && call.importedFrom !== undefined && !call.importedFrom.startsWith(".") && packages.resolve(call.importedFrom, relative) !== undefined;
+        if (target && !ownPackage) for (const edge of lexicalCallsAt.get(`${relative}:${call.line}`) ?? []) superseded.add(edge);
         if (!target || target.isExternal || !target.declarationFile) continue;
         let declared = included.get(target.declarationFile);
         if (declared === undefined) included.set(target.declarationFile, declared = (await policy.explainExisting(target.declarationFile)).included);

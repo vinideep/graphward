@@ -69,12 +69,12 @@ const GRAPH_INPUT_RE = /(?:^|\/)(?:tsconfig(?:\.[^/]+)?\.json|package\.json|requ
  */
 export const GRAPH_REBUILD_MARKER = ".graphward/.hooks-state/graph-rebuild.json";
 
-/** Bump when extraction changes edges for files whose bytes did not change. 2: Python project imports resolve to files. 3: JavaScript and TypeScript functions are read with a parser. */
-export const GRAPH_BUILDER = 3;
+/** Bump when extraction changes edges for files whose bytes did not change. 2: Python project imports resolve to files. 3: JavaScript and TypeScript functions are read with a parser. 4: imports between the packages of one project resolve to files. */
+export const GRAPH_BUILDER = 4;
 
 /** True for a graph an older builder made of files it read differently: extending it would keep the gaps. */
 export function graphNeedsRebuild(graph: { builder?: number; nodes: Array<{ path?: string }> }): boolean {
-  return (graph.builder ?? 1) < 3 && graph.nodes.some(node => /\.[cm]?[jt]sx?$/.test(node.path ?? "")) || graphImportsOutdated(graph);
+  return (graph.builder ?? 1) < 4 && graph.nodes.some(node => /\.(?:[cm]?[jt]sx?|py)$/.test(node.path ?? "")) || graphImportsOutdated(graph);
 }
 
 /** True for a graph whose Python imports predate project-import resolution: tests chosen from it would be too few. */

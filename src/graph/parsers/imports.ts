@@ -1,4 +1,5 @@
 import type { TsConfigInfo } from "./typescript-compiler.js";
+import type { PackageImports } from "../../workspaces.js";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { GraphNode, GraphEdge } from "../schema.js";
@@ -52,12 +53,12 @@ async function resolveRelative(specifier: string, fromFile: string, root: string
  */
 const BUILD_OUTPUT_SUFFIX = /(?:\.d\.(?:m|c)?ts|\.(?:m|c)?js)$/;
 const SOURCE_EXTS = [".ts", ".tsx", ".mts", ".cts"];
-async function sourceForBuildOutput(candidate: string, root: string, configs: Array<{ options?: { outDir?: string; rootDir?: string } }>, policy: ProjectFilePolicy): Promise<string | undefined> {
+async function sourceForBuildOutput(candidate: string, root: string, configs: Array<{ configPath?: string; options?: { outDir?: string; rootDir?: string } }>, policy: ProjectFilePolicy): Promise<string | undefined> {
   const pairs: Array<{ outDir: string; rootDirs: string[] }> = [];
   for (const config of configs) {
     const outDir = config.options?.outDir;
     if (!outDir) continue;
-    pairs.push({ outDir: path.resolve(root, outDir), rootDirs: config.options?.rootDir ? [path.resolve(root, config.options.rootDir)] : [path.join(root, "src"), root] });
+    pairs.push({ outDir: path.resolve(root, outDir), rootDirs: config.options?.rootDir ? [path.resolve(root, config.options.rootDir)] : [...new Set([config.configPath ? path.dirname(config.configPath) : root, root])].flatMap(dir => [path.join(dir, "src"), dir]) });
   }
   if (!pairs.length) for (const out of ["dist", "build"]) pairs.push({ outDir: path.join(root, out), rootDirs: [path.join(root, "src")] });
   for (const { outDir, rootDirs } of pairs) {
@@ -190,7 +191,7 @@ function collectASTMatches(content: string, filePath: string, ts: any): RawMatch
   return out;
 }
 
-async function extractJSImports(filePath: string, root: string, existingPolicy?: ProjectFilePolicy, knownConfigs?: TsConfigInfo[]): Promise<ImportResult> {
+async function extractJSImports(filePath: string, root: string, existingPolicy?: ProjectFilePolicy, knownConfigs?: TsConfigInfo[], packages?: PackageImports): Promise<ImportResult> {
   let content: string;
   try {
     content = await readFile(filePath, "utf8");
@@ -227,10 +228,11 @@ async function extractJSImports(filePath: string, root: string, existingPolicy?:
       const compilerResolution = compiler?.resolveModuleName(specifier, filePath, applicable?.options ?? {}, compiler.sys).resolvedModule?.resolvedFileName;
       const compilerRelative = compilerResolution ? path.relative(root, compilerResolution).replace(/\\/g, "/") : undefined;
       const localResolution = compilerRelative && !compilerRelative.startsWith("../") && !compilerRelative.includes("node_modules/") ? compilerRelative : undefined;
-      if (specifier.startsWith(".") || localResolution) {
-        const candidate = localResolution ?? await resolveRelative(specifier, filePath, root);
+      const packaged = localResolution || specifier.startsWith(".") ? undefined : packages?.resolve(specifier, relFile);
+      if (specifier.startsWith(".") || localResolution || packaged) {
+        const candidate = localResolution ?? packaged ?? await resolveRelative(specifier, filePath, root);
         const decision = candidate ? await policy.explainExisting(candidate) : undefined;
-        const fromBuildOutput = candidate && decision && !decision.included ? await sourceForBuildOutput(candidate, root, configs, policy) : undefined;
+        const fromBuildOutput = candidate && decision && !decision.included ? await sourceForBuildOutput(candidate, root, configs, policy) ?? (specifier.startsWith(".") ? undefined : packages?.resolve(specifier, relFile)) : undefined;
         const resolvedPath = fromBuildOutput ?? (candidate && decision?.included ? candidate : undefined);
         if (candidate && decision && !decision.included && !fromBuildOutput) {
           targetId = `external:${candidate}`;
@@ -245,7 +247,7 @@ async function extractJSImports(filePath: string, root: string, existingPolicy?:
             label: path.basename(idPath),
             path: resolvedPath, // a real file — verified against disk
             confidence: "verified",
-            metadata: { resolution: localResolution ? "typescript-compiler" : "filesystem" },
+            metadata: { resolution: localResolution ? "typescript-compiler" : packaged ? "project-package" : "filesystem" },
             evidence: [`${relFile}:${line}`],
           };
         } else {
@@ -299,7 +301,7 @@ async function extractJSImports(filePath: string, root: string, existingPolicy?:
   return { nodes, edges, unknowns };
 }
 
-async function extractPythonImports(filePath: string, root: string, policy?: ProjectFilePolicy): Promise<ImportResult> {
+async function extractPythonImports(filePath: string, root: string, policy?: ProjectFilePolicy, packages?: PackageImports): Promise<ImportResult> {
   let content: string;
   try {
     content = await readFile(filePath, "utf8");
@@ -353,7 +355,14 @@ async function extractPythonImports(filePath: string, root: string, policy?: Pro
   }
   const resolveAbsolute = async (module: string, names: string[]): Promise<string[]> => {
     for (const base of bases) { const found = await resolveFrom(base, module, names); if (found.length) return found; }
-    return [];
+    // Another package of this project, installed beside this one: a real package (it has an
+    // `__init__.py`) that exactly one of them provides.
+    const top = module.split(".")[0], providers: string[] = [];
+    for (const item of packages?.packages ?? []) {
+      if (!item.markers.some(marker => marker === "pyproject.toml" || marker === "setup.py" || marker === "setup.cfg")) continue;
+      for (const base of [path.join(root, item.dir, "src"), path.join(root, item.dir)]) if (await isFile(path.join(base, top, "__init__.py"))) { providers.push(base); break; }
+    }
+    return providers.length === 1 ? resolveFrom(providers[0], module, names) : [];
   };
 
   const lines = content.split("\n");
@@ -623,7 +632,7 @@ async function extractJavaImports(filePath: string, root: string): Promise<Impor
 
 import { parseWithTreeSitter } from "./tree-sitter.js";
 
-export async function extractImports(filePath: string, root: string, policy?: ProjectFilePolicy, configs?: TsConfigInfo[]): Promise<ImportResult> {
+export async function extractImports(filePath: string, root: string, policy?: ProjectFilePolicy, configs?: TsConfigInfo[], packages?: PackageImports): Promise<ImportResult> {
   const ext = path.extname(filePath).toLowerCase();
   
   let content: string;
@@ -634,10 +643,10 @@ export async function extractImports(filePath: string, root: string, policy?: Pr
   }
 
   if ([".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"].includes(ext)) {
-    return extractJSImports(filePath, root, policy, configs);
+    return extractJSImports(filePath, root, policy, configs, packages);
   }
   if (ext === ".py") {
-    return extractPythonImports(filePath, root, policy);
+    return extractPythonImports(filePath, root, policy, packages);
   }
   if (ext === ".go") {
     return extractGoImports(filePath, root);

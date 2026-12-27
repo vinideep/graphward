@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Monorepos get the affected tests.** An edit to a shared package got none: test commands were looked for in the project's root only, and `turbo run test` cannot run single files. Now each package's own test command runs its affected tests, in its folder, the edited package first. This works for npm, pnpm and Yarn workspaces, Turborepo, Nx and Lerna, and for a folder of services without a root test command, such as a Python API beside a web app.
+- **No results from an old build.** When other packages load the edited one from its built files, it is built before their tests run.
+- **Imports between packages are followed.** A package's name leads to its source, installed or not. `paths` in a package's own `tsconfig.json`, the usual `@/` alias and Python packages of the same repository resolve too, so files, callers and tests in other packages are found. The first `graphward update` rebuilds the code graph once.
+- A test script that only says "no test specified" no longer counts as a check.
+
 ## 1.10.0 - 2026-12-26
 
 - **C#, PHP, C, C++, Swift, Scala, Vue and Svelte files are found.** The note with your request and the built-in search left them out, so those projects got no files at all.

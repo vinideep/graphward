@@ -30,6 +30,8 @@ import { parseGitStatusPaths } from "./git-paths.js";
 import { quoteFileArguments, resolveRuntimeInvocation } from "../runtime/invocation.js";
 import { narrowableCommand, scriptTemplate, type NarrowableCommand } from "./test-commands.js";
 import { clearProgress, markRunning, passedChecks, savePassedCheck } from "./progress.js";
+import { isTestFile } from "./impact.js";
+import { buildsBefore, delegatesToPackages, hasPythonTests, isPlaceholderTest, projectPackages, type PackageManifest, type ProjectPackage } from "../workspaces.js";
 export { runningVerification } from "./progress.js";
 
 export const RECEIPT_SCHEMA_VERSION = 3;
@@ -199,6 +201,10 @@ export async function changedFiles(root: string): Promise<string[]> {
  * started outside it, where a bare `pytest` is missing or belongs to another environment.
  */
 function projectPytest(root: string): string {
+  return environmentPytest(root) ?? "pytest";
+}
+
+function environmentPytest(root: string): string | undefined {
   for (const environment of [".venv", "venv"]) {
     const at = (file: string) => path.join(root, environment, file);
     if (process.platform === "win32") {
@@ -213,7 +219,30 @@ function projectPytest(root: string): string {
       if (interpreters.every(file => !file || existsSync(file))) return `${environment}/bin/pytest`;
     } catch { /* unreadable: not usable either */ }
   }
-  return "pytest";
+  return undefined;
+}
+
+/** pytest for a package: from its own environment, else from the project's. */
+function packagePytest(root: string, dir: string): string {
+  const own = environmentPytest(path.join(root, dir)), shared = own ? undefined : environmentPytest(root);
+  return own ?? (shared ? path.join(path.relative(path.join(root, dir), root), shared) : "pytest");
+}
+
+/** Each package's own test command, run in its folder. */
+export async function packageTestCommands(root: string, packages?: ProjectPackage[]): Promise<string[]> {
+  const commands: string[] = [];
+  for (const { dir, manifest, markers } of packages ?? await projectPackages(root)) {
+    // A folder name the shell would read as something else is left alone.
+    if (!/^[\w@.+/-]+$/.test(dir) || dir.startsWith("-")) continue;
+    const add = (command: string) => commands.push(`cd ${dir} && ${command}`);
+    const test = manifest?.scripts?.test;
+    if (typeof test === "string" && test && !isPlaceholderTest(test)) add("npm test");
+    if (markers.some(name => /\.(?:toml|py|cfg|txt|ini)$/.test(name) && name !== "Cargo.toml") && await hasPythonTests(path.join(root, dir))) add(packagePytest(root, dir));
+    if (markers.includes("Cargo.toml")) add("cargo test");
+    if (markers.includes("go.mod")) add("go test ./...");
+    if (markers.includes("Gemfile") && existsSync(path.join(root, dir, "spec"))) add("bundle exec rspec");
+  }
+  return commands;
 }
 
 /** The project's own check commands, in the order they should run. */
@@ -229,9 +258,10 @@ export async function detectCheckCommands(root: string): Promise<string[]> {
       if (scripts[key]) return [`npm run ${key}`];
     }
     for (const key of ["typecheck", "type-check", "lint", "test"]) {
-      if (scripts[key]) commands.push(key === "test" ? "npm test" : `npm run ${key}`);
+      if (scripts[key] && !(key === "test" && isPlaceholderTest(scripts[key]))) commands.push(key === "test" ? "npm test" : `npm run ${key}`);
     }
-    if (commands.length > 0) return commands;
+    // A root that only lints or type-checks leaves the tests to its packages.
+    if (commands.length > 0) return commands.includes("npm test") ? commands : [...commands, ...await packageTestCommands(root)];
   } catch { /* not a node project */ }
 
   for (const [marker, cmd] of [
@@ -244,7 +274,7 @@ export async function detectCheckCommands(root: string): Promise<string[]> {
   ] as const) {
     try { await readFile(path.join(root, marker), "utf8"); return [cmd]; } catch { /* next */ }
   }
-  return [];
+  return packageTestCommands(root);
 }
 
 /**
@@ -641,7 +671,7 @@ export async function withinNonGitScope(root: string, files: string[]): Promise<
 }
 
 /** Changed files the affected tests cannot vouch for: `global` ones can affect every test, `untested` ones no test imports or starts. */
-export interface UncoveredChange { global: string[]; untested: string[]; /** Tests reach these only through more imports than the selection follows. */ distant?: string[]; deleted?: string[] }
+export interface UncoveredChange { global: string[]; untested: string[]; /** Tests reach these only through more imports than the selection follows. */ distant?: string[]; deleted?: string[]; /** Affected tests whose package has no test command that takes single files. */ unrunnable?: string[] }
 
 /** What a partial run says nothing about, for a person: "src/a.js (found no test that imports or starts it); package.json (can affect every test)". */
 export function describeUncovered(uncovered: UncoveredChange): string {
@@ -650,6 +680,7 @@ export function describeUncovered(uncovered: UncoveredChange): string {
     part(uncovered.untested, one => `found no test that imports or starts ${one ? "it" : "them"}`),
     part(uncovered.distant, one => `only tests several imports away reach ${one ? "it" : "them"}`),
     part(uncovered.deleted, () => "deleted"),
+    part(uncovered.unrunnable, one => `affected, but ${one ? "its" : "their"} test command cannot run single files`),
     part(uncovered.global, () => "can affect every test"),
   ].filter(Boolean).join("; ");
 }
@@ -677,23 +708,65 @@ export function skipBuildWhenUnneeded(template: string, changed: string[] | unde
   return template.replace(LEADING_BUILD, "");
 }
 
-async function narrowCommands(root: string, commands: string[], tests: string[], changed?: string[]): Promise<Record<string, string | null>> {
+/** With `unrunnable`, tests that no command can run on their own are added to it instead of refusing the run. */
+async function narrowCommands(root: string, commands: string[], tests: string[], changed?: string[], unrunnable?: string[]): Promise<Record<string, string | null>> {
   const found = await affectedTestCommand(root);
   const configured = found === undefined ? undefined : skipBuildWhenUnneeded(found, changed);
   const rootTest = commands.find(command => /^(?:npm test|npm run test|pnpm test|pnpm run test|yarn test|yarn run test)$/.test(command));
   if (configured && rootTest) return { [rootTest]: configured.replace("{files}", () => quoteFileArguments(tests)) };
+  // `command` is the required check, `runner` what runs its tests: a root script that hands over to
+  // the packages (turbo, nx, npm --workspaces) stands for each package's own test command.
   const narrowable: Array<{ command: string; runner: NarrowableCommand }> = [];
-  for (const command of commands) { const runner = await narrowableCommand(root, command); if (runner) narrowable.push({ command, runner }); }
+  const packages = await projectPackages(root), perPackage = packages.length ? await packageTestCommands(root, packages) : [];
+  const delegated = rootTest && await rootTestDelegates(root) ? rootTest : undefined;
+  for (const command of commands) for (const item of command === delegated ? perPackage : [command]) { const runner = await narrowableCommand(root, item); if (runner) narrowable.push({ command, runner }); }
   if (!narrowable.length) throw new Error(configured ? `required checks have no test command to narrow (${commands.join(", ") || "none"})` : "no affected-test command; set hooks.affectedTestCommand, e.g. \"npm run build && node --test {files}\"");
-  const assigned = new Map(narrowable.map(item => [item.command, [] as string[]]));
+  const assigned = new Map(narrowable.map(item => [item, [] as string[]]));
   for (const test of tests) {
     const accepting = narrowable.filter(item => item.runner.accepts(test));
+    if (!accepting.length && unrunnable) { unrunnable.push(test); continue; }
     if (!accepting.length) throw new Error(`no required test command can run ${test} on its own`);
     // The most specific folder owns the test; two runners of one folder both get it.
     const depth = Math.max(...accepting.map(item => item.runner.dir.length));
-    for (const item of accepting) if (item.runner.dir.length === depth) assigned.get(item.command)!.push(test);
+    for (const item of accepting) if (item.runner.dir.length === depth) assigned.get(item)!.push(test);
   }
-  return Object.fromEntries(narrowable.map(({ command, runner }) => [command, assigned.get(command)!.length ? runner.narrow(assigned.get(command)!) : null]));
+  const out: Record<string, string | null> = {};
+  // A package's own check has nothing to say about a change that reaches none of its tests.
+  for (const command of commands) if (perPackage.includes(command) && !tests.some(test => test.startsWith(`${commandFolder(command)}/`)) && !changed?.some(file => file.startsWith(`${commandFolder(command)}/`))) out[command] = null;
+  for (const command of new Set(narrowable.map(item => item.command))) {
+    const steps: Array<{ dir: string; command: string }> = [];
+    // The edited packages' own tests first: closest to the change, and they need no build.
+    const edited = (dir: string) => Number(!!dir && !!changed?.some(file => file.startsWith(`${dir}/`)));
+    for (const item of [...narrowable].sort((a, b) => edited(b.runner.dir) - edited(a.runner.dir))) {
+      const own = assigned.get(item)!;
+      if (item.command !== command || !own.length) continue;
+      const { dir } = item.runner;
+      // Without a fresh build another package's tests would run the code from before the change.
+      if (packages.length) for (const built of buildsBefore(root, packages, (changed ?? []).filter(file => !isTestFile(file) && /\.(?:[cm]?[jt]sx?|vue|svelte)$/.test(file)), [dir])) {
+        if (!steps.some(step => step.dir === built && step.command === "npm run build")) steps.push({ dir: built, command: "npm run build" });
+      }
+      steps.push({ dir, command: item.runner.narrow(own).replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*&&\s*/, dir ? "" : "$&") });
+    }
+    out[command] = steps.length ? inFolders(steps) : null;
+  }
+  return out;
+}
+
+/** The folder of a command written as `cd DIR && …`. */
+const commandFolder = (command: string) => /^cd (\S+) && /.exec(command)?.[1] ?? "";
+
+/** One shell command for steps in different folders; each `cd` starts where the last one ended. */
+function inFolders(steps: Array<{ dir: string; command: string }>): string {
+  let here = "";
+  return steps.map(({ dir, command }) => {
+    const move = path.posix.relative(`/${here}`, `/${dir}`);
+    here = dir;
+    return move ? `cd ${/^[\w@.+/-]+$/.test(move) ? move : JSON.stringify(move)} && ${command}` : command;
+  }).join(" && ");
+}
+
+async function rootTestDelegates(root: string): Promise<boolean> {
+  try { return delegatesToPackages((JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as PackageManifest).scripts?.test ?? ""); } catch { return false; }
 }
 
 /**
@@ -834,7 +907,7 @@ async function planWith(root: string, commands: string[], changed: string[], loa
       const perFile = Object.fromEntries(Object.entries(selection.perFile).map(([file, tests]) => [file, tests.filter(test => !gone.includes(test))] as const).filter(([, tests]) => tests.length));
       selection = { ...selection, tests: selection.tests.filter(test => !gone.includes(test)), perFile };
     }
-    const uncovered: UncoveredChange | undefined = partial && selection.tests.length && (selection.global.length || selection.unmapped.length) ? await sortUncovered(root, selection, files => selectAffectedTests(files, plan.graph, { maxDepth: 1000 }).unmapped) : undefined;
+    let uncovered: UncoveredChange | undefined = partial && selection.tests.length && (selection.global.length || selection.unmapped.length) ? await sortUncovered(root, selection, files => selectAffectedTests(files, plan.graph, { maxDepth: 1000 }).unmapped) : undefined;
     if (!uncovered && selection.global.length) throw new Error(`changed build/test configuration can affect every test: ${selection.global.join(", ")}`);
     if (!uncovered && selection.unmapped.length) throw new Error(`no mapped tests for ${selection.unmapped.slice(0, 5).join(", ")}${selection.unmapped.length > 5 ? ` and ${selection.unmapped.length - 5} more` : ""}`);
     if (!selection.tests.length) throw new Error("no changed source file needs tests");
@@ -862,7 +935,14 @@ async function planWith(root: string, commands: string[], changed: string[], loa
     for (const file of selection.tests) {
       if (!/^[A-Za-z0-9_.@+/-]+$/.test(file) || file.startsWith("-") || file.split("/").includes("..") || !(await hashFile(root, file))) throw new Error(`unsafe or missing selected test path: ${file}`);
     }
-    const replacements = await narrowCommands(root, commands, selection.tests, changed);
+    const unrunnable: string[] = [];
+    const replacements = await narrowCommands(root, commands, selection.tests, changed, partial ? unrunnable : undefined);
+    if (unrunnable.length) {
+      const tests = selection.tests.filter(test => !unrunnable.includes(test));
+      if (!tests.length) throw new Error(`no required test command can run ${unrunnable[0]} on its own`);
+      selection = { ...selection, tests, perFile: Object.fromEntries(Object.entries(selection.perFile).map(([file, reached]) => [file, reached.filter(test => tests.includes(test))] as const).filter(([, reached]) => reached.length)) };
+      uncovered = { global: [], untested: [], ...uncovered, unrunnable };
+    }
     const narrowed = Object.entries(replacements);
     const planned = commands.flatMap(command => command in replacements ? replacements[command] ?? [] : [command]);
     return {

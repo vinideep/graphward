@@ -31,6 +31,16 @@ export function owningConfig(configs: Iterable<TsConfigInfo>, file: string): TsC
   return best;
 }
 
+/** The config whose folder is closest above `file`, for one that no config includes, such as a test. */
+export function nearestConfig(configs: Iterable<TsConfigInfo>, file: string): TsConfigInfo | undefined {
+  let best: TsConfigInfo | undefined;
+  for (const config of configs) {
+    const directory = path.dirname(config.configPath);
+    if (file.startsWith(`${directory}${path.sep}`) && (!best || directory.length > path.dirname(best.configPath).length)) best = config;
+  }
+  return best;
+}
+
 export interface ResolvedCompilerSymbol {
   name: string;
   qualifiedName: string;
@@ -52,6 +62,8 @@ export interface ResolvedCompilerCall {
   callerSymbol: string;
   calleeName: string;
   resolvedTarget?: ResolvedCompilerSymbol;
+  /** The module the called name, or the object it is called on, was imported from, as written. */
+  importedFrom?: string;
   isDynamic: boolean;
   typeSignature?: string;
   line: number;
@@ -97,17 +109,18 @@ export async function loadTypeScriptCompiler(projectRoot?: string): Promise<any>
 }
 
 /**
- * Discovers full tsconfig hierarchy and project references.
+ * Discovers full tsconfig hierarchy and project references, from the root and from each package in
+ * `packages` (project-relative folders).
  */
-export function discoverTsConfigs(projectRoot: string, ts: any): Map<string, TsConfigInfo> {
+export function discoverTsConfigs(projectRoot: string, ts: any, packages: string[] = []): Map<string, TsConfigInfo> {
   const configs = new Map<string, TsConfigInfo>();
   if (!ts) return configs;
 
   const candidateNames = ["tsconfig.json", "tsconfig.build.json", "tsconfig.app.json", "tsconfig.test.json"];
   const queue: string[] = [];
 
-  for (const name of candidateNames) {
-    const p = path.resolve(projectRoot, name);
+  for (const directory of ["", ...packages]) for (const name of candidateNames) {
+    const p = path.resolve(projectRoot, directory, name);
     if (existsSync(p)) {
       queue.push(p);
     }
@@ -185,7 +198,11 @@ export class TypeScriptCompilerResolver {
    */
   private targetsOnly: boolean;
 
-  constructor(projectRoot: string, options: { targetsOnly?: boolean } = {}) {
+  /** Folders of the project's packages; found when not given. */
+  private packages?: string[];
+
+  constructor(projectRoot: string, options: { targetsOnly?: boolean; packages?: string[] } = {}) {
+    this.packages = options.packages;
     this.projectRoot = path.resolve(projectRoot);
     this.targetsOnly = options.targetsOnly === true;
   }
@@ -194,7 +211,8 @@ export class TypeScriptCompilerResolver {
     this.ts = await loadTypeScriptCompiler(this.projectRoot);
     if (!this.ts) return false;
 
-    this.configs = discoverTsConfigs(this.projectRoot, this.ts);
+    const { projectPackages } = await import("../../workspaces.js");
+    this.configs = discoverTsConfigs(this.projectRoot, this.ts, this.packages ?? (await projectPackages(this.projectRoot)).map(item => item.dir));
     return true;
   }
 
@@ -232,7 +250,7 @@ export class TypeScriptCompilerResolver {
     // Use the configuration that owns the requested neighborhood, including
     // referenced package projects rather than always choosing the root solution.
     const target = targetFiles?.[0] ? path.resolve(this.projectRoot, targetFiles[0]) : undefined;
-    if (target) primaryConfig = owningConfig(this.configs.values(), target) ?? primaryConfig;
+    if (target) primaryConfig = this.configOf(target) ?? primaryConfig;
     const options = primaryConfig?.options ?? {
       target: this.ts.ScriptTarget.ES2022,
       module: this.ts.ModuleKind.NodeNext,
@@ -283,6 +301,26 @@ export class TypeScriptCompilerResolver {
     return this.program;
   }
 
+  private configOf(file: string): TsConfigInfo | undefined {
+    return owningConfig(this.configs.values(), file) ?? nearestConfig(this.configs.values(), file);
+  }
+
+  /**
+   * `files` by the configuration they belong to. Analysed in this order each configuration's program
+   * is built once; going back and forth between packages would build them again and again. Files no
+   * configuration is above are left out: another package's options say nothing about them.
+   */
+  byConfiguration(files: string[]): string[][] {
+    const groups = new Map<string, string[]>();
+    for (const file of files) {
+      const config = this.configOf(path.resolve(this.projectRoot, file))?.configPath;
+      if (config === undefined) continue;
+      const group = groups.get(config);
+      if (group) group.push(file); else groups.set(config, [file]);
+    }
+    return [...groups.values()];
+  }
+
   /**
    * Builds one program covering every file about to be analysed. Without it each file outside the
    * tsconfig's include list rebuilt the program on first sight and threw away the checker's caches.
@@ -293,7 +331,7 @@ export class TypeScriptCompilerResolver {
     this.getProgram();
     const configured = this.activeConfiguration;
     const owned = files.filter(file => {
-      const owner = owningConfig(this.configs.values(), path.resolve(this.projectRoot, file));
+      const owner = this.configOf(path.resolve(this.projectRoot, file));
       return !owner || owner.configPath === configured;
     });
     if (owned.length) this.getProgram(owned);
@@ -570,9 +608,17 @@ export class TypeScriptCompilerResolver {
           const calleeText = expr.getText(sourceFile);
           let resolvedTarget: ResolvedCompilerSymbol | undefined;
           let why: string[] = ["AST verified"];
+          let importedFrom: string | undefined;
 
           if (checker) {
             try {
+              let first = expr;
+              while (ts.isPropertyAccessExpression(first)) first = first.expression;
+              if (ts.isIdentifier(first)) {
+                let declared = checker.getSymbolAtLocation(first)?.declarations?.[0];
+                while (declared && !ts.isImportDeclaration(declared) && !ts.isSourceFile(declared)) declared = declared.parent;
+                if (declared && ts.isImportDeclaration(declared)) importedFrom = declared.moduleSpecifier.text;
+              }
               const sym = checker.getSymbolAtLocation(expr);
               if (sym) {
                 let targetSym = sym;
@@ -643,6 +689,7 @@ export class TypeScriptCompilerResolver {
             callerSymbol: caller,
             calleeName: calleeText,
             resolvedTarget,
+            ...(importedFrom === undefined ? {} : { importedFrom }),
             isDynamic: false,
             line,
             why,

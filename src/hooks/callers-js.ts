@@ -235,21 +235,6 @@ export function pathAliases(root: string, directory: string, exists: (file: stri
   return undefined;
 }
 
-/** The files a package's `exports` name for `key` ("." or "./date"), under any condition. */
-export function exportedFiles(exports: unknown, key: string): string[] {
-  const leaves = (value: unknown): string[] => typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(leaves) : [];
-  const entries = exports && typeof exports === "object" && !Array.isArray(exports) ? Object.entries(exports).filter(([name]) => name.startsWith(".")) : [];
-  if (!entries.length) return key === "." ? leaves(exports) : [];
-  const exact = entries.find(([name]) => name === key);
-  if (exact) return leaves(exact[1]);
-  for (const [name, value] of entries.sort(([a], [b]) => b.length - a.length)) {
-    const [prefix, suffix] = name.split("*");
-    if (suffix === undefined || !key.startsWith(prefix) || !key.endsWith(suffix) || key.length < prefix.length + suffix.length) continue;
-    return leaves(value).map(file => file.replace("*", key.slice(prefix.length, key.length - suffix.length)));
-  }
-  return [];
-}
-
 export interface CallSite { line: number; /** undefined with a spread argument: the count is not in the text. */ args?: number }
 /** A module `file` imports, and the exports of it that are of interest: export name → id to report it under. */
 export type Wanted = (specifier: string) => { names: Map<string, string>; commonJs: boolean } | undefined;

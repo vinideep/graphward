@@ -36,7 +36,7 @@ Then run `/graphward:setup` in the project, and `/reload-plugins`. Each teammate
 | Go, Rust, Ruby | yes | yes | – | – (`graphward verify` runs all) |
 | Java, Kotlin, C#, PHP, C, C++, Swift, Scala, Vue, Svelte | yes | – | – | – |
 
-Affected tests need **`node --test`, Vitest, Jest or pytest**. For another runner that takes file names, set `hooks.affectedTestCommand` in `.graphward/gw.config.json`, for example `"npx mocha {files}"`. A [SCIP index](https://github.com/vinideep/graphward/blob/develop/docs/reference.md#language-coverage) adds callers for Go, Rust and Java. `graphward status` tells you what your project gets.
+Affected tests need **`node --test`, Vitest, Jest or pytest**. For another runner that takes file names, set `hooks.affectedTestCommand` in `.graphward/gw.config.json`, for example `"npx mocha {files}"`. A [SCIP index](https://github.com/vinideep/graphward/blob/develop/docs/reference.md#language-coverage) adds callers for Go, Rust and Java. In a monorepo each package's own test command is used. `graphward status` tells you what your project gets.
 
 ## Coding agents
 
